@@ -15,7 +15,33 @@ function cliente() {
 // Si un modelo está saturado (503/429), se prueba el siguiente.
 const RESPALDOS = [MODELO, "gemini-flash-latest", "gemini-flash-lite-latest"];
 
+// Velum (Inkling): API compatible con OpenAI. Si hay VELUM_API_KEY se usa primero; si falla, se cae a Gemini.
+async function pedirJsonVelum<T>(partes: object[], schema: object): Promise<T> {
+  const base = process.env.VELUM_BASE_URL || "https://inkling.velum.sh/v1";
+  const content = (partes as Array<{ text?: string; inlineData?: { mimeType: string; data: string } }>).map((p) =>
+    p.inlineData ? { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } } : { type: "text", text: p.text ?? "" },
+  );
+  content.push({ type: "text", text: `Responde solo con un JSON válido que cumpla este JSON Schema, sin texto extra:\n${JSON.stringify(schema)}` });
+  const res = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.VELUM_API_KEY}` },
+    body: JSON.stringify({ model: process.env.VELUM_MODEL || "inkling-2-mini", temperature: 0, messages: [{ role: "user", content }], response_format: { type: "json_object" } }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!res.ok) throw new Error(`Velum ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const json = await res.json();
+  const texto: string = json.choices?.[0]?.message?.content ?? "{}";
+  return JSON.parse(texto.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
+}
+
 async function pedirJson<T>(partes: object[], schema: object): Promise<T> {
+  if (process.env.VELUM_API_KEY) {
+    try {
+      return await pedirJsonVelum<T>(partes, schema);
+    } catch (e) {
+      console.error(`[ia] velum: ${String(e).slice(0, 300)} -> uso Gemini`);
+    }
+  }
   const ai = cliente();
   let ultimoError: unknown;
   for (const model of [...new Set(RESPALDOS)]) {
