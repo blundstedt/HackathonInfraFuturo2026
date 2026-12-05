@@ -44,8 +44,8 @@ export default function Simulador() {
     if (datos.boton) form.set("boton", datos.boton);
     if (datos.imagen) form.set("imagen", datos.imagen, "liquidacion.png");
     try {
-      const res = await fetch("/api/chat", { method: "POST", body: form });
-      const { respuestas } = (await res.json()) as { respuestas: Respuesta[] };
+      const res = await fetch("/api/chat", { method: "POST", body: form, signal: AbortSignal.timeout(70000) });
+      const { respuestas } = (await res.json().catch(() => ({ respuestas: [{ tipo: "aviso", texto: `Error del servidor (${res.status})` }] }))) as { respuestas: Respuesta[] };
       setMensajes((m) => [...m, ...respuestas.map((r) => ({ de: "bot" as const, r }))]);
       if (voz) hablar(respuestas.map((r) => ("voz" in r ? r.voz : "")).filter(Boolean).join(" "));
     } catch (e) {

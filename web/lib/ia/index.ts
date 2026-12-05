@@ -3,7 +3,7 @@
 import { GoogleGenAI } from "@google/genai";
 import type { LineaLiquidacion, Oferta } from "@/lib/tipos";
 
-const MODELO = process.env.GEMINI_MODEL || "gemini-flash-latest";
+const MODELO = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 function cliente() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -13,7 +13,7 @@ function cliente() {
 }
 
 // Si un modelo está saturado (503/429), se prueba el siguiente.
-const RESPALDOS = [MODELO, "gemini-2.5-flash", "gemini-flash-lite-latest"];
+const RESPALDOS = [MODELO, "gemini-flash-latest", "gemini-flash-lite-latest"];
 
 async function pedirJson<T>(partes: object[], schema: object): Promise<T> {
   const ai = cliente();
@@ -23,14 +23,17 @@ async function pedirJson<T>(partes: object[], schema: object): Promise<T> {
       const r = await ai.models.generateContent({
         model,
         contents: [{ role: "user", parts: partes }],
-        config: { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0 },
+        config: { responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0, abortSignal: AbortSignal.timeout(20000) },
       });
       return JSON.parse(r.text ?? "{}") as T;
     } catch (e) {
       ultimoError = e;
-      if (!/(503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand)/i.test(String(e))) throw e;
+      console.error(`[ia] ${model}: ${String(e).slice(0, 300)}`);
+      if (!/(503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|abort|timeout|404|NOT_FOUND)/i.test(String(e))) throw e;
     }
   }
+  if (/(429|RESOURCE_EXHAUSTED)/i.test(String(ultimoError))) throw new Error("Gemini: se acabó la cuota gratis por ahora. Espera un minuto y reintenta.");
+  if (/(abort|timeout)/i.test(String(ultimoError))) throw new Error("Gemini no respondió a tiempo. Reintenta en un momento.");
   throw ultimoError;
 }
 
