@@ -1,0 +1,15 @@
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Dependencias y builds
+node_modules/
+.next/
+.vercel/
+__pycache__/
+.venv/
+
+# Sistema
+.DS_Store
+Thumbs.db

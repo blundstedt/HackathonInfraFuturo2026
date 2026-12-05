@@ -1,0 +1,51 @@
+{
+  "_nota": "Caso dorado de la demo. Datos sintéticos, montos sin IVA. Dueño: Benja. El motor (Daniel) debe reproducir 'esperado' exactamente.",
+  "volumenKg": 9000,
+  "ofertas": [
+    {
+      "id": "A",
+      "comprador": { "nombre": "Acopiador Don Pato", "rut": "POR_DEFINIR" },
+      "producto": "cebolla",
+      "modalidad": "por_caja",
+      "precioUnitario": 5400,
+      "kgPorCaja": 18,
+      "retiraEnPredio": true,
+      "fleteCargoAgricultor": 0,
+      "pagaSoloAceptado": false,
+      "cargosDeclarados": []
+    },
+    {
+      "id": "B",
+      "comprador": { "nombre": "Comercializadora Valle Sur", "rut": "POR_DEFINIR" },
+      "producto": "cebolla",
+      "modalidad": "por_kilo",
+      "precioUnitario": 340,
+      "retiraEnPredio": false,
+      "fleteCargoAgricultor": 180000,
+      "pagaSoloAceptado": true,
+      "cargosDeclarados": []
+    }
+  ],
+  "liquidacionB": {
+    "kgRecibidos": 9000,
+    "kgRechazados": 360,
+    "lineas": [
+      { "concepto": "Cebolla aceptada", "cantidad": 8640, "unidad": "kg", "precioUnitario": 340, "monto": 2937600 },
+      { "concepto": "Embalaje", "cantidad": 8640, "unidad": "kg", "precioUnitario": -10, "monto": -86400 }
+    ],
+    "totalPagado": 2851200
+  },
+  "esperado": {
+    "netoA": 2700000,
+    "umbralRechazo": 0.0588,
+    "netoB_con_rechazo_4pct": 2757600,
+    "conciliacion": {
+      "netoEsperado": 2937600,
+      "netoPagado": 2851200,
+      "cargoNoAcordado": { "concepto": "Embalaje", "monto": 86400 },
+      "netoB_menos_flete_con_cobro": 2671200,
+      "impactoEnDecision": "Con el cobro de embalaje, la oferta A habría convenido más."
+    },
+    "variante_jurado_flete_250000": { "umbralRechazo": 0.0359 }
+  }
+}
