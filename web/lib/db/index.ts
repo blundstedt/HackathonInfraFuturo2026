@@ -1,27 +1,53 @@
-// Dueño: Maxi. Único lugar que habla con Supabase. Solo se usa en el servidor (service role).
-import type { Acuerdo, Conciliacion, EstadoCaso, Liquidacion, Oferta } from "@/lib/tipos";
+// Persistencia del MVP: un archivo JSON local (web/.data/db.json, ignorado por git).
+// Supabase queda para después (esquema en web/supabase/migrations); esta interfaz es la que habría que reimplementar.
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { Acuerdo, ComparacionOfertas, Conciliacion, Oferta } from "@/lib/tipos";
+import type { LecturaLiquidacion } from "@/lib/ia";
 
-export async function obtenerOCrearAgricultor(telefono: string): Promise<{ id: string }> {
-  throw new Error("TODO Maxi");
+export type Estado = "inicio" | "esperando_datos" | "esperando_trato" | "acordado" | "confirmando_liquidacion";
+
+export interface CasoCerrado {
+  fecha: string;
+  producto: string;
+  comprador: string;
+  volumenKg: number;
+  netoPagado: number;
+  cobrosNoAcordados: number;
 }
-export async function casoActivo(agricultorId: string): Promise<{ id: string; estado: EstadoCaso }> {
-  throw new Error("TODO Maxi");
+
+export interface Conversacion {
+  telefono: string;
+  estado: Estado;
+  producto?: string;
+  volumenKg?: number;
+  rechazoSupuesto: number;
+  ofertas: Oferta[];
+  comparacion?: ComparacionOfertas;
+  acuerdo?: Acuerdo;
+  lecturaPendiente?: LecturaLiquidacion;
+  ultimaConciliacion?: Conciliacion;
+  historial: CasoCerrado[];
 }
-export async function registrarMensaje(m: { agricultorId: string; casoId?: string; direccion: "entrante" | "saliente"; tipo: string; contenido?: string; mediaPath?: string; waMessageId?: string }): Promise<{ duplicado: boolean }> {
-  throw new Error("TODO Maxi");
+
+const ARCHIVO = path.join(process.cwd(), ".data", "db.json");
+
+async function leerTodo(): Promise<Record<string, Conversacion>> {
+  try {
+    return JSON.parse(await readFile(ARCHIVO, "utf8"));
+  } catch {
+    return {};
+  }
 }
-export async function guardarOferta(casoId: string, oferta: Oferta): Promise<string> {
-  throw new Error("TODO Maxi");
+
+export async function obtenerConversacion(telefono: string): Promise<Conversacion> {
+  const todo = await leerTodo();
+  return todo[telefono] ?? { telefono, estado: "inicio", rechazoSupuesto: 0.04, ofertas: [], historial: [] };
 }
-export async function guardarAcuerdo(acuerdo: Acuerdo): Promise<string> {
-  throw new Error("TODO Maxi");
-}
-export async function guardarLiquidacion(liq: Liquidacion): Promise<string> {
-  throw new Error("TODO Maxi");
-}
-export async function guardarConciliacion(casoId: string, liquidacionId: string, c: Conciliacion): Promise<void> {
-  throw new Error("TODO Maxi");
-}
-export async function subirMedio(path: string, datos: ArrayBuffer, mimeType: string): Promise<string> {
-  throw new Error("TODO Maxi");
+
+export async function guardarConversacion(c: Conversacion): Promise<void> {
+  const todo = await leerTodo();
+  todo[c.telefono] = c;
+  await mkdir(path.dirname(ARCHIVO), { recursive: true });
+  await writeFile(ARCHIVO, JSON.stringify(todo, null, 2), "utf8");
 }
