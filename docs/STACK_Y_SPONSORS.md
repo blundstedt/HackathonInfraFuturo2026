@@ -5,11 +5,35 @@
 |---|---|---|
 | Frontend y API | **Next.js en Vercel** (carpeta `web/`, Root Directory = `web`) | El panel y el webhook de WhatsApp viven en el mismo proyecto, se despliegan con cada push y no requieren servidor propio. |
 | Base de datos y archivos | **Supabase** (Postgres + Storage) | Tablas relacionales para el expediente, Storage para fotos y audios y panel web para revisar datos en vivo. El esquema está en `web/supabase/migrations/0001_init.sql`. |
-| Canal | **WhatsApp Cloud API con el número de prueba de Meta** | Es gratis y no requiere verificar la empresa. Límite: conversa con hasta 5 números registrados ([Meta, Get Started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)). Respaldo: simulador web en `/simulador`. |
+| Canal | **Kapso** sobre la API oficial de WhatsApp ([docs](https://docs.kapso.ai)) | El plan Free trae un número +1 verificado y 2.000 mensajes al mes. Con un número real **no hay tope de 5 destinatarios**, porque el jurado escribe primero. Kapso entrega los mensajes por webhook, con la URL del archivo y la transcripción del audio, y trae una bandeja de entrada que se puede incrustar. El sandbox de Kapso sirve solo para desarrollar. **Plan B:** simulador web en `/simulador` y el número de prueba de Meta. |
 | IA | **Claude API** (modelo con visión) para extraer ofertas y liquidaciones y redactar respuestas | Usa salidas estructuradas que siguen los tipos de `web/lib/tipos.ts`. **La IA nunca calcula montos**: eso lo hace el motor. |
 
+### Diagrama de uso
+```
+Agricultor (WhatsApp, número +1 de Kapso)
+      │ texto / audio / foto
+      ▼
+Kapso ──webhook──► Vercel: web/app/api/kapso  ── 200 en <10 s, luego after()
+                          │
+                          ├─ ElevenLabs Scribe: audio → texto (respaldo: transcript.text de Kapso)
+                          ├─ Claude con visión: texto o foto → Oferta / Liquidación (pide confirmar)
+                          ├─ Motor (web/lib/motor): compara ofertas, concilia la liquidación
+                          ├─ Croma: juicios del comprador (PJUD) y Ley 20.656
+                          ├─ Precios: ODEPA semanal + Firecrawl (comprador), cacheados
+                          ├─ Supabase: expediente vivo, mensajes, fotos y audios
+                          └─ ElevenLabs TTS: respuesta en audio
+      ▲                   │
+      └── SDK de Kapso ◄──┘  texto + audio de vuelta
+
+Panel del asesor (Vercel /panel): datos de Supabase + bandeja de Kapso en iframe
+Plan B: /simulador (misma lógica) y número de prueba de Meta
+```
+
 ### Cuidados técnicos
-- **Webhook:** responder 200 a Meta de inmediato y procesar después (por ejemplo con `after()` de Next.js). Meta reintenta si demoramos, así que `mensajes.wa_message_id` es único y evita duplicados.
+- **Webhook `/api/kapso`:** responder 200 en menos de 10 s y procesar después con `after()` de Next.js. Usar el encabezado `X-Idempotency-Key` (guardado en `mensajes.wa_message_id`, que es único) para no procesar reintentos. Descargar fotos y audios desde `media_url` y responder con el SDK `@kapso/whatsapp-cloud-api` ([message-events](https://docs.kapso.ai/docs/platform/webhooks/event-types), [webhooks avanzados](https://docs.kapso.ai/docs/platform/webhooks/advanced)). La documentación no dice qué algoritmo usa `X-Webhook-Signature`: probarlo antes de exigir la firma.
+- **Audios:** la transcripción principal sigue siendo ElevenLabs Scribe con *keyterms*. La que trae Kapso (`transcript.text`) queda como respaldo.
+- **Panel:** el panel del asesor incrusta la bandeja de entrada de Kapso con un iframe ([inbox embebido](https://docs.kapso.ai/docs/inbox/embedded)), lo que además permite que una persona tome la conversación. Así no hay que construir la vista de chat.
+- **Activar el número hoy:** Meta pide datos de la empresa y un sitio HTTPS (sirve la URL de Vercel), y su revisión puede tardar ([instant setup](https://docs.kapso.ai/docs/whatsapp/instant-setup), [precios](https://docs.kapso.ai/docs/pricing-faq)).
 - **Duración de funciones en Vercel:** en el plan Hobby, el trabajo dentro de `after()` tiene hasta 300 s. Hay que configurar `maxDuration` en la ruta.
 - **Supabase gratis** se pausa tras 7 días sin uso. No afecta el fin de semana, pero sí al proyecto después.
 - **Orden de integración:** esquema y webhook con eco → audio con Scribe → foto con visión y auditoría → TTS → Croma → precios cacheados → panel y simulador.
@@ -24,8 +48,8 @@
 | **Croma** | Para Chile cubre Poder Judicial, Ley Chile, Dirección del Trabajo, CMF y otras ([llms.txt](https://usecroma.com/llms.txt)). **No consulta RUT ni situación tributaria en SII** (solo fallos y circulares). Usos: (1) buscar al comprador en fallos civiles: "tiene N juicios por cumplimiento de contrato", advirtiendo que puede haber homónimos; (2) citar la **Ley 20.656** sobre transacciones de productos agropecuarios y su reglamento por producto, para decir "este descuento no está en el reglamento". Hay que confirmar con el sponsor si existe API REST además del MCP. | **Sí** para verificar al comprador y respaldar el reclamo. | Daniel |
 | **Wispr Flow** | Es una app de dictado por voz. La usamos **para desarrollar más rápido** (dictar prompts y documentos), no dentro del producto. | No. Se declara como herramienta del equipo y no se presenta como parte del producto. | Todos |
 
-### Alternativa a evaluar (decisión de Aref antes de las 21:00 del sábado)
-Los **ElevenLabs Agents** se conectan directo a WhatsApp, transcriben los audios entrantes y llaman a herramientas propias ([anuncio](https://elevenlabs.io/blog/elevenlabs-agents-whatsapp-support), [docs](https://elevenlabs.io/docs/eleven-agents/whatsapp)). Así ElevenLabs quedaría en el centro del producto. Riesgo: requiere importar una cuenta de WhatsApp Business y no está claro que funcione con el número de prueba. Si no está funcionando a las 21:00, seguimos con el webhook propio.
+### Alternativa descartada
+Los **ElevenLabs Agents** también se conectan a WhatsApp ([docs](https://elevenlabs.io/docs/eleven-agents/whatsapp)), pero requieren importar una cuenta de WhatsApp Business. Elegimos Kapso como canal y ElevenLabs para la voz.
 
 ## Variables de entorno
 Están en `web/.env.example`. Cada uno copia ese archivo a `web/.env.local` y pide los valores reales por el chat privado del equipo, nunca por git.

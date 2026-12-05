@@ -10,7 +10,7 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 ## Dueños de carpetas
 | Carpeta | Dueño | Qué hay |
 |---|---|---|
-| `web/app/api/whatsapp/`, `web/lib/canal/`, `web/lib/ia/` | Aref | Webhook de WhatsApp, orquestación, ElevenLabs y extracción con IA |
+| `web/app/api/kapso/`, `web/lib/canal/`, `web/lib/ia/` | Aref | Webhook de WhatsApp (Kapso), orquestación, ElevenLabs y extracción con IA |
 | `web/lib/motor/`, `web/lib/fuentes/` | Daniel | Cálculo determinista, conciliación, Firecrawl y Croma |
 | `web/supabase/`, `web/lib/db/`, `web/app/panel/`, `web/app/simulador/` | Maxi | Base de datos, panel del asesor y simulador del chat |
 | `docs/`, `data/casos/`, `DEMO.md`, `README.md` | Benjamín | Producto, casos de prueba, demo, pitch y posts |
@@ -34,6 +34,9 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 - Secretos solo en `web/.env.local` y en Vercel. Si agregas una variable, súmala sin valor a `web/.env.example`.
 - Prueba cada API externa con un script mínimo antes de integrarla. Si una API se bloquea más de 20 minutos, usa un mock con los datos de `data/casos/` y avisa.
 - No refactorices lo que ya funciona.
+
+## MCP opcional
+- Kapso tiene un servidor MCP (`https://api.kapso.ai/mcp`) que pueden conectar Claude o Codex para consultar conversaciones y enviar mensajes de prueba. Es opcional. La clave va solo en tu `.env` local o en la configuración local de tu agente, nunca en git.
 
 ## Prioridades de la hackathon
 1. Un flujo de punta a punta que funcione (caso dorado de `data/casos/caso_cebolla.json`).

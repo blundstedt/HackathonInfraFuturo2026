@@ -3,7 +3,7 @@
 Caso: `data/casos/caso_cebolla.json`. Duración objetivo: 3 minutos.
 
 ## Antes de empezar
-- Teléfono con WhatsApp registrado en el número de prueba y el simulador web abierto en otra pestaña.
+- Número +1 de Kapso activo y probado, número escrito en una diapositiva para que el jurado escriba, y el simulador web abierto en otra pestaña.
 - Panel `/panel` proyectado y caso de demo limpio.
 - Video de respaldo listo para reproducir.
 
