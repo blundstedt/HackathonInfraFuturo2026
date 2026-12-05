@@ -12,7 +12,7 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 |---|---|---|
 | `web/app/api/kapso/`, `web/lib/canal/`, `web/lib/ia/` | Aref | Webhook de WhatsApp (Kapso), orquestación, ElevenLabs y extracción con IA |
 | `web/lib/motor/`, `web/lib/fuentes/` | Daniel | Cálculo determinista, conciliación, Firecrawl y Croma |
-| `web/supabase/`, `web/lib/db/`, `web/app/panel/`, `web/app/simulador/` | Maxi | Base de datos, panel del asesor y simulador del chat |
+| `web/supabase/`, `web/lib/db/`, `web/lib/tarjetas/`, `web/app/api/resumen/`, `web/app/simulador/`, `web/app/panel/` | Maxi | Base de datos, tarjetas en imagen, resumen en audio, simulador y panel B2B opcional |
 | `docs/`, `data/casos/`, `DEMO.md`, `README.md` | Benjamín | Producto, casos de prueba, demo, pitch y posts |
 | `web/lib/tipos.ts` | **Compartido** | Contrato. Se cambia solo con un PR que toque únicamente este archivo, avisando en el grupo |
 | `AGENTS.md`, `PLAN_DE_TRABAJO.md` | Compartido | Se cambian avisando en el grupo |
@@ -37,6 +37,9 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 
 ## MCP opcional
 - Kapso tiene un servidor MCP (`https://api.kapso.ai/mcp`) que pueden conectar Claude o Codex para consultar conversaciones y enviar mensajes de prueba. Es opcional. La clave va solo en tu `.env` local o en la configuración local de tu agente, nunca en git.
+
+## Para quién diseñamos
+El usuario es un **agricultor mayor que no usa páginas web**: los usuarios de INDAP tienen 56 años en promedio y el 47% no terminó la educación básica; entre las personas de 60 años o más, el 86,6% usa smartphone pero solo el 20,5% usó un computador en la última semana (fuentes en `docs/PROPUESTA.md`). Reglas: el primer contacto lo agrega un hijo o el asesor; cada respuesta es un audio corto más una línea con la cifra clave, sin tablas; las confirmaciones son botones **Sí / No / Repetir** y el agricultor nunca tiene que escribir. Si una función le exige abrir una web, no es para él.
 
 ## Prioridades de la hackathon
 1. Un flujo de punta a punta que funcione (caso dorado de `data/casos/caso_cebolla.json`).
