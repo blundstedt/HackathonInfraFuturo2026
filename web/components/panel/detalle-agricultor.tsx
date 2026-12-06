@@ -1,21 +1,14 @@
-import Image from "next/image";
 import Link from "next/link";
-import type { Acuerdo, EstadoCaso } from "@/lib/tipos";
+import type { CargoDetectado, Mensaje, Reclamo } from "@/lib/db/tipos";
+import type { Acuerdo, Liquidacion } from "@/lib/tipos";
 import { CopiarReclamo } from "./copiar-reclamo";
-import type { ExpedientePanel } from "./datos-demo";
 import { Icono } from "./icono";
-import {
-  Avatar, EstadoAgricultor, estados, Etiqueta, Fecha, IconoTono, montoDisponible, numero, pesos,
-} from "./presentacion";
+import type { leerExpediente } from "./lecturas";
+import { Avatar, Etiqueta, Fecha, IconoTono, montoDisponible, numero, pesos } from "./presentacion";
 
-const estadoTrato: Record<EstadoCaso, string> = {
-  negociando: "En negociación", acordado: "Acordado", liquidado: "Liquidado",
-  revisado: "Revisado", cerrado: "Cerrado",
-};
-const tipoMensaje = { texto: "Mensaje", audio: "Audio transcrito", foto: "Foto recibida" };
-type Revision = ExpedientePanel["tratos"][number]["liquidaciones"][number];
+type Expediente = NonNullable<Awaited<ReturnType<typeof leerExpediente>>>;
 
-function CondicionesTrato({ acuerdo }: { acuerdo: Acuerdo }) {
+export function CondicionesTrato({ acuerdo }: { acuerdo: Pick<Acuerdo, "oferta" | "fecha" | "version" | "volumenKg"> }) {
   const { oferta } = acuerdo;
   return (
     <>
@@ -58,12 +51,20 @@ function CondicionesTrato({ acuerdo }: { acuerdo: Acuerdo }) {
   );
 }
 
-function RevisionPago({ liquidacion, auditoria, observaciones }: Revision) {
+function claveCargo({ observacion_id, dato }: CargoDetectado) {
+  return `${observacion_id}:${dato.lineaFuente ?? dato.concepto}`;
+}
+
+function RevisionPago({ liquidacion, fecha, cargos }: {
+  liquidacion: Liquidacion;
+  fecha: string;
+  cargos: CargoDetectado[];
+}) {
   return (
-    <div className="panel-subtarjeta">
+    <article className="panel-subtarjeta">
       <div className="panel-trato-cabecera">
         <div>
-          <h3>Liquidación {liquidacion.fecha && <>del <Fecha value={liquidacion.fecha} /></>}</h3>
+          <h3>Liquidación del <Fecha value={liquidacion.fecha || fecha} /></h3>
           <p className="panel-secundario">{numero(liquidacion.kgRecibidos)} kg recibidos · {numero(liquidacion.kgRechazados)} kg rechazados</p>
         </div>
         <Etiqueta tono={liquidacion.confirmadaPorAgricultor ? "verde" : "ambar"}>
@@ -71,57 +72,117 @@ function RevisionPago({ liquidacion, auditoria, observaciones }: Revision) {
         </Etiqueta>
       </div>
       <dl className="panel-comparacion">
-        <div><dt>Acordado</dt><dd>{montoDisponible(auditoria?.netoEsperado)}</dd></div>
-        <div><dt>Pagado según liquidación</dt><dd>{pesos(auditoria?.netoPagado ?? liquidacion.totalPagado)}</dd></div>
+        <div><dt>Pago informado en la liquidación</dt><dd>{pesos(liquidacion.totalPagado)}</dd></div>
       </dl>
-      <ul className="panel-lineas panel-lista" aria-label="Líneas de la liquidación">
-        {liquidacion.lineas.map((linea, indice) => (
-          <li key={indice}>
-            <span>{linea.concepto}</span>
-            <strong>{pesos(linea.monto)}</strong>
-          </li>
-        ))}
-      </ul>
-      {observaciones.length > 0 && (
-        <ul className="panel-observaciones">
-          {observaciones.map((observacion, indice) => (
-            <li className={observacion.tipo === "cargo_no_acordado" ? "panel-observacion-cobro" : undefined} key={indice}>
-              <Icono nombre={observacion.tipo === "coincide" ? "check" : "alerta"} size={17} />
-              <span>{observacion.mensaje}</span>
+      {liquidacion.lineas.length > 0 && (
+        <ul className="panel-lineas panel-lista" aria-label="Líneas de la liquidación">
+          {liquidacion.lineas.map((linea, indice) => (
+            <li key={indice}>
+              <span>{linea.concepto}</span>
+              <strong>{pesos(linea.monto)}</strong>
             </li>
           ))}
         </ul>
       )}
-      {auditoria?.impactoEnDecision && <p className="panel-secundario">{auditoria.impactoEnDecision}</p>}
-    </div>
+      {cargos.length > 0 && (
+        <ul className="panel-observaciones" aria-label="Cargos detectados">
+          {cargos.map((cargo) => (
+            <li key={claveCargo(cargo)} className="panel-observacion-cobro">
+              <Icono nombre="alerta" size={17} />
+              <span>{cargo.dato.mensaje}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
   );
 }
 
-export function DetalleAgricultor({ expediente }: { expediente: ExpedientePanel }) {
-  const { agricultor, alertas, mensajes, tratos } = expediente;
-  const tieneLiquidaciones = tratos.some(({ liquidaciones }) => liquidaciones.length > 0);
-  const tieneReclamos = tratos.some(({ reclamos }) => reclamos.length > 0);
+function TarjetaReclamo({ reclamo }: { reclamo: Reclamo }) {
+  const estado = reclamo.recuperado > 0
+    ? (reclamo.recuperado >= reclamo.monto ? "Recuperado" : "Recuperado en parte")
+    : (reclamo.texto ? "Preparado" : "Sin borrador");
+  return (
+    <article className="panel-subtarjeta">
+      <div className="panel-trato-cabecera">
+        <div>
+          <h3 className="panel-capitalizar">{reclamo.concepto}</h3>
+          <p className="panel-secundario"><Fecha value={reclamo.created_at} conHora /></p>
+        </div>
+        <Etiqueta tono={reclamo.recuperado > 0 ? "verde" : "ambar"}>{estado}</Etiqueta>
+      </div>
+      <dl className="panel-comparacion">
+        <div><dt>Monto del reclamo</dt><dd>{pesos(reclamo.monto)}</dd></div>
+        <div><dt>Monto recuperado</dt><dd>{pesos(reclamo.recuperado)}</dd></div>
+      </dl>
+      {reclamo.texto && (
+        <>
+          <blockquote className="panel-reclamo">{reclamo.texto}</blockquote>
+          <CopiarReclamo texto={reclamo.texto} />
+        </>
+      )}
+    </article>
+  );
+}
+
+function MensajeExpediente({ mensaje, fecha, nombre }: {
+  mensaje: Mensaje;
+  fecha: string;
+  nombre: string;
+}) {
+  const tipo = mensaje.tipo === "foto" || mensaje.tipo === "audio" ? mensaje.tipo : "texto";
+  const tipoMensaje = {
+    texto: "Mensaje",
+    audio: mensaje.contenido ? "Audio transcrito" : "Audio",
+    foto: "Foto",
+  };
+  const saliente = mensaje.direccion === "saliente";
+  return (
+    <li>
+      <IconoTono nombre={tipo} tono={saliente ? "verde" : "neutro"} />
+      <div className="panel-evento">
+        <header>
+          <strong>{saliente ? "Acordao AI" : nombre}</strong>
+          <span className="panel-secundario"><Fecha value={fecha} conHora /></span>
+        </header>
+        <p className="panel-tipo-mensaje">{tipoMensaje[tipo]}</p>
+        {mensaje.contenido && <p>{mensaje.contenido}</p>}
+      </div>
+    </li>
+  );
+}
+
+export function DetalleAgricultor({ expediente, cronologiaCompleta }: {
+  expediente: Expediente;
+  cronologiaCompleta: boolean;
+}) {
+  const { agricultor, eventos, cargos, reclamos, comprobantes } = expediente;
+  const nombre = agricultor.nombre?.trim() || "Sin nombre registrado";
+  const tratos = eventos.filter(({ tipo, datos }) => tipo === "trato" && datos);
+  const liquidaciones = eventos.filter(({ tipo, datos }) => tipo === "liquidacion" && datos);
+  const mensajes = eventos.filter(({ tipo, datos }) => tipo === "mensaje" && datos);
+  const casosLiquidados = new Set(liquidaciones.map(({ datos }) => (datos as Liquidacion).casoId));
   return (
     <>
       <Link className="panel-enlace panel-enlace-volver" href="/panel/agricultores">
         <Icono nombre="volver" size={17} /> Agricultores
       </Link>
       <header className="panel-titulo panel-perfil">
-        <Avatar nombre={agricultor.nombre} tono={estados[agricultor.estado].tono} />
+        <Avatar nombre={nombre} tono="neutro" />
         <div>
-          <h1>{agricultor.nombre}</h1>
-          <p><Icono nombre="ubicacion" size={17} /> {agricultor.comuna} · <span className="panel-capitalizar">{agricultor.producto}</span></p>
+          <h1>{nombre}</h1>
+          <p><Icono nombre="ubicacion" size={17} /> {agricultor.comuna || "Comuna sin registrar"}</p>
+          {!agricultor.nombre?.trim() && <p className="panel-secundario">Ref. {agricultor.id.slice(-8)}</p>}
         </div>
-        <EstadoAgricultor estado={agricultor.estado} />
       </header>
-      {alertas.map((alerta) => (
-        <a className={`panel-hallazgo ${alerta.corregida ? "panel-hallazgo-corregido" : ""}`} key={alerta.id} href="#liquidaciones">
-          <IconoTono nombre={alerta.corregida ? "check" : "alerta"} tono={alerta.corregida ? "verde" : "arcilla"} />
+      {cargos.map((cargo) => (
+        <a className="panel-hallazgo" key={claveCargo(cargo)} href="#liquidaciones">
+          <IconoTono nombre="alerta" tono="arcilla" />
           <span>
-            <strong>{alerta.corregida ? "Cobro corregido" : "Cobro no acordado"} · {alerta.concepto}</strong>
-            <span>{alerta.comprador}</span>
+            <strong>{cargo.dato.tipo === "cargo_no_acordado" ? "Cobro no acordado" : "Diferencia en el cobro"} · {cargo.dato.concepto}</strong>
+            <span><Fecha value={cargo.created_at} /></span>
           </span>
-          <strong>{montoDisponible(alerta.monto)}</strong>
+          <strong>{montoDisponible(cargo.dato.diferencia ?? cargo.dato.encontrado)}</strong>
           <Icono nombre="siguiente" size={18} />
         </a>
       ))}
@@ -135,12 +196,19 @@ export function DetalleAgricultor({ expediente }: { expediente: ExpedientePanel 
         <div className="panel-expediente-secciones">
           <section className="panel-tarjeta" id="tratos" aria-labelledby="titulo-tratos">
             <header className="panel-tarjeta-cabecera"><h2 id="titulo-tratos">Tratos</h2></header>
-            {tratos.length === 0 ? <p className="panel-sin-registros">Todavía no hay tratos registrados.</p> : (
+            {tratos.length === 0 ? <p className="panel-sin-registros">No hay tratos en esta página.</p> : (
               <ul className="panel-lista">
-                {tratos.map(({ acuerdo, estado }) => (
-                  <li className="panel-subtarjeta" key={`${acuerdo.casoId}-${acuerdo.version}`}>
-                    <Etiqueta tono="verde">{estadoTrato[estado]}</Etiqueta>
-                    <CondicionesTrato acuerdo={acuerdo} />
+                {tratos.map(({ id, datos }) => (
+                  <li className="panel-subtarjeta" key={id}>
+                    {cronologiaCompleta && !casosLiquidados.has((datos as Acuerdo).casoId) && (
+                      <Etiqueta tono="ambar">Liquidación pendiente</Etiqueta>
+                    )}
+                    <CondicionesTrato acuerdo={datos as Acuerdo} />
+                    {comprobantes[id] ? (
+                      <a className="panel-enlace" href={comprobantes[id]}>
+                        Abrir comprobante del trato <Icono nombre="flecha" size={16} />
+                      </a>
+                    ) : <p className="panel-secundario">Comprobante pendiente</p>}
                   </li>
                 ))}
               </ul>
@@ -148,29 +216,16 @@ export function DetalleAgricultor({ expediente }: { expediente: ExpedientePanel 
           </section>
           <section className="panel-tarjeta" id="liquidaciones" aria-labelledby="titulo-liquidaciones">
             <header className="panel-tarjeta-cabecera"><h2 id="titulo-liquidaciones">Liquidaciones</h2></header>
-            {tieneLiquidaciones ? tratos.flatMap(({ liquidaciones }) =>
-              liquidaciones.map(({ liquidacion, auditoria, observaciones }) => (
-                <RevisionPago key={liquidacion.id} liquidacion={liquidacion} auditoria={auditoria} observaciones={observaciones} />
-              ))) : <p className="panel-sin-registros">Todavía no hay liquidaciones registradas.</p>}
+            {liquidaciones.length === 0 ? <p className="panel-sin-registros">No hay liquidaciones en esta página.</p> :
+              liquidaciones.map(({ id, datos, created_at }) => (
+                <RevisionPago key={id} liquidacion={datos as Liquidacion} fecha={created_at}
+                  cargos={cargos.filter(({ liquidacion_id }) => liquidacion_id === id)} />
+              ))}
           </section>
           <section className="panel-tarjeta" id="reclamos" aria-labelledby="titulo-reclamos">
-            <header className="panel-tarjeta-cabecera"><h2 id="titulo-reclamos">Reclamos generados</h2></header>
-            {tieneReclamos ? tratos.flatMap(({ acuerdo, reclamos }) =>
-              reclamos.map((reclamo, indice) => (
-                <article className="panel-subtarjeta" key={`${acuerdo.casoId}-${acuerdo.version}-${indice}`}>
-                  <div className="panel-trato-cabecera">
-                    <div>
-                      <h3>{acuerdo.oferta.comprador.nombre}</h3>
-                      <p className="panel-secundario"><Fecha value={reclamo.fecha} conHora /></p>
-                    </div>
-                    <Etiqueta tono={reclamo.estado === "resuelto" ? "verde" : "ambar"}>
-                      {reclamo.estado === "resuelto" ? "Resuelto" : "Preparado"}
-                    </Etiqueta>
-                  </div>
-                  <blockquote className="panel-reclamo">{reclamo.texto}</blockquote>
-                  <CopiarReclamo texto={reclamo.texto} />
-                </article>
-              ))) : <p className="panel-sin-registros">Todavía no hay reclamos generados.</p>}
+            <header className="panel-tarjeta-cabecera"><h2 id="titulo-reclamos">Reclamos</h2></header>
+            {reclamos.length === 0 ? <p className="panel-sin-registros">No hay reclamos en esta página.</p> :
+              reclamos.map((reclamo) => <TarjetaReclamo key={reclamo.id} reclamo={reclamo} />)}
           </section>
         </div>
         <section className="panel-tarjeta" id="conversacion" aria-labelledby="titulo-conversacion">
@@ -178,29 +233,11 @@ export function DetalleAgricultor({ expediente }: { expediente: ExpedientePanel 
             <h2 id="titulo-conversacion">Conversación</h2>
             <p className="panel-secundario">Mensajes de WhatsApp en orden cronológico.</p>
           </header>
-          {mensajes.length === 0 ? <p className="panel-sin-registros">Todavía no hay mensajes.</p> : (
+          {mensajes.length === 0 ? <p className="panel-sin-registros">No hay mensajes en esta página.</p> : (
             <ol className="panel-linea-tiempo panel-lista" role="list">
-              {mensajes.map((mensaje) => (
-                <li key={mensaje.id}>
-                  <IconoTono nombre={mensaje.tipo} tono={mensaje.autor === "acordao" ? "verde" : "neutro"} />
-                  <div className="panel-evento">
-                    <header>
-                      <strong>{mensaje.autor === "acordao" ? "Acordao AI" : agricultor.nombre}</strong>
-                      <span className="panel-secundario"><Fecha value={mensaje.fecha} conHora /></span>
-                    </header>
-                    <p className="panel-tipo-mensaje">{tipoMensaje[mensaje.tipo]}</p>
-                    <p>{mensaje.texto}</p>
-                    {mensaje.fotoUrl && (
-                      <a className="panel-foto" href={mensaje.fotoUrl} target="_blank" rel="noreferrer">
-                        <Image src={mensaje.fotoUrl} alt={mensaje.texto} width={1320} height={800} unoptimized />
-                        <span className="panel-enlace">
-                          Abrir foto original<span className="sr-only"> (nueva pestaña)</span>
-                          <Icono nombre="flecha" size={16} />
-                        </span>
-                      </a>
-                    )}
-                  </div>
-                </li>
+              {mensajes.map(({ id, datos, created_at }) => (
+                <MensajeExpediente key={id} fecha={created_at} mensaje={datos as Mensaje}
+                  nombre={nombre} />
               ))}
             </ol>
           )}

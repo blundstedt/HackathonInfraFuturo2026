@@ -3,12 +3,19 @@ import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { Icono } from "@/components/panel/icono";
 import { NavegacionPanel } from "@/components/panel/navegacion";
+import { connection } from "next/server";
+import { modoDemo } from "@/components/panel/lecturas";
 import "./panel.css";
 
 export const metadata: Metadata = {
   title: { default: "Panel del asesor · Acordao AI", template: "%s · Acordao AI" },
   description: "Seguimiento de agricultores, acuerdos y liquidaciones con Acordao AI.",
 };
+
+async function ModoPanel() {
+  await connection();
+  return <span className="panel-demo"><span />{modoDemo() ? "Demo · Datos de ejemplo" : "Cartera del asesor"}</span>;
+}
 
 export default function LayoutPanel({ children }: { children: ReactNode }) {
   return (
@@ -27,7 +34,7 @@ export default function LayoutPanel({ children }: { children: ReactNode }) {
       <div className="panel-area">
         <header className="panel-topbar">
           <span>Panel del asesor</span>
-          <span className="panel-demo"><span /> Datos de ejemplo</span>
+          <Suspense><ModoPanel /></Suspense>
         </header>
         <main className="panel-contenido" id="contenido-panel" tabIndex={-1}>
           {children}
