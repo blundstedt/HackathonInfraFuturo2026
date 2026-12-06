@@ -16,7 +16,7 @@ const pasos = [
 
 export default function Home() {
   const demo = ejemploDeComprobante("demo-cebolla");
-  const embalaje = cobrosParaReclamar(demo?.revision?.conciliacion)[0];
+  const embalaje = cobrosParaReclamar(demo?.conciliacion)[0];
   return <main className={s.sitio}>
     <header className={s.cabecera}><span className={s.firma}><span className="brote" aria-hidden="true" />Acordao AI</span>
       <a href="#como-funciona">Cómo funciona</a></header>
@@ -27,11 +27,11 @@ export default function Home() {
         <p className={s.canal}><strong>WhatsApp de prueba</strong><br />Acceso pendiente de confirmación.</p>
         <Link className={s.accion} href="/simulador">Abrir el simulador web <span aria-hidden="true">↗</span></Link>
       </div>
-      {demo?.revision?.conciliacion && embalaje && <aside className={s.recibo}>
+      {demo?.conciliacion && embalaje && <aside className={s.recibo}>
         <p className={s.etiqueta}>Caso de ejemplo · Cebolla</p>
         <h2>Liquidación de venta</h2>
-        <dl><div><dt>Pago acordado para los kilos aceptados</dt><dd>{clp(demo.revision.conciliacion.netoEsperado)}</dd></div>
-          <div><dt>Pagado por el comprador</dt><dd>{clp(demo.revision.conciliacion.netoPagado)}</dd></div></dl>
+        <dl><div><dt>Pago acordado para los kilos aceptados</dt><dd>{clp(demo.conciliacion.netoEsperado)}</dd></div>
+          <div><dt>Pagado por el comprador</dt><dd>{clp(demo.conciliacion.netoPagado)}</dd></div></dl>
         <div className={s.hallazgo}><strong>{clp(embalaje.encontrado ?? 0)}</strong><span>Cobro detectado en el ejemplo. El agricultor confirmó que nunca pactó el embalaje.</span></div>
         <Link href="/trato/demo-cebolla">Ver el comprobante de ejemplo <span aria-hidden="true">→</span></Link>
       </aside>}

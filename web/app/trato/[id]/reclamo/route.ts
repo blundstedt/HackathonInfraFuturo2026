@@ -1,13 +1,16 @@
-import { buscarComprobante } from "../../expediente";
+import { leerParaDescarga } from "../../expediente";
 import { cobrosParaReclamar, datosDelTrato, datosDeLiquidacion } from "../../datos";
 import { PDFDocument } from "../../_vendor/pdf-lib/index.mjs";
 
-export async function GET(_request: Request, { params }: RouteContext<"/trato/[id]/reclamo">) {
+export async function GET(request: Request, { params }: RouteContext<"/trato/[id]/reclamo">) {
   const { id } = await params;
-  const trato = await buscarComprobante(id);
-  const cobros = cobrosParaReclamar(trato?.revision?.conciliacion);
-  if (!trato?.revision?.conciliacion || !cobros.length) return new Response("Reclamo no disponible.", { status: 404, headers: { "Cache-Control": "private, no-store" } });
-  const { acuerdo, revision, etiqueta } = trato;
+  const resultado = await leerParaDescarga(id, request);
+  const denegar = (status: number) => new Response("Reclamo no disponible.", { status, headers: { "Cache-Control": "private, no-store" } });
+  if (typeof resultado === "number") return denegar(resultado);
+  const { trato, etiqueta } = resultado;
+  const { acuerdo, liquidacion, conciliacion } = trato;
+  const cobros = cobrosParaReclamar(conciliacion);
+  if (!liquidacion?.confirmadaPorAgricultor || !cobros.length) return denegar(404);
   const doc = await PDFDocument.create();
   doc.setTitle("Solicitud de revisión del pago y comprobante del trato");
   doc.setLanguage("es-CL");
@@ -35,7 +38,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/trato/[i
   parrafo("Solicitud de revisión del pago", 25, negrita);
   parrafo("A " + acuerdo.oferta.comprador.nombre + ",");
   parrafo("Les solicito revisar la liquidación de mi venta de " + acuerdo.oferta.producto + ". Adjunto el comprobante con las condiciones acordadas.");
-  for (const [nombre, valor] of datosDeLiquidacion(revision)) parrafo(nombre + ": " + valor, 14);
+  for (const [nombre, valor] of datosDeLiquidacion(trato)) parrafo(nombre + ": " + valor, 14);
   parrafo("Cobros confirmados fuera del trato", 17, negrita);
   for (const o of cobros) parrafo(o.mensaje);
   parrafo("Les pido explicar el descuento y reintegrar el monto cobrado fuera del trato. Agradezco su respuesta por escrito.");

@@ -20,16 +20,17 @@ const liquidacion: Liquidacion = {
   totalPagado: 2851200, confirmadaPorAgricultor: true,
 };
 export interface Comprobante {
-  acuerdo: Acuerdo;
-  revision: { liquidacion: Liquidacion; conciliacion: Conciliacion } | null;
+  acuerdo: Omit<Acuerdo, "id" | "casoId" | "transcripcion">;
+  liquidacion: Omit<Liquidacion, "id" | "casoId" | "compradorRut"> | null;
+  conciliacion: Conciliacion | null;
 }
 export function ejemploDeComprobante(id: string): Comprobante | undefined {
-  if (id === "demo-cebolla-pendiente") return { acuerdo, revision: null };
+  if (id === "demo-cebolla-pendiente") return { acuerdo, liquidacion: null, conciliacion: null };
   if (id !== "demo-cebolla") return;
-  return { acuerdo, revision: { liquidacion, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) } };
+  return { acuerdo, liquidacion, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
 }
 
-export function datosDelTrato({ oferta: o, fecha, volumenKg }: Acuerdo): [string, string][] {
+export function datosDelTrato({ oferta: o, fecha, volumenKg }: Comprobante["acuerdo"]): [string, string][] {
   const fechaLocal = new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeZone: "America/Santiago" });
   const cargos = o.cargosDeclarados.map(c => [
     c.concepto, c.montoFijo != null && clp(c.montoFijo),
@@ -44,19 +45,20 @@ export function datosDelTrato({ oferta: o, fecha, volumenKg }: Acuerdo): [string
     ["Condiciones de pago", o.pagaSoloAceptado ? "Se pagan solo los kilos aceptados." : "Se pagan todos los kilos entregados."],
     ["Otros descuentos acordados", cargos.join(". ") || "Ninguno"],
     ["Plazo de pago", o.plazoPagoDias == null ? "Sin plazo registrado" : o.plazoPagoDias + " días"],
-    ["Fecha del trato", fechaLocal.format(new Date(fecha))],
+    ["Fecha del trato", fechaLocal.format(new Date(fecha.length === 10 ? fecha + "T12:00:00Z" : fecha))],
   ];
 }
-export function datosDeLiquidacion({ liquidacion, conciliacion }: NonNullable<Comprobante["revision"]>): [string, string][] {
+export function datosDeLiquidacion({ liquidacion, conciliacion }: Comprobante): [string, string][] {
+  if (!liquidacion?.confirmadaPorAgricultor) return [];
   return [
     ["Kilos recibidos", liquidacion.kgRecibidos.toLocaleString("es-CL") + " kg"],
     ["Kilos rechazados", liquidacion.kgRechazados.toLocaleString("es-CL") + " kg"],
     ...liquidacion.lineas.map(({ concepto, monto }): [string, string] => [concepto, clp(monto)]),
-    ["Según el trato", clp(conciliacion.netoEsperado)],
+    ...(conciliacion ? [["Neto esperado", clp(conciliacion.netoEsperado)], ["Neto pagado", clp(conciliacion.netoPagado)]] satisfies [string, string][] : []),
     ["Pago en la liquidación", clp(liquidacion.totalPagado)],
   ];
 }
 
-export function cobrosParaReclamar(conciliacion?: Conciliacion) {
+export function cobrosParaReclamar(conciliacion?: Conciliacion | null) {
   return conciliacion?.observaciones.filter(o => o.tipo === "cargo_no_acordado") ?? [];
 }
