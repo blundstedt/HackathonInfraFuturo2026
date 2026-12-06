@@ -25,6 +25,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:conversacion
+      - run: node --experimental-strip-types --test "tests/producto/*.test.mjs"
       - run: npx next typegen
       - run: npx tsc --noEmit
       - run: npm run build
@@ -62,3 +63,4 @@ jobs:
           for archivo in supabase/tests/*.sql; do psql -X -v ON_ERROR_STOP=1 -f "$archivo"; done
           node --experimental-strip-types supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
           node --test supabase/tests/concurrencia_v2.test.mjs
+          node --experimental-strip-types --test supabase/tests/tres_capas.test.mjs
