@@ -1,0 +1,20 @@
+{
+  "name": "acordao-whatsapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env index.mjs",
+    "start": "node --env-file-if-exists=.env index.mjs",
+    "pair": "node --env-file-if-exists=.env index.mjs --pair",
+    "eco": "node --env-file-if-exists=.env index.mjs --eco",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.1.0",
+    "qrcode": "1.5.4"
+  }
+}

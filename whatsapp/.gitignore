@@ -1,0 +1,11 @@
+.auth*/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.png
+*.log
+*.jsonl
+media/
+tmp/
+node_modules/
