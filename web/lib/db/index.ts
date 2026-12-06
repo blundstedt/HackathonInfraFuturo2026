@@ -62,6 +62,7 @@ async function leerTodo(): Promise<Record<string, Conversacion>> {
 // Si Supabase falla (por ejemplo, aún no se corrió la migración 0004), se usa el JSON local para que el bot no se caiga.
 let avisado = false;
 function supabaseFallo(e: unknown) {
+  if (process.env.VERCEL) throw e;
   if (!avisado) console.error(`[db] Supabase falló, uso el JSON local: ${e instanceof Error ? e.message : e}`);
   avisado = true;
 }

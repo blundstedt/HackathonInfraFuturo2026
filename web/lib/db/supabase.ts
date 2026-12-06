@@ -3,6 +3,7 @@ export function tieneSupabase(): boolean {
   const url = process.env.SUPABASE_URL;
   const clave = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (Boolean(url) !== Boolean(clave)) throw new Error("Configuración incompleta de Supabase.");
+  if (!url && process.env.VERCEL) throw new Error("Supabase es obligatorio en Vercel.");
   return Boolean(url && clave);
 }
 
