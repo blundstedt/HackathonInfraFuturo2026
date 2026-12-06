@@ -23,6 +23,45 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run test:conversacion
+      - run: node --experimental-strip-types --test "tests/producto/*.test.mjs"
+      - run: npx next typegen
+      - run: npx tsc --noEmit
       - run: npm run build
+      - run: node --experimental-strip-types --test "tests/panel/*.test.mjs"
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: local_ci
+          POSTGRES_DB: acordao_ci
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGDATABASE: acordao_ci
+      PGUSER: postgres
+      PGPASSWORD: local_ci
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Migraciones y aislamiento por titular
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/ci/bootstrap.sql
+          for archivo in supabase/migrations/*.sql; do psql -X -v ON_ERROR_STOP=1 -f "$archivo"; done
+          for archivo in supabase/tests/*.sql; do psql -X -v ON_ERROR_STOP=1 -f "$archivo"; done
+          node --experimental-strip-types supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
+          node --test supabase/tests/concurrencia_v2.test.mjs
+          node --experimental-strip-types --test supabase/tests/tres_capas.test.mjs

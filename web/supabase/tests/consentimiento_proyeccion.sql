@@ -1,5 +1,14 @@
--- Ejecutar con rol administrador en una base de pruebas que aplique 0014.
+-- Ejecutar con rol administrador en una base de pruebas que aplique 0018.
 begin;
+
+create function pg_temp.guardar_legacy(numero text, datos jsonb)
+returns void language plpgsql as $$
+declare sello uuid := (public.privacidad_v1_leer(numero)->>'generacion')::uuid;
+begin
+  if public.privacidad_v1_guardar(numero,sello,datos || jsonb_build_object('telefono',numero)) is distinct from 'ok' then
+    raise exception 'No se pudo guardar la conversación legada autorizada';
+  end if;
+end $$;
 
 -- Simula un estado guardado antes de que 0005 proyectara agricultores.
 alter table bot_conversaciones disable trigger bot_estado_panel;
@@ -71,9 +80,13 @@ begin
   update agricultores set recordatorios_autorizados_at = now() where id = persona;
 
   update agricultores set consentimiento_at = null where id = persona;
-  update bot_conversaciones set estado = negociado where telefono = tel;
-  update bot_conversaciones set estado = jsonb_set(negociado,'{acuerdo,version}','2') where telefono = tel;
-  update bot_conversaciones set estado = jsonb_set(negociado,'{acuerdo,casoId}','"clave-durante-retiro"') where telefono = tel;
+  if public.privacidad_v1_guardar(tel,null,negociado || jsonb_build_object('telefono',tel)) is distinct from 'bloqueada'
+    or public.privacidad_v1_guardar(tel,null,jsonb_set(negociado,'{acuerdo,version}','2') ||
+      jsonb_build_object('telefono',tel)) is distinct from 'bloqueada'
+    or public.privacidad_v1_guardar(tel,null,jsonb_set(negociado,'{acuerdo,casoId}','"clave-durante-retiro"') ||
+      jsonb_build_object('telefono',tel)) is distinct from 'bloqueada' then
+    raise exception 'La escritura legada siguió habilitada después del retiro';
+  end if;
   if (select consentimiento_at from agricultores where id = persona) is not null
     or exists(select 1 from casos c where c.agricultor_id = persona and c.clave_trato = 'clave-durante-retiro')
     or (select count(*) from acuerdos where caso_id = caso) is distinct from 1::bigint
@@ -87,13 +100,11 @@ begin
     raise exception 'Se afectó a otro agricultor durante el retiro';
   end if;
 
-  update bot_conversaciones set estado = preguntar where telefono = tel;
-  update bot_conversaciones set estado = negociado where telefono = tel;
-  if (select consentimiento_at from agricultores where id = persona) is not null then
-    raise exception 'Un estado viejo con trato equivale a aceptar el aviso de consentimiento';
+  if public.privacidad_v1_guardar(tel,null,inicio || jsonb_build_object('telefono',tel)) is distinct from 'bloqueada' then
+    raise exception 'Una actualización de conversación equivale a aceptar el aviso de consentimiento';
   end if;
-  update bot_conversaciones set estado = preguntar where telefono = tel;
-  update bot_conversaciones set estado = inicio where telefono = tel;
+  -- Representa un consentimiento nuevo y verificado fuera de la memoria V1.
+  update agricultores set consentimiento_at = clock_timestamp() where id = persona;
   select consentimiento_at into fecha_nueva from agricultores where id = persona;
   if fecha_nueva is null or fecha_nueva = fecha_previa or comprobante_leer(huella) is not null
     or expediente_resolver(tel,clave) is distinct from caso then
@@ -111,20 +122,18 @@ begin
   end if;
   usuario := panel_wa_resolver(repeat('b4',32));
 
-  update bot_conversaciones
-    set estado = negociado || jsonb_build_object('estado','confirmando_borrado') where telefono = tel;
-  update bot_conversaciones set estado = negociado where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object('estado','confirmando_borrado'));
+  perform pg_temp.guardar_legacy(tel,negociado);
   if expediente_resolver(tel,clave) is distinct from caso then raise exception 'El No borró el trato'; end if;
-  update bot_conversaciones
-    set estado = negociado || jsonb_build_object('estado','confirmando_borrado') where telefono = tel;
-  update bot_conversaciones set estado = preguntar where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object('estado','confirmando_borrado'));
+  perform pg_temp.guardar_legacy(tel,preguntar);
   if expediente_resolver(tel,clave) is distinct from caso then raise exception 'Un reinicio borró el trato'; end if;
-  update bot_conversaciones set estado = negociado where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,negociado);
 
-  update bot_conversaciones set estado = negociado || jsonb_build_object(
-    'estado','confirmando_liquidacion','lecturaPendiente',lectura) where telefono = tel;
-  update bot_conversaciones set estado = negociado || jsonb_build_object(
-    'estado','confirmando_cargo','lecturaPendiente',lectura) where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object(
+    'estado','confirmando_liquidacion','lecturaPendiente',lectura));
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object(
+    'estado','confirmando_cargo','lecturaPendiente',lectura));
   select id into strict pago_pendiente from liquidaciones where caso_id = caso and confirmada;
   detalle := expediente_leer(caso);
   if detalle#>>'{liquidacion,totalPagado}' is distinct from '90'
@@ -137,17 +146,17 @@ begin
 
   insert into liquidaciones(caso_id,datos,confirmada,created_at)
     values(caso,'{"totalPagado":80,"lineas":[]}',true,now()-interval '1 day') returning id into pago_anterior;
-  update bot_conversaciones set estado = estado where telefono = tel;
-  update bot_conversaciones set estado = negociado || jsonb_build_object(
-    'estado','confirmando_liquidacion','lecturaPendiente',lectura) where telefono = tel;
-  update bot_conversaciones set estado = negociado || jsonb_build_object(
-    'estado','confirmando_cargo','lecturaPendiente',lectura) where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,public.privacidad_v1_leer(tel)->'estado');
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object(
+    'estado','confirmando_liquidacion','lecturaPendiente',lectura));
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object(
+    'estado','confirmando_cargo','lecturaPendiente',lectura));
   if (select count(*) from liquidaciones where caso_id = caso) is distinct from 2::bigint then
     raise exception 'El guardado repetido duplicó la liquidación pendiente';
   end if;
-  update bot_conversaciones set estado = negociado || jsonb_build_object(
+  perform pg_temp.guardar_legacy(tel,negociado || jsonb_build_object(
     'estado','ofreciendo_reclamo','ultimaConciliacion',revision,'historial','[{}]'::jsonb,
-    'reclamoPendiente','{"concepto":"embalaje","monto":10}'::jsonb) where telefono = tel;
+    'reclamoPendiente','{"concepto":"embalaje","monto":10}'::jsonb));
   if not exists(select 1 from observaciones where liquidacion_id = pago_pendiente)
     or exists(select 1 from observaciones where liquidacion_id = pago_anterior)
     or (select count(*) from liquidaciones where caso_id = caso) is distinct from 2::bigint
@@ -159,9 +168,8 @@ begin
     (persona,null,'entrante','texto','mensaje de conversación general'),
     (otra_persona,otro_caso,'saliente','texto','mensaje de otro agricultor');
 
-  update bot_conversaciones
-    set estado = jsonb_set(estado,'{estado}','"confirmando_borrado"') where telefono = tel;
-  update bot_conversaciones set estado = inicio where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,jsonb_set(public.privacidad_v1_leer(tel)->'estado','{estado}','"confirmando_borrado"'));
+  perform pg_temp.guardar_legacy(tel,inicio);
   if expediente_leer(caso) is not null or expediente_resolver(tel,clave) is not null
     or comprobante_leer(huella_reconsentida) is not null
     or comprobante_emitir(tel,clave,repeat('a5',32)) is not null
@@ -181,16 +189,14 @@ begin
     raise exception 'El borrado debe limitarse al caso confirmado';
   end if;
 
-  insert into bot_conversaciones(telefono,estado) values(tel,negociado)
-    on conflict (telefono) do update set estado = excluded.estado;
-  update bot_conversaciones set estado = negociado where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,negociado);
+  perform pg_temp.guardar_legacy(tel,negociado);
   if exists(select 1 from bot_conversaciones where telefono = tel and estado ? 'acuerdo')
     or expediente_resolver(tel,clave) is not null then
     raise exception 'Un reintento reactivó el estado borrado';
   end if;
 
-  update bot_conversaciones
-    set estado = jsonb_set(negociado,'{acuerdo,casoId}','"proyeccion-nuevo-trato"') where telefono = tel;
+  perform pg_temp.guardar_legacy(tel,jsonb_set(negociado,'{acuerdo,casoId}','"proyeccion-nuevo-trato"'));
   caso_nuevo := expediente_resolver(tel,'proyeccion-nuevo-trato');
   if caso_nuevo is null or caso_nuevo = caso
     or comprobante_emitir(tel,'proyeccion-nuevo-trato',huella_nueva) is null then

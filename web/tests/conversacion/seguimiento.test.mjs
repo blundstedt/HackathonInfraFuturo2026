@@ -61,7 +61,9 @@ async function cierraPapas(enviar) {
 async function autorizaConfianza(enviar, nombre = "Ana Pérez", numero = "9 8765 4321") {
   assert.match(await enviar({ boton: "Sí" }), /¿Cómo se llama esa persona\?/);
   assert.match(await enviar(nombre), new RegExp(`WhatsApp de ${nombre}`));
-  return enviar(numero);
+  // El número no queda anotado hasta que la persona confirma nombre, número y qué se le va a avisar.
+  assert.match(await enviar(numero), /Confírmame: le aviso a .* ¿Está bien\?/);
+  return enviar({ boton: "Sí" });
 }
 
 // ---------- 1. Persona de confianza ----------
@@ -76,9 +78,15 @@ test("confianza: al cerrar el trato se ofrece, pide nombre y número, y manda un
   assert.match(await enviar({ boton: "Sí" }), /¿Cómo se llama esa persona\?/);
   assert.match(await enviar("Ana Pérez"), /¿Cuál es el WhatsApp de Ana Pérez\?/);
   assert.match(await enviar("hola 12"), /Ese número no me sirve/);
-  const listo = await enviar("9 8765 4321");
+  const confirma = await enviar("9 8765 4321");
+  assert.match(confirma, /Confírmame: le aviso a Ana Pérez al \+56 9 8765 4321\./);
+  assert.match(confirma, /No tendría acceso a tu cuenta ni a tu historial/);
+  assert.equal(enviar.copias.length, 0, "con solo el número todavía no se manda nada a un tercero");
+  assert.equal((await obtenerConversacion(enviar.telefono)).seguimiento.confianza, undefined);
+  const listo = await enviar({ boton: "Sí" });
   assert.match(listo, /Anotado: le aviso a Ana Pérez \(\+56 9 8765 4321\)/);
-  assert.match(listo, /Ya le mandé una copia corta de tu trato a Ana Pérez/);
+  assert.match(listo, /Voy a mandarle una copia corta de tu trato a Ana Pérez/);
+  assert.doesNotMatch(listo, /Ya le mandé/);
 
   assert.equal(enviar.copias.length, 1);
   const [copia] = enviar.copias;
@@ -109,14 +117,14 @@ test("confianza: con la autorización, el hallazgo de la liquidación también l
   assert.equal(enviar.copias[1].telefono, "56987654321");
 });
 
-test("confianza: si la liquidación cuadra, la copia dice que cuadra", TIEMPO, async () => {
+test("confianza: una revisión incompleta no se reenvía como conciliada", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   await cierraCebolla(enviar);
   await autorizaConfianza(enviar);
   await enviar(await foto());
   await enviar({ boton: "Sí" });
-  assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato/);
-  assert.match(enviar.copias.at(-1).texto, /La liquidación de Valle Sur cuadra con el trato: pagaron \$2\.851\.200\./);
+  assert.match(await enviar({ boton: "Sí" }), /Todavía no puedo decirte que está todo revisado/);
+  assert.equal(enviar.copias.length, 1, "solo se copió el trato, no la auditoría parcial");
 });
 
 test("confianza: «quitar persona de confianza» la retira y ya no se manda nada ni se vuelve a ofrecer", TIEMPO, async () => {
@@ -212,7 +220,7 @@ test("recordatorio: la copia a la persona de confianza sale una vez por trato, c
   // Con la autorización puesta, queda por contestar el recordatorio.
   assert.match(await enviar({ boton: "No" }), /no te recuerdo el pago/);
   const otro = await cierraPapas(enviar);
-  assert.match(otro, /Le mandé una copia corta de este trato a Luisa/);
+  assert.match(otro, /Voy a mandarle una copia corta de este trato a Luisa/);
   assert.equal(enviar.copias.length, 2);
 });
 
@@ -235,13 +243,16 @@ test("reclamo: los conceptos salen de la liquidación del agricultor, sin lista 
     await enviar({ boton: "No" });
     await enviar(await foto());
     const duda = await enviar({ boton: "Sí" });
-    assert.match(duda, /"Mantención cámara de frío" por \$40\.000 y "Cuota gremio" por \$15\.000/);
+    // Cada cargo se pregunta por separado.
+    assert.match(duda, /"Mantención cámara de frío" por \$40\.000/);
+    assert.doesNotMatch(duda, /Cuota gremio/);
+    assert.match(await enviar({ boton: "No" }), /"Cuota gremio" por \$15\.000/);
     const revision = await enviar({ boton: "No" });
     assert.match(revision, /Mantención cámara de frío.*Cuota gremio/s);
     const reclamo = await enviar({ boton: "Sí" });
-    assert.match(reclamo, /• "Mantención cámara de frío": \$40\.000, que no estaba en el trato/);
-    assert.match(reclamo, /• "Cuota gremio": \$15\.000, que no estaba en el trato/);
-    assert.match(reclamo, /Le pido devolver \$55\.000\./);
+    assert.match(reclamo, /• "Mantención cámara de frío": \$40\.000, que no tengo registrado en el trato/);
+    assert.match(reclamo, /• "Cuota gremio": \$15\.000, que no tengo registrado en el trato/);
+    assert.match(reclamo, /¿Me puede revisar y aclarar estas diferencias\? Suman \$55\.000\./);
     assert.doesNotMatch(reclamo, /Embalaje/);
     assert.match(reclamo, /Ley 20\.656/);
   } finally {
@@ -267,34 +278,27 @@ test("reclamo: con un solo cobro cita ese concepto tal como aparece en la liquid
     await enviar({ boton: "Sí" });
     await enviar({ boton: "No" });
     const reclamo = await enviar({ boton: "Sí" });
-    assert.match(reclamo, /descuento de \$32\.000 por "Arriendo de jaulas" que no estaba en el trato/);
+    assert.match(reclamo, /descuento de \$32\.000 por "Arriendo de jaulas" que no tengo registrado en el trato/);
   } finally {
     delete lectura.liquidacion;
   }
 });
 
-// ---------- 4. Pregunta de cierre ----------
+// ---------- 4. Cierre sin preguntas de siembra ----------
 
-test("cierre: al terminar la revisión pregunta qué piensa sembrar y la respuesta solo queda en el historial", TIEMPO, async () => {
+test("cierre: al terminar la revisión ya no se pregunta qué piensa sembrar", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   await cierraCebolla(enviar);
   await enviar({ boton: "No" });
   await enviar(await foto());
   await enviar({ boton: "Sí" });
   const cuadra = await enviar({ boton: "Sí" });
-  assert.match(cuadra, /Todo cuadra con el trato/);
-  assert.match(cuadra, /¿qué piensas sembrar la próxima temporada\?/);
-
-  const antes = llamadas.length;
-  const respuesta = "Pienso sembrar papas y un poco de ajo";
-  assert.match(await enviar(respuesta), /Anotado, gracias/);
-  assert.equal(llamadas.length, antes, "la respuesta no pasa por la IA ni cambia nada del trato");
-  const c = await obtenerConversacion(enviar.telefono);
-  assert.equal(c.historial.at(-1).proximaSiembra, respuesta);
-  assert.deepEqual(c.seguimiento.pasos, []);
+  assert.match(cuadra, /No encontré cobros de más/);
+  assert.doesNotMatch(cuadra, /sembrar/);
+  assert.deepEqual((await obtenerConversacion(enviar.telefono)).seguimiento.pasos, []);
 });
 
-test("cierre: después del reclamo también se pregunta, y un mensaje de ofertas no se toma como respuesta", TIEMPO, async () => {
+test("cierre: después del reclamo tampoco se pregunta, y un mensaje de ofertas sigue su camino", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   await cierraCebolla(enviar);
   await enviar({ boton: "No" });
@@ -303,21 +307,30 @@ test("cierre: después del reclamo también se pregunta, y un mensaje de ofertas
   await enviar({ boton: "No" });
   const reclamo = await enviar({ boton: "Sí" });
   assert.match(reclamo, /Ley 20\.656/);
-  assert.match(reclamo, /¿qué piensas sembrar la próxima temporada\?/);
-
-  const siguiente = await enviar(OFERTAS);
-  assert.doesNotMatch(siguiente, /Anotado, gracias/);
-  assert.match(siguiente, /cuántos te rechazan/);
-  assert.equal((await obtenerConversacion(enviar.telefono)).historial.at(-1).proximaSiembra, undefined);
+  assert.doesNotMatch(reclamo, /sembrar/);
+  assert.match(await enviar(OFERTAS), /cuántos te rechazan/);
 });
 
-test("cierre: preguntar algo no cuenta como respuesta", TIEMPO, async () => {
+// ---------- 5. Un nombre de confianza no atrapa otras consultas ----------
+
+test("confianza: una pregunta o una orden en lugar del nombre no queda como nombre y sigue su camino", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   await cierraCebolla(enviar);
-  await enviar({ boton: "No" });
-  await enviar(await foto());
+  assert.match(await enviar({ boton: "Sí" }), /¿Cómo se llama esa persona\?/);
+  const otra = await enviar("¿cuánto vendí este mes?");
+  assert.doesNotMatch(otra, /WhatsApp de/);
+  const c = await obtenerConversacion(enviar.telefono);
+  assert.deepEqual(c.seguimiento.pasos, []);
+  assert.equal(c.seguimiento.confianza, undefined);
+});
+
+test("confianza: el número de otra persona se confirma, y decir que no no anota a nadie", TIEMPO, async () => {
+  const enviar = await conConsentimiento();
+  await cierraCebolla(enviar);
   await enviar({ boton: "Sí" });
-  await enviar({ boton: "Sí" });
-  assert.doesNotMatch(await enviar("¿cuánto me pagaron este mes?"), /Anotado, gracias/);
-  assert.equal((await obtenerConversacion(enviar.telefono)).historial.at(-1).proximaSiembra, undefined);
+  await enviar("Ana Pérez");
+  assert.match(await enviar("9 8765 4321"), /Confírmame/);
+  assert.match(await enviar({ boton: "No" }), /no anoto a nadie/);
+  assert.equal(enviar.copias.length, 0);
+  assert.equal((await obtenerConversacion(enviar.telefono)).seguimiento.confianza, undefined);
 });

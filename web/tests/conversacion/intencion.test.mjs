@@ -245,7 +245,7 @@ test("Comprobante trato <ref> y Explícame trato <ref> buscan solo entre los tra
 
   const explicar = await procesarMensaje({ telefono: TELEFONO, texto: `Explícame trato ${ref(CEBOLLA)}` });
   assert.match(dicho(explicar), /Tu trato con Valle Sur: 9\.000 kg a \$340 el kilo/);
-  assert.match(dicho(explicar), /Te pagaron \$2\.851\.200/);
+  assert.match(dicho(explicar), /La liquidación indica \$2\.851\.200/);
   assert.match(dicho(explicar), /descuento de \$86\.400 por "Embalaje"/);
   assert.ok(explicar[0].voz, "Explícame responde también con audio");
 });
@@ -332,7 +332,7 @@ test("corregir una venta sin casoId conserva el total y las demás ventas iguale
       await procesarMensaje({ telefono: TELEFONO, texto: "nada" });
 
       const resumen = await procesarMensaje({ telefono: TELEFONO, texto: "cuánto me pagaron" });
-      assert.ok(dicho(resumen).includes(`pagaron $${total} en ${registros} venta(s)`), dicho(resumen));
+      assert.ok(dicho(resumen).includes(`liquidaciones que revisé suman $${total} en ${registros} venta(s)`), dicho(resumen));
       assert.equal(conv().historial.filter((fila) => !fila.casoId).length, registros - 1);
     }
   }

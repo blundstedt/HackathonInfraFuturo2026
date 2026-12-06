@@ -17,7 +17,9 @@ export async function registrarTurno(telefono: string, entrada: Mensaje, salidas
   if (claveTrato && !caso_id) return;
   if (adjunto) {
     try {
-      media_path = await guardarAdjunto(persona.id, turnoId + ":0", adjunto);
+      const original = await guardarAdjunto(persona.id, adjunto);
+      media_path = original?.ruta ?? null;
+      if (original?.archivo) entrada = { ...entrada, detalle: { ...entrada.detalle, archivo: original.archivo } };
     } catch {
       console.error("[vonage] No se pudo guardar el adjunto.");
     }

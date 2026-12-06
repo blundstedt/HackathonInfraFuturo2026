@@ -4,8 +4,7 @@ import { createHash } from "node:crypto";
 import { rpc, tieneSupabase } from "@/lib/db/supabase";
 
 export function claveIp(request: Request): string {
-  const reenviada = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = reenviada || request.headers.get("x-real-ip")?.trim() || "sin-ip";
+  const ip = (process.env.VERCEL ? request.headers.get("x-vercel-forwarded-for") : request.headers.get("x-real-ip"))?.split(",")[0]?.trim() || "sin-ip";
   return createHash("sha256").update(ip).digest("hex");
 }
 

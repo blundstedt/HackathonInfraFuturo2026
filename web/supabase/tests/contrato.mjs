@@ -13,7 +13,9 @@ const clave = telefonoCanal + "-ejemplo";
 const trato = { ...pendiente.acuerdo, casoId: clave };
 const estado = { consentimiento: true, acuerdo: trato, historial: [] };
 const { liquidacion, conciliacion, reclamo } = confirmado;
-assert.deepEqual(conciliacion, conciliarLiquidacion(trato, { ...liquidacion, casoId: clave }, [], { cargosConfirmados: true }));
+const actual = conciliarLiquidacion(trato, { ...liquidacion, casoId: clave }, [], { cargosConfirmados: true });
+// El expediente V1 puede convivir con campos adicionales de auditoría del motor V2.
+for (const [campo, esperado] of Object.entries(conciliacion)) assert.deepEqual(actual[campo], esperado);
 console.log(`begin;
 do $prueba$
 declare

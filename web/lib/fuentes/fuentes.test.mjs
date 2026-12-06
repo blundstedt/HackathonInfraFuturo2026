@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { precioMayoristaHoy, verificarComprador } from "./index.ts";
+import { contextoCebolla, esComparableConCebollaMayorista, precioMayoristaHistorico, precioMayoristaHoy, referenciaLegalPorProducto, verificarComprador } from "./index.ts";
+import { crearConsultaCebollaOdepa } from "./odepa.ts";
 
 const boletin = JSON.parse(readFileSync(new URL("./odepa.json", import.meta.url), "utf8"));
 const corte = new Date(`${boletin.cierreBoletin}T12:00:00Z`);
@@ -39,15 +40,92 @@ test("ODEPA normaliza tildes, plurales y mayúsculas y rechaza productos descono
   }
 });
 
-test("ODEPA conserva el último registro después del domingo y no anticipa datos futuros en Chile", async () => {
+test("ODEPA usa la fecha chilena y conserva el boletín expirado solo en el historial", async t => {
   const antesDelCorteEnChile = new Date(`${boletin.cierreBoletin}T02:59:59Z`);
   const unaSemanaDespues = new Date(corte);
   unaSemanaDespues.setUTCDate(unaSemanaDespues.getUTCDate() + 7);
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("sin red"); });
   for (const referencia of boletin.referencias) {
     assert.equal(await precioMayoristaHoy(referencia.producto, antesDelCorteEnChile), null);
-    assert.deepEqual(await precioMayoristaHoy(referencia.producto, unaSemanaDespues), referencia);
+    assert.equal(await precioMayoristaHoy(referencia.producto, unaSemanaDespues), null);
     assert.equal(await precioMayoristaHoy(referencia.producto, new Date("invalid")), null);
+    assert.deepEqual(precioMayoristaHistorico(referencia.producto), referencia);
   }
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+const fila = {
+  Producto: "Cebolla",
+  Mercado: "Terminal Hortofrutícola Agro Chillán",
+  "Variedad / Tipo": "Sin especificar",
+  Calidad: "1a nueva(o)",
+  "Unidad de comercializacion": "$/malla 18 kilos",
+  Origen: "Región de O'Higgins",
+  Fecha: "2026-12-07",
+  "Precio promedio": "17900,50",
+};
+const datos = (...records) => Response.json({ success: true, result: { records, total: records.length } });
+
+test("ODEPA valida la serie y su ventana y comparte la consulta hasta que vence", async t => {
+  let reloj = 0;
+  const consultar = crearConsultaCebollaOdepa(() => reloj);
+  const fetch = t.mock.method(globalThis, "fetch", async (url, opciones) => {
+    assert.equal(new URL(url).hostname, "datos.odepa.gob.cl");
+    assert.ok(opciones.signal instanceof AbortSignal);
+    const filtros = JSON.parse(new URL(url).searchParams.get("filters"));
+    assert.equal(filtros.Fecha[0], "2026-12-09");
+    assert.equal(filtros["Unidad de comercializacion"], "$/malla 18 kilos");
+    return datos(
+      { ...fila, Fecha: "2026-12-10" },
+      { ...fila, Fecha: "2026-12-09", "Unidad de comercializacion": "$/malla 17 kilos" },
+      { ...fila, Fecha: "2026-12-08" }, { ...fila, Fecha: "2026-12-08" },
+      fila,
+      { ...fila, Fecha: "2026-12-02" },
+    );
+  });
+  const [primero, simultaneo] = await Promise.all([consultar("2026-12-09"), consultar("2026-12-09")]);
+  assert.deepEqual(primero, simultaneo);
+  assert.notEqual(primero, simultaneo);
+  assert.equal(primero.fecha, "2026-12-07");
+  assert.equal(primero.precioPromedio, 17900.5);
+  assert.match(primero.unidad, /IVA.*18 kg.*variedad/);
+  assert.equal(fetch.mock.callCount(), 1);
+  reloj += 15 * 60_000;
+  await consultar("2026-12-09");
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("ODEPA omite observaciones obsoletas y permite reintentar después de una caída", async t => {
+  let reloj = 0;
+  const consultar = crearConsultaCebollaOdepa(() => reloj);
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new DOMException("timeout", "TimeoutError");
+  });
+  assert.equal(await consultar("2026-12-09"), null);
+  assert.equal(await consultar("2026-12-10"), null);
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => datos({ ...fila, Fecha: "2026-12-01" }));
+  reloj += 60_000;
+  assert.equal(await consultar("2026-12-09"), null);
+  assert.equal(await consultar("2026-12-09"), null);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("ODEPA solo compara eslabones, unidades, variedades y bases equivalentes", () => {
+  assert.equal(esComparableConCebollaMayorista(contextoCebolla), true);
+  for (const incomparables of [
+    { eslabon: "predio" }, { unidad: "malla de 17 kg" }, { variedad: "Morada" },
+    { iva: "desconocido" }, { mercado: "otro" }, { calidad: "otra" }, { producto: "papa" },
+  ]) {
+    assert.equal(esComparableConCebollaMayorista({ ...contextoCebolla, ...incomparables }), false);
+  }
+});
+
+test("la ley remite al reglamento especial y no atribuye una infracción para cebolla", () => {
+  assert.match(referenciaLegalPorProducto("trigo").reglamentoUrl, /trigo/);
+  assert.match(referenciaLegalPorProducto("uva vinífera").reglamentoUrl, /uva-vinifera/);
+  assert.equal(referenciaLegalPorProducto("uva").reglamentoUrl, null);
+  assert.equal(referenciaLegalPorProducto("cebolla").reglamentoUrl, null);
 });
 
 const interprete = process.platform === "win32" ? "python" : "python3";
@@ -144,6 +222,7 @@ test("Croma comunica coincidencias de texto sin atribuir causas al comprador", a
   });
   const resultado = await verificarComprador("SINTETICO", "Empresa ficticia");
   assert.match(resultado.fuente, /3 coincidencias de texto/);
+  assert.match(resultado.fuente, /homónimos/);
   assert.match(resultado.fuente, /identidad.*pendientes de revisión/i);
   assert.equal(resultado.causasJudiciales, undefined);
   assert.equal(resultado.activoEnSii, undefined);
@@ -179,6 +258,6 @@ test("Croma rechaza respuestas inválidas y maneja errores HTTP, JSON y de red",
   assert.equal(await verificarComprador("SINTETICO", "Empresa ficticia"), null);
   globalThis.fetch.mock.mockImplementation(async () => new Response("no es JSON"));
   assert.equal(await verificarComprador("SINTETICO", "Empresa ficticia"), null);
-  globalThis.fetch.mock.mockImplementation(async () => { throw new Error("sin red"); });
+  globalThis.fetch.mock.mockImplementation(async () => { throw new DOMException("timeout", "TimeoutError"); });
   assert.equal(await verificarComprador("SINTETICO", "Empresa ficticia"), null);
 });

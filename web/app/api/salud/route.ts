@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import { respuestaSupabase } from "@/lib/db/supabase";
+import { retiroWhatsAppLegadoDisponible } from "@/lib/db/comercial/elegibilidad";
 import { registrar } from "@/lib/infra";
+import { servicioComercial } from "@/lib/db/comercial/composicion";
 
 export async function GET() {
   await connection();
@@ -17,16 +19,32 @@ export async function GET() {
     if (!baseDatos) registrar("salud", "La consulta a la base de datos falló");
   }
 
+  const vonage = ["VONAGE_API_KEY", "VONAGE_API_SECRET", "VONAGE_SIGNATURE_SECRET", "VONAGE_WHATSAPP_FROM"].every(presente);
+  const ia = presente("VELUM_API_KEY") || presente("GEMINI_API_KEY");
+  const sha = process.env.VERCEL_GIT_COMMIT_SHA;
+  const v2 = process.env.COMERCIAL_V2 === "1";
+  let esquemaV2 = false;
+  if (v2 && baseDatos) {
+    try {
+      esquemaV2 = await retiroWhatsAppLegadoDisponible();
+    } catch {
+      registrar("salud", "El esquema comercial no está disponible");
+    }
+  }
   return Response.json({
-    vonage: ["VONAGE_API_KEY", "VONAGE_API_SECRET", "VONAGE_SIGNATURE_SECRET", "VONAGE_WHATSAPP_FROM"].every(presente),
+    commit: sha && /^[a-f0-9]{40}$/i.test(sha) ? sha : null,
+    estadoBase: baseDatos ? "verificada" : "no_disponible",
+    comercialV2: v2 ? (servicioComercial.motorIntegrado && esquemaV2 ? "integrado" : "no_disponible") : "apagado",
+    proveedoresConfigurados: { vonage, ia },
+    vonage,
     supabase,
-    ia: presente("VELUM_API_KEY") || presente("GEMINI_API_KEY"),
+    ia,
     elevenLabs: presente("ELEVENLABS_API_KEY") && presente("ELEVENLABS_VOICE_ID"),
     croma: presente("CROMA_API_KEY"),
     firecrawl: presente("FIRECRAWL_API_KEY"),
     baseDatos,
   }, {
-    status: baseDatos ? 200 : 503,
+    status: baseDatos && vonage && ia && (!v2 || (servicioComercial.motorIntegrado && esquemaV2)) ? 200 : 503,
     headers: { "Cache-Control": "no-store" },
   });
 }

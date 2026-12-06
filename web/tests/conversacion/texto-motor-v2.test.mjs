@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { plantillaMotor } from "../../lib/canal/agente-v2-texto.ts";
+import { motorComercial } from "../../lib/motor/comercial.ts";
+
+test("un escenario conserva el trato y expresa el punto de empate sin invertir el consejo", () => {
+  const dato = valor => ({ valor, certeza: "confirmado" });
+  const comun = { flete: dato(0), iva: "excluido", unidad: "kg", cargos: [], cargosAclarados: true };
+  const caso = {
+    id: "cebolla", producto: "cebolla", cantidadKg: dato(9000), ofertas: [
+      { ...comun, id: "A", comprador: "Comprador A", precio: dato(300), pagaSoloAceptado: false },
+      { ...comun, id: "B", comprador: "Comprador B", precio: dato(340), pagaSoloAceptado: true, rechazo: dato(.04), flete: dato(180000) },
+    ],
+  };
+  const original = structuredClone(caso);
+  const resultado = motorComercial.ejecutar(caso, { tipo: "simular", escenario: { ofertaId: "B", rechazo: .08 } });
+  assert.deepEqual(resultado.datos.mejoresIds, ["A"]);
+  const voz = plantillaMotor("simular", resultado, caso, true);
+  assert.match(voz, /Comprador (A y Comprador B|B y Comprador A) dejan el mismo monto neto/);
+  assert.doesNotMatch(voz, /pasa de/);
+  assert.deepEqual(caso, original);
+});
+
+test("el texto separa deuda y exceso y conserva el precio por unidad", () => {
+  const comun = { estado: "completo", faltantes: [], advertencias: [] };
+  const saldo = plantillaMotor("saldo", {
+    ...comun, datos: { saldoDocumentado: -62400, deudaDocumentada: 1468800, excesoDocumentado: 1531200 },
+  });
+  assert.match(saldo, /Queda por pagar/);
+  assert.match(saldo, /pago en exceso/);
+  const conciliar = plantillaMotor("conciliar", {
+    ...comun, datos: { perjuicioNeto: 0, montoPorAclarar: 0 },
+    diferencias: [{ concepto: "Ajuste", sentido: "favorable", monto: 1000 }],
+  });
+  assert.match(conciliar, /a tu favor/);
+  assert.doesNotMatch(conciliar, /a tu contra|por aclarar con el comprador/);
+  const precio = plantillaMotor("precio_minimo", {
+    ...comun, datos: { precioMinimo: 333.34, unidad: "kg", objetivoNeto: 2700000 },
+  });
+  assert.match(precio, /333,34 por kg/);
+});

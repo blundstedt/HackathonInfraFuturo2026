@@ -1,0 +1,36 @@
+{
+  "_nota": "Fixture ficticio V2 para pruebas aisladas; no contiene identidad ni contacto real.",
+  "casos": [
+    {
+      "id": "fixture-v2-cebolla-01", "revision": 4, "creadoEn": "2026-11-18T12:00:00.000Z", "actualizadoEn": "2026-12-01T12:00:00.000Z", "producto": "cebolla", "cantidadKg": { "valor": 9000, "certeza": "confirmado", "evidenciaId": "ev-acuerdo" }, "estado": "entregado",
+      "ofertas": [
+        { "id": "cebolla-a", "comprador": "Acopio El Trigal Ficticio", "producto": "cebolla", "precio": { "valor": 5400, "certeza": "informado" }, "unidad": "malla", "kgPorUnidad": 18, "retiro": "predio", "flete": { "valor": 0, "certeza": "confirmado" }, "pagaSoloAceptado": false, "cargos": [], "cargosAclarados": true },
+        { "id": "cebolla-b", "comprador": "Comercial Valle Ficticio", "producto": "cebolla", "precio": { "valor": 340, "certeza": "confirmado" }, "unidad": "kg", "retiro": "bodega", "flete": { "valor": 180000, "certeza": "informado" }, "pagaSoloAceptado": true, "cargos": [], "cargosAclarados": true }
+      ],
+      "acuerdos": [ { "id": "acuerdo-cebolla-1", "version": 2, "oferta": { "id": "cebolla-b", "comprador": "Comercial Valle Ficticio", "producto": "cebolla", "precio": { "valor": 340, "certeza": "confirmado" }, "unidad": "kg", "retiro": "bodega", "flete": { "valor": 180000, "certeza": "informado" }, "pagaSoloAceptado": true, "cargos": [], "cargosAclarados": true }, "cantidadKg": { "valor": 9000, "certeza": "confirmado" }, "fecha": "2026-11-18", "respaldo": "agricultor", "evidenciaIds": ["ev-acuerdo"] } ],
+      "entregas": [ { "id": "entrega-cebolla-1", "fecha": "2026-11-25", "kg": 9000, "evidenciaIds": ["ev-entrega"] } ],
+      "liquidaciones": [ { "id": "liq-cebolla-1", "acuerdoVersion": 2, "entregaIds": ["entrega-cebolla-1"], "fecha": "2026-11-29", "comprador": "Comercial Valle Ficticio", "kgRecibidos": 9000, "kgRechazados": 360, "lineas": [ { "id": "lin-aceptada", "concepto": "Cebolla aceptada", "cantidad": 8640, "unidad": "kg", "precio": 340, "monto": 2937600 }, { "id": "lin-embalaje", "concepto": "Embalaje", "cantidad": 8640, "unidad": "kg", "precio": -10, "monto": -86400 } ], "totalLiquidado": 2851200, "confirmada": true, "evidenciaIds": ["ev-liquidacion"], "aclaraciones": { "lin-embalaje": "no_acordado" } } ],
+      "pagos": [ { "id": "pago-parcial-1", "fecha": "2026-12-01", "monto": 1500000, "estado": "documentado", "evidenciaIds": ["ev-pago"], "liquidacionId": "liq-cebolla-1" } ],
+      "diferencias": [
+        { "id": "dif-embalaje", "concepto": "Embalaje no acordado", "sentido": "desfavorable", "monto": 86400, "lineaIds": ["lin-embalaje"], "explicacion": "La liquidación incluye un descuento no registrado en el acuerdo.", "estado": "pendiente", "evidenciaIds": ["ev-liquidacion"] },
+        { "id": "dif-ajuste-favorable", "concepto": "Ajuste de precio a favor", "sentido": "favorable", "monto": 12000, "lineaIds": [], "explicacion": "Ajuste positivo informado en comprobante ficticio, pendiente de asociar a una línea.", "estado": "pendiente", "evidenciaIds": ["ev-pago"] },
+        { "id": "dif-saldo-incierto", "concepto": "Saldo por pagar", "sentido": "incierto", "monto": 1351200, "lineaIds": [], "explicacion": "El total liquidado menos el pago informado da este saldo; no consta comprobante ni fecha de pago.", "estado": "pendiente", "evidenciaIds": [] }
+      ],
+      "evidencias": [
+        { "id": "ev-acuerdo", "tipo": "audio", "creadoEn": "2026-11-18T12:00:00.000Z", "descripcion": "Audio ficticio del acuerdo" },
+        { "id": "ev-entrega", "tipo": "texto", "creadoEn": "2026-11-25T12:00:00.000Z", "descripcion": "Registro ficticio de entrega" },
+        { "id": "ev-liquidacion", "tipo": "foto", "creadoEn": "2026-11-29T12:00:00.000Z", "descripcion": "Foto ficticia de liquidación" },
+        { "id": "ev-pago", "tipo": "pdf", "creadoEn": "2026-12-01T12:00:00.000Z", "descripcion": "Comprobante ficticio de pago parcial" }
+      ],
+      "notas": "Faltan comprobante y fecha comprometida para el saldo de $1.351.200."
+    },
+    {
+      "id": "fixture-v2-trigo-02", "revision": 1, "creadoEn": "2026-11-22T12:00:00.000Z", "actualizadoEn": "2026-11-22T12:00:00.000Z", "producto": "trigo", "cantidadKg": { "valor": 4200, "certeza": "informado" }, "estado": "borrador",
+      "ofertas": [
+        { "id": "trigo-a", "comprador": "Molino La Espiga Ficticio", "producto": "trigo", "precio": { "valor": 310, "certeza": "informado" }, "unidad": "kg", "flete": { "valor": 95000, "certeza": "estimado" }, "cargos": [], "notas": "Faltan humedad, impurezas, condición de rechazo y plazo de pago." },
+        { "id": "trigo-b", "comprador": "Recepción El Sur Ficticia", "producto": "trigo", "precio": { "valor": 298, "certeza": "informado" }, "unidad": "kg", "flete": { "valor": 0, "certeza": "informado" }, "cargos": [], "notas": "Faltan humedad, impurezas, condición de rechazo y plazo de pago." }
+      ], "acuerdos": [], "entregas": [], "liquidaciones": [], "pagos": [], "diferencias": [], "evidencias": [], "notas": "Datos faltantes: humedad, impurezas, condición de rechazo y plazo de pago."
+    }
+  ],
+  "conteos": { "productos": 2, "casos": 2, "ofertas": 4, "pagosRegistrados": 1, "sentidosDiferencia": ["favorable", "desfavorable", "incierto"] }
+}
