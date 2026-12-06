@@ -48,6 +48,9 @@ export interface Mensaje {
   tipo: string;
   contenido: string | null;
   media_path?: string | null;
+  adjunto?: boolean;
+  interpretacion?: string | null;
+  estado?: string | null;
   detalle?: Record<string, unknown> | null;
 }
 export interface Evento {

@@ -38,8 +38,8 @@ async function pedirJson<T>(partes: object[], schema: object): Promise<T> {
   if (process.env.VELUM_API_KEY) {
     try {
       return await pedirJsonVelum<T>(partes, schema);
-    } catch (e) {
-      console.error(`[ia] velum: ${String(e).slice(0, 300)} -> uso Gemini`);
+    } catch {
+      console.error("[ia] Velum no completó la consulta. Se intenta con Gemini.");
     }
   }
   const ai = cliente();
@@ -54,7 +54,7 @@ async function pedirJson<T>(partes: object[], schema: object): Promise<T> {
       return JSON.parse(r.text ?? "{}") as T;
     } catch (e) {
       ultimoError = e;
-      console.error(`[ia] ${model}: ${String(e).slice(0, 300)}`);
+      console.error("[ia] Gemini no completó la consulta.", model);
       if (!/(503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|abort|timeout|404|NOT_FOUND)/i.test(String(e))) throw e;
     }
   }

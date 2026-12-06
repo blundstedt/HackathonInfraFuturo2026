@@ -19,7 +19,7 @@ export function verificarFirma(authorization: string | null, cuerpo: string, sec
   } catch {
     return "firma mal formada";
   }
-  if (header.alg !== "HS256") return "algoritmo no permitido";
+  if (!header || !claims || header.alg !== "HS256") return "algoritmo no permitido";
   const esperada = createHmac("sha256", secreto).update(`${cabeza}.${datos}`).digest();
   const recibida = b64url(firma);
   if (recibida.length !== esperada.length || !timingSafeEqual(recibida, esperada)) return "firma inválida";
@@ -44,13 +44,19 @@ export async function descargarMedio(
 ): Promise<{ base64: string; mimeType: string }> {
   const u = new URL(url);
   if (u.protocol !== "https:") throw new Error("El archivo no viene por HTTPS.");
-  const intentar = (auth?: string) => pedir(u, { headers: auth ? { Authorization: auth } : {}, redirect: auth ? "error" : "follow", signal: AbortSignal.timeout(15000) });
+  if (!esHostVonage(u.hostname) || u.username || u.password || u.port) {
+    throw new Error("El archivo no viene de Vonage.");
+  }
+  const intentar = (auth?: string) => pedir(u, { headers: auth ? { Authorization: auth } : {}, redirect: "error", signal: AbortSignal.timeout(15000) });
   let res = await intentar();
-  if ((res.status === 401 || res.status === 403) && esHostVonage(u.hostname)) res = await intentar(credencial());
+  if (res.status === 401 || res.status === 403) {
+    await res.body?.cancel();
+    res = await intentar(credencial());
+  }
   if (!res.ok) throw new Error(`No pude descargar el archivo (${res.status}).`);
   const limite = MAX_MEDIO[tipo];
   if (Number(res.headers.get("content-length") ?? 0) > limite) throw new Error("El archivo es muy grande.");
-  const mimeType = res.headers.get("content-type")?.split(";")[0].trim() || (tipo === "image" ? "image/jpeg" : "audio/ogg");
+  const mimeType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || (tipo === "image" ? "image/jpeg" : "audio/ogg");
   if (!TIPOS[tipo].test(mimeType)) throw new Error("Ese tipo de archivo no lo puedo leer.");
   // El content-length puede faltar o mentir: se corta al pasar el tope.
   const trozos: Uint8Array[] = [];

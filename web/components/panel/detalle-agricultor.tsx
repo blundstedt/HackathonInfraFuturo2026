@@ -125,8 +125,9 @@ function TarjetaReclamo({ reclamo }: { reclamo: Reclamo }) {
   );
 }
 
-function MensajeWhatsApp({ mensaje, fecha }: { mensaje: Mensaje; fecha: string }) {
+function MensajeWhatsApp({ id, mensaje, fecha }: { id: string; mensaje: Mensaje; fecha: string }) {
   const contenido = mensaje.contenido?.trim();
+  const archivo = mensaje.adjunto ? "/api/panel/medios/" + id : null;
   const tipo = mensaje.tipo === "audio" ? "audio"
     : ["foto", "imagen", "image"].includes(mensaje.tipo) ? "foto" : "texto";
   const etiqueta = tipo === "audio" ? (contenido ? "Audio transcrito" : "Audio")
@@ -144,7 +145,16 @@ function MensajeWhatsApp({ mensaje, fecha }: { mensaje: Mensaje; fecha: string }
           <span className="panel-secundario"><Fecha value={fecha} conHora /></span>
         </header>
         <p className="panel-tipo-mensaje">{etiqueta}</p>
+        {archivo && tipo === "audio" && <>
+          <audio className="panel-audio" controls preload="none" src={archivo} aria-label="Audio de WhatsApp" />
+          <a className="panel-enlace" href={archivo} download>Descargar audio</a>
+        </>}
+        {archivo && tipo === "foto" && <a className="panel-enlace" href={archivo}>Abrir foto</a>}
         {contenido && <p className="panel-mensaje-contenido">{contenido}</p>}
+        {mensaje.interpretacion && <>
+          <p className="panel-tipo-mensaje">Lectura de la foto</p>
+          <p className="panel-mensaje-contenido">{mensaje.interpretacion}</p>
+        </>}
       </div>
     </li>
   );
@@ -165,7 +175,7 @@ export function HistorialPersonal({ historial }: { historial: Historial }) {
         </p> : (
           <ol className="panel-linea-tiempo panel-lista" role="list">
             {mensajes.map(({ id, datos, created_at }) => (
-              <MensajeWhatsApp key={id} fecha={created_at} mensaje={datos as Mensaje} />
+              <MensajeWhatsApp key={id} id={id} fecha={created_at} mensaje={datos as Mensaje} />
             ))}
           </ol>
         )}

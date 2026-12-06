@@ -1,3 +1,4 @@
+import { leerAdjunto } from "../media/privados.ts";
 import { rpc } from "./supabase.ts";
 
 const uuidPanel = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -39,6 +40,13 @@ export async function servirPanel(request: Request, ruta: string[]) {
     const usuario = await verificarSesionPanel(request.headers.get("authorization"));
     if (!usuario) return json({ error: "Sin autorización" }, 401);
 
+    const [recurso, id] = ruta;
+    if (recurso === "medios" && ruta.length === 2 && uuidPanel.test(id)) {
+      const archivo = await rpc<string | null>("panel_personal_medio", { p_usuario: usuario, p_mensaje: id });
+      if (!archivo) return json({ error: "Adjunto no encontrado" }, 404);
+      return await leerAdjunto(archivo, request.headers.get("range"));
+    }
+
     const query = new URL(request.url).searchParams;
     const limite = Number(query.get("limit") ?? 100);
     const offset = Number(query.get("offset") ?? 0);
@@ -46,7 +54,6 @@ export async function servirPanel(request: Request, ruta: string[]) {
       return json({ error: "Paginación inválida" }, 400);
     }
 
-    const [recurso, id] = ruta;
     const detalle = ruta.length === 2 && uuidPanel.test(id) ? detalles.get(recurso) : undefined;
     if (!detalle && (ruta.length !== 1 || !recursos.has(recurso))) {
       return json({ error: "Recurso desconocido" }, 404);

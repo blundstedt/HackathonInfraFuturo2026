@@ -104,8 +104,11 @@ function crearDatos() {
       direccion: "saliente", tipo: "texto", contenido: "Respuesta privada de Acordao",
       detalle: { url: "https://privado.invalid/adjunto" },
     }),
-    evento("mensaje", { direccion: "entrante", tipo: "image", contenido: "Foto de la liquidación" }),
-    evento("mensaje", { direccion: "entrante", tipo: "audio", contenido: null, media_path: "privado/audio-original.wav" }),
+    evento("mensaje", {
+      direccion: "entrante", tipo: "image", contenido: "Foto de la liquidación", adjunto: true,
+      interpretacion: "Lectura privada de la liquidación",
+    }),
+    evento("mensaje", { direccion: "entrante", tipo: "audio", contenido: null, adjunto: true, media_path: "privado/audio-original.wav" }),
     ...Array.from({ length: 20 }, (_, indice) => evento("mensaje", {
       direccion: "entrante", tipo: "texto", contenido: "Mensaje de prueba " + indice,
       media_path: "privado/ruta-reservada.wav",
@@ -218,6 +221,9 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.match(htmlInicial, /data-direccion="saliente"[\s\S]+?<strong>Acordao AI<\/strong>[\s\S]+?Respuesta privada de Acordao/);
   assert.match(htmlInicial, /<p class="panel-tipo-mensaje">Foto<\/p>/);
   assert.match(htmlInicial, /<p class="panel-tipo-mensaje">Audio<\/p>/);
+  assert.match(htmlInicial, /<audio[^>]+src="\/api\/panel\/medios\/[0-9a-f-]{36}"/);
+  assert.match(htmlInicial, /href="\/api\/panel\/medios\/[0-9a-f-]{36}">Abrir foto/);
+  assert.match(htmlInicial, /Lectura privada de la liquidación/);
   assert.ok(htmlInicial.includes('href="' + datos.comprobante + '"'));
   assert.doesNotMatch(htmlInicial, /Resumen de cartera|\/panel\/agricultores|\/panel\/compradores|privado\.invalid|ruta-reservada|audio-original/);
   assert.ok(!htmlInicial.includes(datos.titular.telefono));
@@ -355,7 +361,7 @@ test("La demostración presenta una sola conversación ficticia", { timeout: 450
   assert.match(historia, /Demostración con datos ficticios/);
   assert.match(historia, /Luis Rojas/);
   assert.match(historia, /Tengo nueve mil kilos de cebolla/);
-  assert.doesNotMatch(historia, /Marta Fuentes|Rosa Morales|Óscar Muñoz|Elena Soto|Cerrar sesión/);
+  assert.doesNotMatch(historia, /Marta Fuentes|Rosa Morales|Óscar Muñoz|Elena Soto|Cerrar sesión|\/api\/panel\/medios/);
 
   const enlace = /<a\b[^>]*\bhref="([^"]+)"[^>]*>Abrir comprobante del trato/.exec(historia)?.[1];
   assert.ok(enlace);

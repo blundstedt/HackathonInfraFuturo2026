@@ -261,7 +261,7 @@ async function responderIntencion(c: Conversacion, i: Interpretacion): Promise<R
   return null;
 }
 
-export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
+export async function procesarMensaje(e: Entrada, guardarLectura?: (texto: string, claveTrato?: string) => void): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
   let texto = (e.texto ?? "").trim();
   let out: Respuesta[];
@@ -271,6 +271,7 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     try {
       const bytes = Buffer.from(e.audio.base64, "base64");
       texto = await transcribirAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer, e.audio.mimeType);
+      guardarLectura?.(texto, c.acuerdo?.casoId);
     } catch {
       return [{ tipo: "texto", texto: "Pronto podré escuchar tus audios. Por ahora escríbeme o mándame una foto.", voz: "Pronto podré escuchar tus audios." }];
     }
@@ -291,8 +292,8 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     else if (esperaBoton || c.estado === "esperando_rechazo" || texto.length <= 200) {
       try {
         interp = await interpretarMensaje(texto, contextoParaIa(c));
-      } catch (err) {
-        console.error(`[canal] interpretar: ${String(err).slice(0, 200)}`); // sin IA se sigue con las reglas de siempre
+      } catch {
+        console.error("[canal] No se pudo interpretar el mensaje."); // sin IA se sigue con las reglas de siempre
       }
     }
   }
@@ -400,7 +401,9 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     else {
       c.lecturaPendiente = await extraerLiquidacion(e.imagen.base64, e.imagen.mimeType);
       c.estado = "confirmando_liquidacion";
-      out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"], voz: `Leí que te pagaron ${clp(c.lecturaPendiente.totalPagado)}. ¿Está bien?` }];
+      const lectura = textoLectura(c);
+      guardarLectura?.(lectura, c.acuerdo.casoId);
+      out = [{ tipo: "botones", texto: lectura, botones: ["Sí", "No", "Repetir"], voz: `Leí que te pagaron ${clp(c.lecturaPendiente.totalPagado)}. ¿Está bien?` }];
     }
   } else if (c.ofertas.length >= 2 && interp?.intencion === "corregir_dato" && interp.volumenKg && !interp.fleteNuevo) {
     c.volumenKg = interp.volumenKg;

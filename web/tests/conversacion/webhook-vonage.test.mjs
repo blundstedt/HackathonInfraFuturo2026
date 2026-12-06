@@ -20,10 +20,28 @@ const SECRETO = (process.env.VONAGE_SIGNATURE_SECRET = "firma-de-prueba");
 process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-webhook-")));
 
 const db = crearSupabaseFalso();
+const objetos = new Map();
+const contenidoAudio = "Esta es una transcripción privada.";
+const contenidoFoto = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xhcQAAAAASUVORK5CYII=", "base64");
 const enviados = []; // lo que el bot mandó a la API de mensajes de Vonage
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
-  if (u.origin === SUPABASE_URL) return db.atender(u, init);
+  if (u.origin === SUPABASE_URL) {
+    if (u.pathname.startsWith("/storage/v1/object/medios/")) {
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.get("cache-control"), "0");
+      objetos.set(u.pathname, Buffer.from(init.body));
+      return Response.json({});
+    }
+    if (u.pathname === "/rest/v1/rpc/expediente_resolver") return Response.json("86d00000-0000-4000-8000-000000000001");
+    return db.atender(u, init);
+  }
+  if (u.hostname === "api-us.nexmo.com" && u.pathname === "/v3/media/audio") {
+    return new Response(contenidoAudio, { headers: { "content-type": "audio/ogg" } });
+  }
+  if (u.hostname === "api-us.nexmo.com" && u.pathname === "/v3/media/image") {
+    return new Response(contenidoFoto, { headers: { "content-type": "image/png" } });
+  }
   if (/nexmo\.com|vonage\.com/.test(u.hostname) && u.pathname.endsWith("/messages")) {
     enviados.push(JSON.parse(init.body));
     return Response.json({ message_uuid: `salida-${enviados.length}` }, { status: 202 });
@@ -35,8 +53,10 @@ register("./cargador.mjs", import.meta.url);
 register("./cargador-rutas.mjs", import.meta.url);
 const { POST } = await import("../../app/api/vonage/route.ts");
 
+const { POST: postTwilio } = await import("../../app/api/twilio/route.ts");
+
 const TELEFONO = "56900000001";
-db.tabla("agricultores").push({ id: "agr-1", telefono: TELEFONO, consentimiento_at: "2026-12-06T00:00:00Z" });
+db.tabla("agricultores").push({ id: "3a110000-0000-4000-8000-000000000001", telefono: TELEFONO, consentimiento_at: "2026-12-06T00:00:00Z" });
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function firmar(cuerpo) {
@@ -103,4 +123,70 @@ test("un mensaje nuevo después de los reintentos sí se procesa", { timeout: 30
   await esperarTareas();
   assert.ok(enviados.length > desde, "un message_uuid distinto debe procesarse");
   assert.equal(entrantes("nuevo-1").length, 1);
+});
+
+test("el webhook exige firma cuando Supabase está conectado y no registra un rechazo", async () => {
+  const iniciar = (firma) => POST(new Request("https://acordao.test/api/vonage", {
+    method: "POST", body: JSON.stringify(evento("no-autorizado", "hola")), headers: firma ? { authorization: firma } : {},
+  }));
+  assert.equal((await iniciar(null)).status, 401);
+  delete process.env.VONAGE_SIGNATURE_SECRET;
+  try {
+    assert.equal((await iniciar(null)).status, 503);
+  } finally {
+    process.env.VONAGE_SIGNATURE_SECRET = SECRETO;
+  }
+  assert.equal(entrantes("no-autorizado").length, 0);
+  assert.equal(db.tabla("bot_mensajes").some(({ id }) => id === "vonage:no-autorizado"), false);
+});
+
+test("audio y foto de Vonage quedan privados con su interpretación disponible", { timeout: 15000 }, async () => {
+  const audio = {
+    ...evento("audio-1", ""), message_type: "audio", audio: { url: "https://api-us.nexmo.com/v3/media/audio?privada=1" },
+  };
+  await postear(audio);
+  await esperarTareas();
+  await postear(audio);
+  const [nota] = entrantes("audio-1");
+  assert.equal(entrantes("audio-1").length, 1);
+  assert.equal(nota.contenido, contenidoAudio);
+  assert.match(nota.media_path, /^historial\/[0-9a-f-]{36}\/[0-9a-f]{64}\.ogg$/);
+  assert.equal(objetos.get("/storage/v1/object/medios/" + nota.media_path).toString(), contenidoAudio);
+
+  const [conv] = db.tabla("bot_conversaciones").filter((fila) => fila.telefono === TELEFONO);
+  conv.estado = {
+    ...conv.estado, consentimiento: true, estado: "acordado",
+    acuerdo: { casoId: "acuerdo-ficticio", oferta: { comprador: { nombre: "Comprador de prueba" } } },
+  };
+  await postear({
+    ...evento("foto-1", ""), message_type: "image",
+    image: { url: "https://api-us.nexmo.com/v3/media/image?privada=1", caption: "Mi liquidación" },
+  });
+  await esperarTareas();
+  const [foto] = entrantes("foto-1");
+  assert.equal(foto.contenido, "Mi liquidación");
+  assert.match(foto.detalle.interpretacion, /Total pagado/);
+  assert.match(foto.media_path, /\.png$/);
+  assert.deepEqual(objetos.get("/storage/v1/object/medios/" + foto.media_path), contenidoFoto);
+  assert.equal(foto.caso_id, "86d00000-0000-4000-8000-000000000001");
+  assert.equal(objetos.size, 2);
+  assert.doesNotMatch(JSON.stringify(db.tabla("mensajes")), /api-us\.nexmo\.com|privada=1/);
+});
+
+test("Twilio rechaza una petición sin su firma aun con la cuenta configurada", async () => {
+  const url = "https://acordao.test/api/twilio";
+  const token = "twilio-ficticio";
+  const cuenta = "ACprueba";
+  const body = new URLSearchParams({ AccountSid: cuenta, From: "whatsapp:+" + TELEFONO, Body: "hola" });
+  const solicitar = (firma) => postTwilio(new Request(url, {
+    method: "POST", body, headers: firma ? { "x-twilio-signature": firma } : {},
+  }));
+  process.env.TWILIO_ACCOUNT_SID = cuenta;
+  process.env.TWILIO_AUTH_TOKEN = token;
+  process.env.TWILIO_WEBHOOK_URL = url;
+  assert.equal((await solicitar()).status, 401);
+  assert.equal((await solicitar("firma-falsa")).status, 401);
+  const canonico = url + [...body].sort(([a], [b]) => a.localeCompare(b)).flat().join("");
+  const firma = createHmac("sha1", token).update(canonico).digest("base64");
+  assert.equal((await solicitar(firma)).status, 200);
 });

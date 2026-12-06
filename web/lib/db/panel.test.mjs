@@ -25,6 +25,9 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
   });
 
   let parametros;
+  let descargas = 0;
+  const mensaje = "c0150000-0000-4000-8000-000000000001";
+  const rutaArchivo = "historial/" + usuario + "/" + "a".repeat(64) + ".ogg";
   const red = t.mock.method(globalThis, "fetch", async (url, opciones) => {
     if (url.pathname === "/auth/v1/user") {
       assert.equal(opciones.headers.apikey, entorno.SUPABASE_PUBLISHABLE_KEY);
@@ -32,6 +35,19 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
       if (token === "auth-caida") return new Response(null, { status: 502 });
       if (!["usuario-a", "usuario-b", "anonimo"].includes(token)) return new Response(null, { status: 403 });
       return Response.json({ id: token === "usuario-b" ? otroUsuario : usuario, role: "authenticated", is_anonymous: token === "anonimo" });
+    }
+    if (url.pathname === "/rest/v1/rpc/panel_personal_medio") {
+      const datos = JSON.parse(opciones.body);
+      return Response.json(datos.p_usuario === usuario && datos.p_mensaje === mensaje ? rutaArchivo : null);
+    }
+    if (url.pathname === "/storage/v1/object/authenticated/medios/" + rutaArchivo) {
+      descargas++;
+      assert.equal(opciones.headers.get("authorization"), "Bearer " + entorno.SUPABASE_SERVICE_ROLE_KEY);
+      assert.equal(opciones.headers.get("range"), "bytes=0-2");
+      return new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: {
+        "content-range": "bytes 0-2/5", "accept-ranges": "bytes", "content-length": "3",
+        "content-type": "application/octet-stream",
+      } });
     }
     assert.equal(url.pathname, "/rest/v1/rpc/panel_personal_consultar");
     assert.equal(opciones.headers.get("authorization"), "Bearer " + entorno.SUPABASE_SERVICE_ROLE_KEY);
@@ -42,9 +58,9 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
     if (parametros.p_recurso === "reclamos") return new Response(null, { status: 502 });
     return Response.json([]);
   });
-  const solicitar = (ruta, token, query = "") => servirPanel(
+  const solicitar = (ruta, token, query = "", cabeceras = {}) => servirPanel(
     new Request("https://acordao.example/api/panel/" + ruta.join("/") + query, {
-      headers: token ? { authorization: "Bearer " + token, "x-asesor-id": usuario } : {},
+      headers: token ? { authorization: "Bearer " + token, "x-asesor-id": usuario, ...cabeceras } : {},
     }), ruta,
   );
 
@@ -79,4 +95,17 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
   assert.equal((await solicitar(["precios"], "usuario-a", "?limit=0")).status, 400);
   assert.equal((await solicitar(["precios"], "auth-caida")).status, 503);
   assert.equal((await solicitar(["reclamos"], "usuario-a")).status, 503);
+  assert.equal((await solicitar(["medios", mensaje])).status, 401);
+  assert.equal((await solicitar(["medios", mensaje], "usuario-b")).status, 404);
+  assert.equal((await solicitar(["medios", caso], "usuario-a")).status, 404);
+  assert.equal((await solicitar(["medios", mensaje], "usuario-a", "", { range: "bytes=1-2,3-4" })).status, 416);
+  assert.equal(descargas, 0);
+  const medio = await solicitar(["medios", mensaje], "usuario-a", "", { range: "bytes=0-2" });
+  assert.equal(medio.status, 206);
+  assert.equal(medio.headers.get("content-range"), "bytes 0-2/5");
+  assert.equal(medio.headers.get("content-type"), "audio/ogg");
+  assert.equal(medio.headers.get("cache-control"), "private, no-store");
+  assert.equal(medio.headers.has("location"), false);
+  assert.deepEqual([...new Uint8Array(await medio.arrayBuffer())], [1, 2, 3]);
+  assert.equal(descargas, 1);
 });
