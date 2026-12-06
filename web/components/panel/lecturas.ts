@@ -1,4 +1,5 @@
 import "server-only";
+import { tokenCookieAsesor } from "@/lib/auth/asesor";
 import type { Acuerdo, Conciliacion, Liquidacion } from "@/lib/tipos";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -13,24 +14,8 @@ export const modoDemo = () => (process.env.PANEL_MODO ?? "demo") === "demo";
 async function bearerAsesor(): Promise<string | null> {
   const entrante = (await headers()).get("authorization");
   if (entrante) return /^Bearer ([\w.-]+)$/i.exec(entrante)?.[1] ?? null;
-  if (!process.env.SUPABASE_URL) return null;
-
-  // La sesión SSR de Supabase puede repartirse en varias cookies.
-  const proyecto = new URL(process.env.SUPABASE_URL).hostname.split(".")[0];
-  const clave = `sb-${proyecto}-auth-token`;
   const jar = await cookies();
-  let contenido = jar.get(clave)?.value ?? "";
-  if (!contenido) {
-    for (let i = 0; jar.has(`${clave}.${i}`); i++) contenido += jar.get(`${clave}.${i}`)!.value;
-  }
-  try {
-    const json = contenido.startsWith("base64-")
-      ? Buffer.from(contenido.slice(7), "base64url").toString("utf8") : contenido;
-    const token: unknown = JSON.parse(json).access_token;
-    return typeof token === "string" ? token : null;
-  } catch {
-    return null;
-  }
+  return tokenCookieAsesor(nombre => jar.get(nombre)?.value);
 }
 
 export function numeroPagina(valor: string | string[] | undefined) {
