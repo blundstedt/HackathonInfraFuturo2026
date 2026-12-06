@@ -163,18 +163,24 @@ def leer_serie(filas, producto, nombres_producto, fuente):
     envase = unidad.removeprefix("$/").replace(" kilos", " kg")
     envase = re.sub(r"^(\w+) (\d+)", r"\1 de \2", envase)
     detalle_variedad = f", variedad {variedad}" if variedad != "Sin especificar" else ""
-    return {
-        "producto": producto.lower(),
-        "mercado": MERCADO,
-        "fecha": fecha.isoformat(),
+    referencia = {
+        "producto": producto.lower(), "mercado": MERCADO, "fecha": fecha.isoformat(),
         "unidad": f"CLP con IVA por {envase}, primera calidad{detalle_variedad}",
-        "precioPromedio": precio,
-        "fuenteUrl": fuente,
+        "precioPromedio": precio, "fuenteUrl": fuente,
     }
+    observaciones = [
+        {"producto": producto.lower(), "mercado": MERCADO, "variedad": variedad,
+         "calidad": "primera calidad", "unidad": unidad, "iva": "incluido",
+         "eslabon": "mayorista", "fecha": dia.isoformat(), "precioPublicado": monto,
+         "fuenteUrl": fuente}
+        for dia, monto in precios
+    ]
+    return referencia, observaciones
 
 
 def leer_boletin(archivo, fuente):
     referencias = []
+    observaciones = []
     with ZipFile(archivo) as libro:
         hojas = XML.fromstring(libro.read("xl/workbook.xml")).findall("x:sheets/x:sheet", NS)
         relaciones = XML.fromstring(libro.read("xl/_rels/workbook.xml.rels"))
@@ -199,29 +205,31 @@ def leer_boletin(archivo, fuente):
             xml = XML.fromstring(libro.read(ruta))
             referencia = leer_serie(list(filas_hoja(xml, cadenas)), producto, nombres, fuente)
             if referencia:
-                referencias.append(referencia)
+                referencias.append(referencia[0])
+                observaciones.extend(referencia[1])
     if not referencias:
         raise ValueError("El boletín no contiene una referencia válida para los productos configurados.")
-    return referencias
+    return referencias, observaciones
 
 
-def guardar(referencias, salida):
-    cierre = fecha_archivo(referencias[0]["fuenteUrl"])
-    if salida.exists():
-        try:
-            anterior = json.loads(salida.read_text(encoding="utf-8"))
-            ultima_fecha = date.fromisoformat(anterior["cierreBoletin"])
-        except (ValueError, KeyError, TypeError):
-            ultima_fecha = date.min
-        if cierre < ultima_fecha:
-            raise ValueError("El boletín es anterior al archivo local.")
+def guardar(referencias, observaciones, salida):
+    fuente = referencias[0]["fuenteUrl"]
+    cierre = fecha_archivo(fuente).isoformat()
+    anterior = json.loads(salida.read_text(encoding="utf-8")) if salida.exists() else {}
+    # Reemplazar la edición completa también permite corregir precios retirados.
+    historico = [fila for fila in anterior.get("historico", []) if fila["fuenteUrl"] != fuente]
+    historico.extend(observaciones)
+    historico.sort(key=lambda fila: (fila["fecha"], fila["producto"], fila["mercado"], fila["fuenteUrl"]))
+    if cierre < anterior.get("cierreBoletin", ""):
+        cierre = anterior["cierreBoletin"]
+        referencias = anterior["referencias"]
+    boletin = {"cierreBoletin": cierre, "referencias": referencias, "historico": historico}
 
     # Escribir junto al destino y publicar solo el archivo completo.
     temporal = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=salida.parent, delete=False) as archivo:
             temporal = Path(archivo.name)
-            boletin = {"cierreBoletin": cierre.isoformat(), "referencias": referencias}
             json.dump(boletin, archivo, ensure_ascii=False, indent=2)
             archivo.write("\n")
         os.replace(temporal, salida)
@@ -242,8 +250,8 @@ def main():
         fuente = opciones.fuente or ultimo_boletin()
         fecha_archivo(fuente)
         archivo = opciones.xlsx or BytesIO(descargar(fuente))
-        referencias = leer_boletin(archivo, fuente)
-        guardar(referencias, opciones.salida)
+        referencias, observaciones = leer_boletin(archivo, fuente)
+        guardar(referencias, observaciones, opciones.salida)
     except (OSError, BadZipFile, XML.ParseError, IndexError, KeyError, ValueError) as error:
         print(f"No se actualizó ODEPA: {error}", file=sys.stderr)
         return 1
