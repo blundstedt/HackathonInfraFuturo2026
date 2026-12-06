@@ -1,43 +1,29 @@
-import type { Evidencia, ServicioComercial } from "../../../../lib/comercial/contrato.ts";
+import type { ServicioComercial } from "../../../../lib/comercial/contrato.ts";
 import { cuotaComercial, denegar, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
-import { rpc } from "../../../../lib/db/supabase.ts";
-import { leerAdjunto } from "../../../../lib/media/privados.ts";
+import { leerOriginalComercial } from "../../../../lib/db/comercial/originales.ts";
 import { csvComercial, evidenciasAcuerdo, pdfComercial } from "./formatos.ts";
 
-const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const idValido = (id: string | null): id is string => !!id && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
 const archivo = (cuerpo: BodyInit, mime: string, nombre: string) => new Response(cuerpo, {
   headers: { ...privado, "Content-Type": mime, "Content-Disposition": 'attachment; filename="' + nombre + '"' },
 });
 
-type Acceso = NonNullable<Awaited<ReturnType<typeof sesionComercial>>>;
-type Original = (acceso: Acceso, evidencia: Evidencia) => Promise<Response | null>;
-
 const extensiones = {
   "audio/aac": "aac", "audio/amr": "amr", "audio/mp4": "m4a", "audio/mpeg": "mp3",
   "audio/ogg": "ogg", "audio/wav": "wav", "audio/webm": "webm",
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "application/pdf": "pdf", "text/plain": "txt",
 } as const;
 
-async function leerOriginal(acceso: Acceso, evidencia: Evidencia) {
-  if (!evidencia.mensajeId || !uuid.test(evidencia.mensajeId) || !evidencia.hash ||
-      !/^[0-9a-f]{64}$/.test(evidencia.hash) || !["audio", "foto"].includes(evidencia.tipo)) return null;
-  const usuario = await rpc<string | null>("panel_wa_resolver", { p_sesion_digest: acceso.digest });
-  if (!usuario || !uuid.test(usuario)) return null;
-  const ruta = await rpc<string | null>("panel_personal_medio", { p_usuario: usuario, p_mensaje: evidencia.mensajeId });
-  if (!ruta || !ruta.startsWith("historial/" + acceso.actor.sujeto + "/" + evidencia.hash + ".")) return null;
-  const verificada = await rpc<boolean>("comercial_evidencia_verificada", {
-    p_sujeto: acceso.actor.sujeto, p_mensaje: evidencia.mensajeId, p_hash: evidencia.hash,
-  });
-  if (verificada !== true) return null;
-  return leerAdjunto(ruta, null);
-}
-
-type Dependencias = { sesion?: typeof sesionComercial; cuota?: typeof cuotaComercial; original?: Original };
+type Dependencias = {
+  sesion?: typeof sesionComercial;
+  cuota?: typeof cuotaComercial;
+  original?: typeof leerOriginalComercial;
+};
 
 export async function servirDocumento(
   req: Request, servicio: ServicioComercial,
-  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginal }: Dependencias = {},
+  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginalComercial }: Dependencias = {},
 ) {
   try {
     const acceso = await sesion(req);
@@ -66,14 +52,16 @@ export async function servirDocumento(
       const evidencias = version === undefined ? caso.evidencias : evidenciasAcuerdo(caso, acuerdos[0]);
       const evidencia = evidencias.find(actual => actual.id === evidenciaId);
       if (!evidencia) return denegar(404, "not_found", "No se encontró la evidencia.");
-      const medio = await original(acceso, evidencia);
-      const mime = medio?.headers.get("content-type") as keyof typeof extensiones | null | undefined;
+      const medio = await original(acceso.actor, caso.id, evidencia.id, null);
+      const mime = medio?.headers.get("content-type")?.split(";")[0].trim().toLowerCase() as keyof typeof extensiones | undefined;
       const compatible = mime && ((evidencia.tipo === "audio" && mime.startsWith("audio/")) ||
-        (evidencia.tipo === "foto" && mime.startsWith("image/")));
+        (evidencia.tipo === "foto" && mime.startsWith("image/")) ||
+        (evidencia.tipo === "pdf" && mime === "application/pdf") ||
+        (evidencia.tipo === "texto" && mime === "text/plain"));
       if (!medio || medio.status !== 200 || !medio.body || !mime || !compatible || !Object.hasOwn(extensiones, mime)) {
         return denegar(503, "unavailable", "El original de esta evidencia no está disponible.");
       }
-      return archivo(medio.body, mime, "evidencia." + extensiones[mime]);
+      return archivo(medio.body, mime === "text/plain" ? "text/plain; charset=utf-8" : mime, "evidencia." + extensiones[mime]);
     }
     if (tipo === "csv") return archivo(csvComercial(caso, acuerdos), "text/csv; charset=utf-8", "caso-comercial.csv");
     const acuerdo = acuerdos.reduce<(typeof acuerdos)[number] | undefined>((reciente, actual) =>

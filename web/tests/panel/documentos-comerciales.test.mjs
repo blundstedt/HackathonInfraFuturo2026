@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { servirDocumento } from "../../app/api/comercial/documento/descarga.ts";
+import { servirCargaOriginal } from "../../app/api/comercial/documento/original/carga.ts";
 import { PDFDocument } from "../../app/trato/_vendor/pdf-lib/index.mjs";
 
 const sujeto = "11111111-1111-4111-8111-111111111111";
@@ -76,10 +77,11 @@ test("CSV separa versiones y neutraliza fórmulas incluso con tabulador y comill
 
 test("la evidencia requiere pertenecer al caso y a la versión si se solicita", async () => {
   let llamadas = 0;
-  const original = async (sesion, evidencia) => {
+  const original = async (actor, casoId, evidenciaId) => {
     llamadas += 1;
-    assert.deepEqual(sesion, acceso);
-    assert.equal(evidencia.mensajeId, mensajeId);
+    assert.deepEqual(actor, acceso.actor);
+    assert.equal(casoId, caso.id);
+    assert.equal(evidenciaId, "foto");
     return new Response("contenido", { headers: { "content-type": "image/png", "content-disposition": "inline", "x-privado": "ruta" } });
   };
   const deps = { ...dependencias, original };
@@ -98,7 +100,7 @@ test("la evidencia requiere pertenecer al caso y a la versión si se solicita", 
   } }) })).status, 503);
 });
 
-test("la descarga real resuelve la identidad del panel antes de leer del bucket privado", async t => {
+test("la descarga real exige que Supabase verifique el medio legado para el titular y caso antes del bucket", async t => {
   const claves = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
   const previas = claves.map(clave => process.env[clave]);
   t.after(() => claves.forEach((clave, i) => {
@@ -108,35 +110,109 @@ test("la descarga real resuelve la identidad del panel antes de leer del bucket 
   process.env.SUPABASE_URL = "https://supabase.example";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "clave_ficticia";
   const ruta = "historial/" + sujeto + "/" + hash + ".png";
-  let resolver = true;
   let permitir = true;
-  let verificar = true;
   const mock = t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url.pathname === "/rest/v1/rpc/panel_wa_resolver") {
-      assert.deepEqual(JSON.parse(init.body), { p_sesion_digest: acceso.digest });
-      return Response.json(resolver ? usuario : null);
-    }
-    if (url.pathname === "/rest/v1/rpc/panel_personal_medio") {
-      assert.deepEqual(JSON.parse(init.body), { p_usuario: usuario, p_mensaje: mensajeId });
-      return Response.json(permitir ? ruta : "historial/" + usuario + "/" + hash + ".png");
-    }
-    if (url.pathname === "/rest/v1/rpc/comercial_evidencia_verificada") {
-      assert.deepEqual(JSON.parse(init.body), { p_sujeto: sujeto, p_mensaje: mensajeId, p_hash: hash });
-      return Response.json(verificar);
+    if (url.pathname === "/rest/v1/rpc/comercial_original_leer") {
+      assert.deepEqual(JSON.parse(init.body), { p_canal: "panel", p_sujeto: sujeto, p_id: caso.id, p_evidencia: "foto" });
+      return Response.json(permitir ? { ruta, tipoMime: "image/png", bytes: 6 } : null);
     }
     assert.equal(url.pathname, "/storage/v1/object/authenticated/medios/" + ruta);
     return new Response("imagen");
   });
   const query = req("tipo=evidencia&casoId=caso&evidenciaId=foto");
   assert.equal(await (await servirDocumento(query, servicio, dependencias)).text(), "imagen");
-  assert.equal(mock.mock.callCount(), 4);
-  verificar = false;
-  assert.equal((await servirDocumento(query, servicio, dependencias)).status, 503);
-  assert.equal(mock.mock.callCount(), 7);
+  assert.equal(mock.mock.callCount(), 2);
   permitir = false;
   assert.equal((await servirDocumento(query, servicio, dependencias)).status, 503);
-  assert.equal(mock.mock.callCount(), 9);
-  resolver = false;
-  assert.equal((await servirDocumento(query, servicio, dependencias)).status, 503);
-  assert.equal(mock.mock.callCount(), 10);
+  assert.equal(mock.mock.callCount(), 3);
+});
+
+test("descarga PDF, texto, foto y audio registrados como originales V2 del caso", async () => {
+  for (const [tipo, mime, extension] of [
+    ["pdf", "application/pdf", "pdf"], ["texto", "text/plain; charset=utf-8", "txt"],
+    ["foto", "image/jpeg", "jpg"], ["audio", "audio/ogg", "ogg"],
+  ]) {
+    const evidencia = { id: "evidencia-v2", tipo, creadoEn, hash };
+    const datos = { ...caso, evidencias: [evidencia] };
+    const propio = { ejecutar: async actor => actor.sujeto === sujeto
+      ? { ok: true, caso: datos } : { ok: false, codigo: "not_found", mensaje: "Caso no encontrado." } };
+    let consultas = 0;
+    const deps = { ...dependencias, original: async (actor, casoId, evidenciaId, range) => {
+      consultas += 1;
+      assert.equal(actor.sujeto, sujeto);
+      assert.equal(casoId, caso.id);
+      assert.equal(evidenciaId, evidencia.id);
+      assert.equal(range, null);
+      return new Response("original", { headers: { "content-type": mime, "content-disposition": "inline", "x-ruta": "secreta" } });
+    } };
+    const url = req("tipo=evidencia&casoId=caso&evidenciaId=evidencia-v2");
+    const response = await servirDocumento(url, propio, deps);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-disposition"), 'attachment; filename="evidencia.' + extension + '"');
+    assert.equal(response.headers.get("content-type"), mime);
+    assert.equal(response.headers.get("x-ruta"), null);
+    assert.equal(await response.text(), "original");
+    assert.equal((await servirDocumento(url, propio, { ...deps, sesion: async () => ({
+      ...acceso, actor: { ...acceso.actor, sujeto: usuario },
+    }) })).status, 404);
+    assert.equal(consultas, 1);
+  }
+});
+
+const carga = ({
+  casoId = caso.id, revision = String(caso.revision), origin = "https://acordao.example",
+  mime = "application/pdf", contenido = "%PDF-1.7\n", extra = "",
+} = {}) => new Request("https://acordao.example/api/comercial/documento/original?casoId=" + casoId + "&revision=" + revision + extra, {
+  method: "POST", headers: { origin, "content-type": mime }, body: contenido,
+});
+
+test("la carga privada autoriza el caso y prepara el adjunto sin cambiar el expediente", async () => {
+  const comandos = [];
+  const evidencia = { id: "pdf", tipo: "pdf", creadoEn, hash };
+  const autorizada = { ejecutar: async (actor, comando) => {
+    assert.equal(actor.sujeto, sujeto);
+    comandos.push(comando);
+    return comando.tipo === "consultar"
+      ? { ok: true, caso }
+      : { ok: true, confirmacion: { token: "opaco", resumen: "Adjuntar evidencia", expiraEn: creadoEn } };
+  } };
+  const r = await servirCargaOriginal(carga(), autorizada, { ...dependencias, registrar: async (actor, casoId, datos) => {
+    assert.equal(actor.sujeto, sujeto);
+    assert.equal(casoId, caso.id);
+    assert.equal(datos.tipoMime, "application/pdf");
+    assert.equal(new TextDecoder().decode(datos.bytes), "%PDF-1.7\n");
+    return evidencia;
+  } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).confirmacion.token, "opaco");
+  assert.deepEqual(comandos, [
+    { tipo: "consultar", consulta: { tipo: "detalle", casoId: caso.id } },
+    { tipo: "preparar_confirmacion", casoId: caso.id, revision: caso.revision, cambio: { tipo: "adjuntar_evidencia", evidencia } },
+  ]);
+  assert.equal(caso.evidencias.length, 1);
+});
+
+test("la carga rechaza origen, sujeto arbitrario, formato, tamaño, versión y servicio pausado antes de registrar", async () => {
+  let registradas = 0;
+  const deps = { ...dependencias, registrar: async () => { registradas += 1; throw new Error("Registro inesperado"); } };
+  for (const [request, esperado] of [
+    [carga({ origin: "https://intruso.example" }), 403],
+    [carga({ extra: "&sujeto=" + usuario }), 400],
+    [carga({ mime: "image/svg+xml" }), 415],
+    [carga({ mime: "text/plain; charset=windows-1252" }), 415],
+    [carga({ revision: "9" }), 409],
+    [carga({ casoId: "ajeno" }), 404],
+    [carga({ contenido: "x".repeat(4 * 1024 * 1024 + 1) }), 413],
+    [carga({ contenido: "" }), 400],
+  ]) {
+    assert.equal((await servirCargaOriginal(request, servicio, deps)).status, esperado);
+  }
+  const pausado = { ejecutar: async () => ({ ok: false, codigo: "unavailable", mensaje: "Servicio V2 pausado." }) };
+  assert.equal((await servirCargaOriginal(carga(), pausado, deps)).status, 503);
+  assert.equal((await servirCargaOriginal(carga(), servicio, { ...deps, sesion: async () => null })).status, 401);
+  assert.equal((await servirCargaOriginal(carga(), servicio, { ...deps, cuota: async () => false })).status, 429);
+  assert.equal(registradas, 0);
+  assert.equal((await servirCargaOriginal(carga(), servicio, { ...deps, registrar: async () => {
+    throw new TypeError("Firma inválida");
+  } })).status, 400);
 });
