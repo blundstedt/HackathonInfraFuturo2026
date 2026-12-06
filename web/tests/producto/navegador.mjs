@@ -22,7 +22,10 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
   await context.addCookies([{ name: "acordao_historial", value: token, url: origen.href }]);
   const casos = structuredClone(fixture.casos);
   const borrador = casos.find(c => c.estado === "borrador");
+  const cebolla = casos.find(c => c.producto === "cebolla");
   assert.ok(borrador);
+  assert.ok(cebolla);
+  cebolla.acuerdos.unshift({ ...cebolla.acuerdos[0], id: "acuerdo-previo", version: 1 });
   const comandos = [];
   let estadoHTTP = 200;
   let vacio = false;
@@ -39,7 +42,7 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
     if (estadoHTTP !== 200) return responder({}, estadoHTTP);
     if (c.tipo === "consultar") {
       if (c.consulta.tipo === "detalle") return responder({ ok: true, caso: casos.find(x => x.id === c.consulta.casoId) });
-      if (paginar && c.consulta.tipo === "listar") return c.consulta.cursor ? responder({ ok: true, casos: [] })
+      if (paginar && c.consulta.tipo === "listar") return c.consulta.cursor ? responder({ ok: true, casos: [cebolla] })
         : responder({ ok: true, casos: [borrador], cursor: "cursor-servidor" });
       return responder({ ok: true, casos: vacio ? [] : casos, datos: { saldoConocido: 0, casosConSaldoIncierto: 1, alcance: "página", parcial: true } });
     }
@@ -58,14 +61,20 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
         return ruta.fulfill({ status, headers: { "Retry-After": "1" }, json: {} });
       }
       cambioPreparado = c.cambio;
+      const liquidacion = c.cambio.tipo === "guardar_liquidacion";
       const pago = c.cambio.tipo === "guardar_pago";
       return responder({
-        ok: true, confirmacion: { token: pago ? "pago-ensayo" : "solo-ensayo",
-          resumen: pago ? "Registrar pago informado de ensayo" : "Archivar esta venta de ensayo",
+        ok: true, confirmacion: { token: liquidacion ? "liquidacion-ensayo" : pago ? "pago-ensayo" : "solo-ensayo",
+          resumen: liquidacion ? "Guardar liquidación de ensayo" : pago ? "Registrar pago informado de ensayo" : "Archivar esta venta de ensayo",
           expiraEn: new Date(Date.now() + 60000).toISOString() },
       });
     }
     if (c.tipo === "confirmar") {
+      if (c.token === "liquidacion-ensayo") {
+        cebolla.liquidaciones.push(cambioPreparado.liquidacion);
+        cebolla.revision++;
+        return responder({ ok: true, caso: cebolla });
+      }
       if (c.token === "pago-ensayo") {
         if (pagoPersistido?.idempotencia !== c.idempotencia) {
           assert.equal(cambioPreparado.tipo, "guardar_pago");
@@ -206,13 +215,63 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
   await boton("Descargar CSV de la versión " + version).click();
   assert.equal((await descarga).suggestedFilename(), "comprobante-v" + version + ".csv");
 
+  await pagina.goto(new URL("/panel/comercial/" + cebolla.id, origen).href);
+  await boton("Registrar liquidación").click();
+  assert.equal(await pagina.getByLabel("Versión del acuerdo").inputValue(), "");
+  await pagina.getByText(/ingresa -86400/).waitFor();
+  await pagina.getByLabel(/9000|9[.,]?000 kg/).check();
+  await pagina.getByLabel("Folio", { exact: true }).fill("BORRADOR-01");
+  await pagina.getByLabel("Estado de los datos").selectOption("true");
+  await boton("Revisar confirmación").click();
+  await pagina.getByRole("alert").filter({ hasText: /versión del acuerdo.*Puedes guardar un borrador/ }).waitFor();
+  await pagina.getByLabel("Estado de los datos").selectOption("false");
+  await boton("Agregar línea").click();
+  await boton("Revisar confirmación").click();
+  await pagina.getByText("Guardar liquidación de ensayo").waitFor();
+  assert.equal(cambioPreparado.liquidacion.confirmada, false);
+  assert.deepEqual(cambioPreparado.liquidacion.entregaIds, ["entrega-cebolla-1"]);
+  assert.deepEqual(cambioPreparado.liquidacion.lineas, []);
+  await boton("Confirmar").click();
+  await pagina.getByText(/Borrador de liquidación BORRADOR-01/).waitFor();
+
+  const intentosPlan = [];
+  await pagina.route("**/api/comercial/confirmacion-bilateral", async ruta => {
+    const { solicitud } = ruta.request().postDataJSON();
+    intentosPlan.push(solicitud);
+    if (intentosPlan.length === 1) return ruta.abort("connectionfailed");
+    if (intentosPlan.length === 2) return ruta.fulfill({ status: 401, json: {} });
+    return ruta.fulfill({ json: { ok: true, valor: { id: "plan-ensayo", cultivo: "cebolla", resultadoMotor: {} } } });
+  });
   paginar = true;
   await pagina.goto(new URL("/panel/comercial", origen).href);
+  await pagina.locator("summary").filter({ hasText: "Planificar una siembra" }).click();
+  await pagina.locator('input[name="cultivo"]').fill("cebolla");
+  for (const input of await pagina.locator('fieldset:has(legend:text-is("Supuestos de la temporada")) input[type="number"]').all()) {
+    await input.fill("100");
+  }
+  await boton("Revisar cálculo antes de guardar").click();
+  await boton("Confirmar y guardar plan preliminar").click();
+  await boton("Reintentar el mismo guardado").waitFor();
+  assert.equal(await pagina.locator('input[name="cultivo"]').isDisabled(), true);
+  await boton("Reintentar el mismo guardado").click();
+  await pagina.getByText(/abre el enlace nuevo en otra pestaña/).waitFor();
+  await boton("Reintentar el mismo guardado").click();
+  await pagina.getByText(/Plan guardado.*plan-ensayo/).waitFor();
+  assert.equal(intentosPlan.length, 3);
+  assert.ok(intentosPlan[0].idempotencia);
+  assert.deepEqual(intentosPlan.slice(1), [intentosPlan[0], intentosPlan[0]]);
+  assert.equal(await pagina.locator('input[name="cultivo"]').inputValue(), "cebolla");
+
   await pagina.getByText(/Subtotales de esta página del resumen/).waitFor();
+  await pagina.locator("summary").filter({ hasText: "Filtrar registros" }).click();
+  await pagina.getByLabel("Estado del trato").selectOption("entregado");
+  await boton("Aplicar filtros").click();
+  await pagina.getByText(/No hay registros de esta sección en esta página/).waitFor();
   const paginas = pagina.getByRole("navigation", { name: "Páginas del registro comercial" });
   await paginas.getByRole("button", { name: "Siguiente" }).click();
-  await pagina.getByText("No hay registros de esta sección en esta página.").waitFor();
+  await pagina.getByRole("region", { name: "Registro de tratos" }).locator('a[href$="/' + cebolla.id + '"]:visible').first().waitFor();
   assert.ok(comandos.some(c => c.consulta?.cursor === "cursor-servidor"));
+  assert.ok(comandos.every(c => c.consulta?.estado === undefined));
   await paginas.getByRole("button", { name: "Anterior" }).click();
   await paginas.getByRole("button", { name: "Siguiente" }).waitFor();
   paginar = false;
