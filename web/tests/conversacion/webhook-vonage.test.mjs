@@ -28,6 +28,7 @@ let bucketPublico = false;
 let firmaNoDisponible = false;
 let subidasSalientes = 0;
 const emisiones = [];
+const accesos = [];
 let impedirGuardado = false;
 let rechazarComprobante = false;
 const contenidoAudio = "Esta es una transcripción privada.";
@@ -46,6 +47,13 @@ globalThis.fetch = async (url, init = {}) => {
       assert.equal(fila?.estado.acuerdo.casoId, parametros.p_clave);
       emisiones.push(parametros);
       return Response.json({ caso_id: "86d00000-0000-4000-8000-000000000001", expira_en: "2026-12-13T00:00:00Z" });
+    }
+    if (u.pathname === "/rest/v1/rpc/panel_wa_emitir") {
+      const pedido = JSON.parse(init.body);
+      assert.equal(init.headers.get("apikey"), "clave-de-prueba");
+      assert.match(pedido.p_digest, /^[a-f0-9]{64}$/);
+      accesos.push(pedido);
+      return Response.json(db.tabla("agricultores").some((a) => a.telefono === pedido.p_telefono && a.consentimiento_at));
     }
     if (u.pathname === "/storage/v1/bucket/medios") return Response.json({ public: bucketPublico });
     if (u.pathname.startsWith("/storage/v1/object/sign/medios/salientes/")) {
@@ -130,7 +138,7 @@ async function esperarTareas() {
   while (tareas.length) await Promise.all(tareas.splice(0));
 }
 
-const textos = (desde = 0) => enviados.slice(desde).map((m) => m.text ?? m.image?.caption ?? "");
+const textos = (desde = 0) => enviados.slice(desde).map((m) => m.text ?? m.custom?.text?.body ?? m.image?.caption ?? "");
 const entrantes = (uuid) => db.tabla("mensajes").filter((f) => f.direccion === "entrante" && String(f.wa_message_id).startsWith(`vonage:${uuid}:`));
 
 test("evento repetido de Vonage: se responde y se guarda una sola vez", { timeout: 30_000 }, async () => {
@@ -168,6 +176,60 @@ test("un mensaje nuevo después de los reintentos sí se procesa", { timeout: 30
   await esperarTareas();
   assert.ok(enviados.length > desde, "un message_uuid distinto debe procesarse");
   assert.equal(entrantes("nuevo-1").length, 1);
+});
+
+test("Mi historial solo entrega el secreto al remitente, incluso sin ningún trato", { timeout: 15_000 }, async (t) => {
+  const logs = t.mock.method(console, "error", () => {});
+  const desde = enviados.length;
+  const antes = JSON.stringify(db.tabla("bot_conversaciones"));
+  const solicitud = evento("abre-historial", "  MÍ HISTORIÁL  ");
+  await postear(solicitud);
+  await esperarTareas();
+  assert.equal(accesos.length, 1);
+  assert.equal(enviados.length, desde + 1);
+  const [mensaje] = enviados.slice(desde);
+  assert.equal(mensaje.to, TELEFONO);
+  assert.equal(mensaje.from, solicitud.to);
+  assert.equal(mensaje.message_type, "custom");
+  assert.equal(mensaje.custom.text.preview_url, false);
+  const token = /https:\/\/comprobantes\.test\/panel\/abrir#([a-f0-9]{64})\b/.exec(mensaje.custom.text.body)?.[1];
+  assert.ok(token);
+  assert.deepEqual(accesos[0], {
+    p_telefono: TELEFONO, p_digest: createHash("sha256").update(token).digest("hex"),
+  });
+  assert.equal(JSON.stringify(db.tabla("bot_conversaciones")), antes);
+  assert.equal(db.tabla("casos").length, 0);
+  assert.equal(entrantes(solicitud.message_uuid).length, 0);
+  assert.ok(!JSON.stringify([...db.tablas.values()]).includes(token));
+  assert.ok(!JSON.stringify(logs.mock.calls.map((c) => c.arguments)).includes(token));
+  await postear(solicitud);
+  await esperarTareas();
+  assert.equal(accesos.length, 1);
+  assert.equal(enviados.length, desde + 1);
+
+  await postear(evento("historial-no-exacto", "¿Mi historial fue bueno?"));
+  await esperarTareas();
+  assert.equal(accesos.length, 1);
+});
+
+test("Mi historial sin consentimiento pide autorización y después invita a solicitar el enlace", { timeout: 15_000 }, async () => {
+  const telefono = "56900000002";
+  const desde = enviados.length;
+  const emitidosAntes = accesos.length;
+  const primerMensaje = { ...evento("historial-sin-consentimiento", "Mi historial"), from: telefono };
+  await postear(primerMensaje);
+  await esperarTareas();
+  assert.match(textos(desde).join("\n"), /¿Aceptas\?/);
+  assert.equal(accesos.length, emitidosAntes);
+
+  await postear({ ...evento("consiente-historial", "sí"), from: telefono });
+  await esperarTareas();
+  const [conv] = db.tabla("bot_conversaciones").filter((f) => f.telefono === telefono);
+  assert.equal(conv?.estado?.consentimiento, true);
+  assert.equal(conv.estado.acuerdo, undefined);
+  assert.equal(accesos.length, emitidosAntes);
+  assert.match(textos(desde).at(-1), /escríbeme «Mi historial»/);
+  assert.doesNotMatch(textos(desde).join("\n"), /\/panel\/abrir#/);
 });
 
 test("pedir ayuda o repetir no envía ni vuelve a guardar avisos de contactos ficticios", { timeout: 15_000 }, async () => {

@@ -5,6 +5,7 @@ import { verificarComprador } from "@/lib/fuentes";
 import { extraerLiquidacion, extraerOfertas, interpretarMensaje, transcribirAudio, type Interpretacion } from "@/lib/ia";
 import { clp, compararOfertas, conciliarLiquidacion } from "@/lib/motor";
 import { randomUUID } from "node:crypto";
+import { solicitudHistorial } from "./acceso-panel.ts";
 
 export type Respuesta =
   | { tipo: "texto"; texto: string; voz?: string }
@@ -18,6 +19,7 @@ export interface Entrada {
   boton?: string;
   imagen?: { base64: string; mimeType: string };
   audio?: { base64: string; mimeType: string };
+  solicitaHistorial?: boolean;
 }
 
 const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
@@ -293,7 +295,7 @@ export async function procesarMensaje(
   let boton = e.boton;
   let interp: Interpretacion | undefined;
   const esperaBoton = ESPERA_BOTON.includes(c.estado);
-  if (!boton && texto) {
+  if (!boton && texto && !e.solicitaHistorial) {
     if (SI.test(texto)) boton = "Sí";
     else if (NO.test(texto)) boton = "No";
     else if (/^repet\w*$/i.test(texto)) boton = "Repetir";
@@ -337,12 +339,16 @@ export async function procesarMensaje(
       c.estado = "inicio";
       const pendiente = c.mensajePendiente;
       c.mensajePendiente = undefined;
-      if (pendiente) {
+      if (pendiente === solicitudHistorial) {
+        const aviso = `Gracias. Para recibir tu enlace, escríbeme «${solicitudHistorial}».`;
+        out = [{ tipo: "texto", texto: aviso, voz: aviso }];
+      } else if (pendiente) {
         // Lo que mandó antes de aceptar (por ejemplo un audio con las ofertas) se atiende ahora.
         await guardarConversacion(c);
         return [{ tipo: "texto", texto: "Gracias. Ahora reviso lo que me mandaste." }, ...(await procesarMensaje({ telefono: e.telefono, texto: pendiente }))];
+      } else {
+        out = [{ tipo: "texto", texto: "Gracias. Mándame las ofertas que tienes por tu cosecha: quién compra, cuántos kilos, a qué precio y quién paga el flete.", voz: "Gracias. Mándame las ofertas que tienes por tu cosecha." }];
       }
-      out = [{ tipo: "texto", texto: "Gracias. Mándame las ofertas que tienes por tu cosecha: quién compra, cuántos kilos, a qué precio y quién paga el flete.", voz: "Gracias. Mándame las ofertas que tienes por tu cosecha." }];
     } else if (c.estado === "consentir" && NO.test(respuesta)) {
       c.mensajePendiente = undefined;
       const aviso = "De acuerdo. Si cambias de idea, escríbeme.";
@@ -350,9 +356,12 @@ export async function procesarMensaje(
     } else {
       c.estado = "consentir";
       // Un mensaje largo antes de aceptar se guarda para atenderlo apenas diga que sí.
-      if (texto.length > 40) c.mensajePendiente = texto;
+      if (e.solicitaHistorial) c.mensajePendiente = solicitudHistorial;
+      else if (texto.length > 40) c.mensajePendiente = texto;
       out = [{ tipo: "botones", texto: AVISO_CONSENTIMIENTO, botones: ["Sí", "No"], voz: AVISO_CONSENTIMIENTO }];
     }
+  } else if (e.solicitaHistorial) {
+    out = [{ tipo: "texto", texto: `Para recibir tu enlace, escríbeme «${solicitudHistorial}» de nuevo.` }];
   } else if (/(cu[aá]nto me (pagaron|han pagado)|historial|c[oó]mo me fue)/i.test(texto)) {
     out = responderHistorial(c);
   } else if (/^mi (acuerdo|trato)$/i.test(texto)) {

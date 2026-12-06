@@ -3,8 +3,9 @@
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
+import { emitirAccesoPanel, pideAccesoHistorial, solicitudHistorial } from "@/lib/canal/acceso-panel";
 import { enlaceComprobante } from "@/lib/canal/expediente";
-import { esMensajeNuevo } from "@/lib/db";
+import { esMensajeNuevo, obtenerConversacion } from "@/lib/db";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
 import { sintetizarVoz } from "@/lib/ia";
@@ -28,7 +29,7 @@ const tarjetas: Map<string, string> = ((globalThis as { __tarjetas?: Map<string,
 const respaldos: Map<string, { to: string; from: string; texto: string; origen: string }> = ((globalThis as { __respaldos?: Map<string, { to: string; from: string; texto: string; origen: string }> }).__respaldos ??= new Map());
 
 // Devuelve el message_uuid si Vonage aceptó el mensaje.
-async function enviar(to: string, from: string, r: Respuesta, origen: string): Promise<string | undefined> {
+async function enviar(to: string, from: string, r: Respuesta, origen: string, sinVistaPrevia = false): Promise<string | undefined> {
   const base = { to, from, channel: "whatsapp" };
   let respaldo: string | undefined;
   if (r.tipo === "imagen") {
@@ -49,7 +50,9 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
   const cuerpo =
     r.tipo === "imagen"
       ? { ...base, message_type: "image", image: { url: r.url, caption: r.pie } }
-      : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
+      : sinVistaPrevia
+        ? { ...base, message_type: "custom", custom: { type: "text", text: { body: r.texto, preview_url: false } } }
+        : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
   const res = await fetch(API, {
     method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" },
     body: JSON.stringify(cuerpo),
@@ -133,7 +136,7 @@ export async function POST(request: Request) {
     return new Response("ok");
   }
   if (/^join\s/i.test(String(m?.text ?? ""))) return new Response("ok"); // el "join" del sandbox no es para el bot
-  if (!m || m.channel !== "whatsapp" || !m.from || !m.message_type) return new Response("ok"); // otros eventos
+  if (!m || m.channel !== "whatsapp" || typeof m.from !== "string" || !m.from || !m.message_type) return new Response("ok"); // otros eventos
   // Vonage reintenta si no recibe 200 a tiempo: el mismo message_uuid se procesa una sola vez.
   if (!m.message_uuid) return new Response("ok");
   if (!(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok");
@@ -150,6 +153,18 @@ export async function POST(request: Request) {
     let nuevoAcuerdo: string | undefined;
     try {
       const tipo = m.message_type;
+      const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
+      if (solicitaHistorial && (await obtenerConversacion(m.from)).consentimiento) {
+        const enlace = await emitirAccesoPanel(m.from).catch(() => {
+          console.error("[vonage] No se pudo emitir el acceso al historial.");
+          return null;
+        });
+        const texto = enlace
+          ? `Abre tu historial con este enlace personal.\n${enlace}\nNo lo compartas.`
+          : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
+        await enviar(m.from, m.to, { tipo: "texto", texto }, origen, Boolean(enlace));
+        return;
+      }
       if (tipo === "image" || tipo === "audio") {
         const url = m[tipo]?.url;
         if (typeof url !== "string") throw new Error("Falta el adjunto.");
@@ -158,7 +173,7 @@ export async function POST(request: Request) {
       respuestas = await procesarMensaje(
         archivo && tipo === "audio" ? { telefono: m.from, audio: archivo }
         : archivo ? { telefono: m.from, imagen: archivo }
-        : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo },
+        : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
         (texto, clave) => { lectura = texto; claveTrato = clave; },
         (clave) => { nuevoAcuerdo = clave; },
       );

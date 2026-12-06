@@ -1,6 +1,6 @@
 import { emitirComprobante } from "../db/comprobantes.ts";
 
-function origenComprobante(): URL | null {
+export function origenPublicoAcordao(): URL | null {
   const dominioVercel = process.env.VERCEL_ENV === "production"
     ? process.env.VERCEL_PROJECT_PRODUCTION_URL
     : process.env.VERCEL_ENV === "preview" ? process.env.VERCEL_URL : undefined;
@@ -16,7 +16,7 @@ function origenComprobante(): URL | null {
 
 // Solo Vonage usa el enlace y lo entrega al número vinculado al trato guardado.
 export async function enlaceComprobante(telefono: string, claveTrato: string): Promise<string | null> {
-  const base = origenComprobante();
+  const base = origenPublicoAcordao();
   if (!base) return null;
 
   try {
