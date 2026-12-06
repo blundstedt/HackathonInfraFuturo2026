@@ -113,6 +113,18 @@ export function conciliarLiquidacion(
       observaciones.push({ ...fuente, tipo: "diferencia_monto", esperado: Math.round(esperado), diferencia: monto - Math.round(esperado), mensaje: "Por " + nombre + " se acordaron " + pesos(Math.round(esperado)) + " y se descontaron " + pesos(monto) + "." });
     }
   }
+  const abonos = lineas.filter(l => l.monto > 0).reduce((suma, l) => suma + l.monto, 0);
+  if (lineas.length && abonos !== Math.round(bruto)) {
+    observaciones.push({ tipo: "diferencia_monto", concepto: "abonos por la venta",
+      esperado: Math.round(bruto), encontrado: abonos, diferencia: Math.round(bruto) - abonos,
+      mensaje: "Antes de descuentos, el trato da " + pesos(Math.round(bruto)) + " y los abonos de la liquidación suman " + pesos(abonos) + ". Revisa el detalle de los kilos y el precio." });
+  }
+  for (const [clave, monto] of esperados) {
+    if (lineas.length && Math.round(monto) > 0 && !cobrados.has(clave)) {
+      observaciones.push({ tipo: "dato_faltante", concepto: clave, esperado: Math.round(monto),
+        mensaje: "El trato registra " + clave + " por " + pesos(Math.round(monto)) + ". No aparece una línea con ese concepto. ¿Se pagó aparte?" });
+    }
+  }
   const sumaLineas = lineas.reduce((suma, linea) => suma + linea.monto, 0);
   if (lineas.length && sumaLineas !== totalPagado) {
     observaciones.push({ tipo: "dato_faltante", concepto: "suma de líneas", mensaje: "El detalle no suma el total pagado. Revisa si falta alguna línea." });
@@ -121,7 +133,7 @@ export function conciliarLiquidacion(
   const sinRespaldo = observaciones.filter(o => o.tipo === "cargo_no_acordado");
   const montoSinRespaldo = sinRespaldo.reduce((suma, o) => suma + o.diferencia!, 0);
   const diferenciaPago = netoEsperado - totalPagado;
-  if (lineas.length && diferenciaPago !== 0 && !observaciones.some(o => o.lineaFuente !== undefined)) {
+  if (lineas.length && diferenciaPago !== 0 && !observaciones.length) {
     observaciones.push({ tipo: "diferencia_monto", concepto: "total pagado", esperado: netoEsperado, encontrado: totalPagado, diferencia: diferenciaPago, mensaje: "Según el trato, el pago esperado era " + pesos(netoEsperado) + " y la liquidación indica " + pesos(totalPagado) + "." });
   }
   if (!observaciones.length) observaciones.push({ tipo: "coincide", concepto: "total pagado", mensaje: "El total pagado coincide con lo registrado." });

@@ -108,3 +108,21 @@ test("una entrega parcial no atribuye el cambio de conveniencia a un solo cargo"
   assert(r.observaciones.some(o => o.concepto === "volumen"));
   assert.equal(r.impactoEnDecision, undefined);
 });
+
+test("un descuento y un abono menor generan dos hallazgos aunque sumen el total declarado", () => {
+  const liq = structuredClone(liquidacion);
+  liq.lineas[0].monto -= 100000;
+  liq.totalPagado -= 100000;
+  const r = conciliarLiquidacion(acuerdo, liq, [a], confirmados);
+  assert.equal(r.observaciones.find(o => o.tipo === "cargo_no_acordado")?.diferencia, 86400);
+  assert.equal(r.observaciones.find(o => o.concepto === "abonos por la venta")?.diferencia, 100000);
+  assert.equal(r.impactoEnDecision, undefined);
+});
+
+test("un abono menor y un cargo acordado ausente no se ocultan aunque el total coincida", () => {
+  const trato = {...acuerdo, oferta:{...b, cargosDeclarados:[{concepto:"embalaje",montoFijo:86400}]}};
+  const liq = {...liquidacion, lineas:[{concepto:"cebolla",monto:liquidacion.totalPagado}]};
+  const r = conciliarLiquidacion(trato, liq, [a], confirmados);
+  assert.equal(r.netoEsperado, r.netoPagado);
+  assert.deepEqual(r.observaciones.map(o=>o.tipo), ["diferencia_monto","dato_faltante"]);
+});
