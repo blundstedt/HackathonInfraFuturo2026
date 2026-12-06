@@ -21,8 +21,17 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = "clave-de-prueba";
 process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-simulador-")));
 
 const db = crearSupabaseFalso();
+const usosPorClave = new Map();
 globalThis.fetch = async (url, init) => {
   const u = new URL(url);
+  if (u.origin === SUPABASE_URL && u.pathname === "/rest/v1/rpc/chat_reservar_turno") {
+    const { p_clave: clave } = JSON.parse(init.body);
+    assert.match(clave, /^[0-9a-f]{64}$/);
+    const usados = usosPorClave.get(clave) ?? 0;
+    if (usados >= 30) return Response.json(false);
+    usosPorClave.set(clave, usados + 1);
+    return Response.json(true);
+  }
   return u.origin === SUPABASE_URL ? db.atender(u, init) : new Response("", { status: 404 });
 };
 
@@ -90,4 +99,15 @@ test("el simulador no puede escribir en la conversación de un número de WhatsA
   const guardadas = await conversaciones();
   assert.equal(guardadas["56900000002"], undefined, "no se crea ni se toca la conversación de ese teléfono");
   assert.ok(Object.keys(guardadas).every((id) => id.startsWith("sim:")), "todo lo del simulador queda bajo sim:<uuid>");
+});
+
+test("el simulador responde 429 al agotar la ventana del contador", OPCIONES, async () => {
+  const enviar = () => POST(new Request("http://localhost/api/chat", {
+    method: "POST", headers: { "x-real-ip": "192.0.2.18" }, body: new FormData(),
+  }));
+  const respuestas = await Promise.all(Array.from({ length: 31 }, enviar));
+  assert.equal(respuestas.filter(r => r.status === 200).length, 30);
+  const limitada = respuestas.find(r => r.status === 429);
+  assert.ok(limitada);
+  assert.equal(limitada.headers.get("retry-after"), "600");
 });

@@ -4,9 +4,8 @@ import { origenPublicoAcordao } from "./expediente.ts";
 
 export const solicitudHistorial = "Mi historial";
 
-export function pideAccesoHistorial(texto: string) {
-  return texto.trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase() === "mi historial";
-}
+// Reglas tolerantes a errores de tipeo: «dame el link para ver mi plataforma», «mi historial», etc.
+export { pideAccesoHistorial } from "./intencion.ts";
 
 export async function emitirAccesoPanel(telefono: string): Promise<string | null> {
   const base = origenPublicoAcordao();

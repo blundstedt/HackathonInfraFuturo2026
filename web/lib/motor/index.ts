@@ -3,6 +3,8 @@ import type {
   Acuerdo, CargoDeclarado, ComparacionOfertas, Conciliacion, Liquidacion, Observacion, Oferta,
 } from "@/lib/tipos";
 
+export const precioPorKgDesdeUnidad = (precio: number, kilos: number) => Math.round((precio / kilos) * 100) / 100;
+
 const pesos = (monto: number) => "$" + monto.toLocaleString("es-CL");
 const concepto = (nombre: string) => nombre.trim().toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
 const numero = (valor: unknown): valor is number => typeof valor === "number" && Number.isFinite(valor);

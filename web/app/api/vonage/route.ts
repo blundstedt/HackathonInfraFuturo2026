@@ -6,6 +6,7 @@ import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { emitirAccesoPanel, pideAccesoHistorial, solicitudHistorial } from "@/lib/canal/acceso-panel";
 import { enlaceComprobante } from "@/lib/canal/expediente";
 import { esMensajeNuevo, obtenerConversacion } from "@/lib/db";
+import type { Mensaje } from "@/lib/db/tipos";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
 import { sintetizarVoz } from "@/lib/ia";
@@ -104,6 +105,20 @@ async function tarjetaEnStorage(url: string): Promise<string | null> {
   }
 }
 
+// Mismo enlace de un solo uso para texto y audio: lo emite panel_wa_emitir solo al número que firmó Vonage y con consentimiento.
+async function enviarEnlaceHistorial(to: string, from: string, origen: string) {
+  const enlace = await emitirAccesoPanel(to).catch(() => {
+    console.error("[vonage] No se pudo emitir el acceso al historial.");
+    return null;
+  });
+  const texto = enlace
+    ? `Abre tu historial con este enlace personal.
+${enlace}
+No lo compartas.`
+    : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
+  await enviar(to, from, { tipo: "texto", texto }, origen, Boolean(enlace));
+}
+
 export async function POST(request: Request) {
   const secreto = process.env.VONAGE_SIGNATURE_SECRET;
   if (!secreto) {
@@ -151,18 +166,14 @@ export async function POST(request: Request) {
     let lectura: string | undefined;
     let claveTrato: string | undefined;
     let nuevoAcuerdo: string | undefined;
+    let pidioHistorial = false;
+    let comprobantePedido: string | undefined;
+    const copias: { telefono: string; nombre: string; texto: string }[] = []; // copias para la persona de confianza que autorizó el agricultor
     try {
       const tipo = m.message_type;
       const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
       if (solicitaHistorial && (await obtenerConversacion(m.from)).consentimiento) {
-        const enlace = await emitirAccesoPanel(m.from).catch(() => {
-          console.error("[vonage] No se pudo emitir el acceso al historial.");
-          return null;
-        });
-        const texto = enlace
-          ? `Abre tu historial con este enlace personal.\n${enlace}\nNo lo compartas.`
-          : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
-        await enviar(m.from, m.to, { tipo: "texto", texto }, origen, Boolean(enlace));
+        await enviarEnlaceHistorial(m.from, m.to, origen);
         return;
       }
       if (tipo === "image" || tipo === "audio") {
@@ -176,32 +187,35 @@ export async function POST(request: Request) {
         : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
         (texto, clave) => { lectura = texto; claveTrato = clave; },
         (clave) => { nuevoAcuerdo = clave; },
+        { historial: () => { pidioHistorial = true; }, comprobante: (clave) => { comprobantePedido = clave; }, copia: (c) => { copias.push(c); } },
       );
     } catch {
       console.error("[vonage] No se pudo procesar el mensaje.");
       respuestas = [{ tipo: "texto", texto: "Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo." }];
     }
     // Guardar el texto y el adjunto local, sin URLs del proveedor ni parámetros de tarjetas salientes.
-    const simulada = (r: Respuesta) => r.tipo === "aviso" && r.texto.startsWith("[SIMULADO]");
     const leyenda = typeof m.image?.caption === "string" ? m.image.caption.trim() : "";
     const entrada = {
       direccion: "entrante" as const, tipo: String(m.message_type),
       contenido: (m.message_type === "audio" ? lectura : cuerpo || leyenda) || null,
       detalle: { message_uuid: m.message_uuid, ...(m.message_type === "image" && lectura ? { interpretacion: lectura } : {}) },
     };
-    const enlace = nuevoAcuerdo ? await enlaceComprobante(m.from, nuevoAcuerdo) : null;
+    const claveEnlace = nuevoAcuerdo ?? comprobantePedido;
+    const enlace = claveEnlace ? await enlaceComprobante(m.from, claveEnlace) : null;
     const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
-    const mensajes = comprobante ? [...respuestas, comprobante] : respuestas;
-    const salidas = mensajes.map((r) => ({
+    const sinComprobante = comprobantePedido && !enlace ? { tipo: "texto" as const, texto: "No pude generar el comprobante ahora. Vuelve a pedirlo en un rato." } : null;
+    const mensajes = comprobante ? [...respuestas, comprobante] : sinComprobante ? [...respuestas, sinComprobante] : respuestas;
+    const salidas: Mensaje[] = mensajes.map((r) => ({
       direccion: "saliente" as const,
       tipo: r.tipo,
       contenido: r.tipo === "imagen" ? r.pie : r.texto,
-      detalle: { estado: simulada(r) ? "simulada" : "preparada", ...(simulada(r) ? { simulado: true } : {}), ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
+      detalle: { estado: "preparada", ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
     }));
+    // La copia a la persona de confianza queda en el historial de quien la autorizó, sin guardar el número de la otra persona.
+    for (const copia of copias) salidas.push({ direccion: "saliente", tipo: "texto", contenido: `Copia a ${copia.nombre}: ${copia.texto}`, detalle: { estado: "preparada", copia_confianza: true } });
     await registrarTurno(m.from, entrada, salidas, turnoId, archivo, nuevoAcuerdo ?? claveTrato)
       .catch(() => console.error("[vonage] No se pudo registrar el turno."));
     for (const [i, r] of mensajes.entries()) {
-      if (simulada(r)) continue; // la copia a la persona de confianza es simulada: no se envía
       const salida = enlace && r === comprobante ? { ...comprobante, texto: `Tu comprobante: ${enlace}` } : r;
       const uuid = await enviar(m.from, m.to, salida, origen).catch(() => {
         console.error("[vonage] No se pudo enviar el mensaje.");
@@ -211,6 +225,18 @@ export async function POST(request: Request) {
         .catch(() => console.error("[vonage] No se pudo registrar el envío."));
       await new Promise((ok) => setTimeout(ok, 1100)); // el sandbox permite 1 mensaje por segundo
     }
+    // Copia real a la persona de confianza (en el sandbox solo reciben los números que se unieron). Si falla, el agricultor no se entera de un error que no puede arreglar.
+    for (const [j, copia] of copias.entries()) {
+      const uuid = await enviar(copia.telefono, m.to, { tipo: "texto", texto: copia.texto }, origen).catch(() => {
+        console.error("[vonage] No se pudo enviar la copia a la persona de confianza.");
+        return undefined;
+      });
+      await marcarEnvio(`${turnoId}:${mensajes.length + j + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+        .catch(() => console.error("[vonage] No se pudo registrar el envío."));
+      await new Promise((ok) => setTimeout(ok, 1100));
+    }
+    // El enlace al historial lleva un secreto: se manda aparte y no queda guardado en el chat.
+    if (pidioHistorial) await enviarEnlaceHistorial(m.from, m.to, origen).catch(() => console.error("[vonage] No se pudo enviar el enlace al historial."));
   });
   return new Response("ok");
 }
