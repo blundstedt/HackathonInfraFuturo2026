@@ -1,7 +1,7 @@
--- Ejecutar con rol administrador en una base de pruebas que aplique 0010.
+-- Ejecutar con rol administrador en una base de pruebas que aplique 0011.
 begin;
 
-insert into auth.users(id,role) values('c0210000-0000-4000-8000-000000000001','authenticated');
+insert into auth.users(id,role,phone,phone_confirmed_at) values('c0210000-0000-4000-8000-000000000001','authenticated','12025550171',now());
 -- Simula un estado guardado antes de que 0005 proyectara agricultores.
 alter table bot_conversaciones disable trigger bot_estado_panel;
 insert into bot_conversaciones(telefono,estado) values('+12025550173',
@@ -13,7 +13,7 @@ do $$
 declare
   tel constant text := '+12025550171';
   otro_tel constant text := '+12025550172';
-  asesor constant uuid := 'c0210000-0000-4000-8000-000000000001';
+  usuario constant uuid := 'c0210000-0000-4000-8000-000000000001';
   clave constant text := 'proyeccion-clave-original';
   huella constant text := repeat('a1',32);
   huella_reconsentida constant text := repeat('a2',32);
@@ -65,7 +65,6 @@ begin
   if comprobante_emitir(tel,clave,huella) is null or comprobante_emitir(otro_tel,clave,huella_otro) is null then
     raise exception 'Faltan comprobantes iniciales independientes';
   end if;
-  insert into panel_carteras(asesor_id,agricultor_id) values(asesor,persona),(asesor,otra_persona);
   update agricultores set recordatorios_autorizados_at = now() where id = persona;
 
   update agricultores set consentimiento_at = null where id = persona;
@@ -77,7 +76,7 @@ begin
     or (select count(*) from acuerdos where caso_id = caso) is distinct from 1::bigint
     or expediente_resolver(tel,clave) is not null
     or comprobante_leer(huella) is not null
-    or panel_consultar(asesor,'agricultor',persona,100,0,null,null) is not null
+    or panel_personal_consultar(usuario,'agricultor',persona,100,0,null,null) is not null
     or exists(select from reservar_recordatorio()) then
     raise exception 'Una actualización rutinaria saltó el retiro de consentimiento';
   end if;
@@ -95,7 +94,7 @@ begin
   select consentimiento_at into fecha_nueva from agricultores where id = persona;
   if fecha_nueva is null or fecha_nueva = fecha_previa or comprobante_leer(huella) is not null
     or expediente_resolver(tel,clave) is distinct from caso then
-    raise exception 'El consentimiento nuevo debe reabrir la cartera con credenciales nuevas';
+    raise exception 'El consentimiento nuevo debe reabrir el historial con credenciales nuevas';
   end if;
   -- Aun al restaurar manualmente la marca anterior, el digest original queda revocado.
   update agricultores set consentimiento_at = fecha_previa where id = persona;
@@ -143,7 +142,7 @@ begin
   if not exists(select 1 from observaciones where liquidacion_id = pago_pendiente)
     or exists(select 1 from observaciones where liquidacion_id = pago_anterior)
     or (select count(*) from liquidaciones where caso_id = caso) is distinct from 2::bigint
-    or panel_consultar(asesor,'metricas',null,100,0,null,null)->>'cobros_detectados' is distinct from '1' then
+    or panel_personal_consultar(usuario,'metricas',null,100,0,null,null)->>'cobros_detectados' is distinct from '1' then
     raise exception 'La revisión cerrada no publicó liquidación y hallazgo';
   end if;
   insert into mensajes(agricultor_id,caso_id,direccion,tipo,contenido) values
@@ -157,15 +156,15 @@ begin
   if expediente_leer(caso) is not null or expediente_resolver(tel,clave) is not null
     or comprobante_leer(huella_reconsentida) is not null
     or comprobante_emitir(tel,clave,repeat('a5',32)) is not null
-    or panel_consultar(asesor,'expediente',caso,100,0,null,null) is not null
-    or panel_consultar(asesor,'cargos',null,100,0,null,null) is distinct from '[]'::jsonb
-    or panel_consultar(asesor,'metricas',null,100,0,null,null) is distinct from
-      '{"tratos_registrados":1,"cobros_detectados":0,"total_recuperado":0}'::jsonb
+    or panel_personal_consultar(usuario,'expediente',caso,100,0,null,null) is not null
+    or panel_personal_consultar(usuario,'cargos',null,100,0,null,null) is distinct from '[]'::jsonb
+    or panel_personal_consultar(usuario,'metricas',null,100,0,null,null) is distinct from
+      '{"tratos_registrados":0,"cobros_detectados":0,"total_recuperado":0}'::jsonb
     or exists(select from reservar_recordatorio()) then
     raise exception 'El trato borrado sigue visible o elegible para recordatorios';
   end if;
 
-  detalle := panel_consultar(asesor,'agricultor',persona,100,0,null,null);
+  detalle := panel_personal_consultar(usuario,'agricultor',persona,100,0,null,null);
   if jsonb_array_length(detalle->'eventos') is distinct from 1
     or detalle#>>'{eventos,0,datos,contenido}' is distinct from 'mensaje de conversación general'
     or expediente_resolver(otro_tel,clave) is distinct from otro_caso

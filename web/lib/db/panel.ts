@@ -36,8 +36,8 @@ const json = (datos: unknown, status = 200) =>
 
 export async function servirPanel(request: Request, ruta: string[]) {
   try {
-    const asesor = await verificarSesionPanel(request.headers.get("authorization"));
-    if (!asesor) return json({ error: "Sin autorización" }, 401);
+    const usuario = await verificarSesionPanel(request.headers.get("authorization"));
+    if (!usuario) return json({ error: "Sin autorización" }, 401);
 
     const query = new URL(request.url).searchParams;
     const limite = Number(query.get("limit") ?? 100);
@@ -59,8 +59,8 @@ export async function servirPanel(request: Request, ruta: string[]) {
       return json({ error: "Semana inválida" }, 400);
     }
 
-    const datos = await rpc<unknown>("panel_consultar", {
-      p_asesor: asesor,
+    const datos = await rpc<unknown>("panel_personal_consultar", {
+      p_usuario: usuario,
       p_recurso: detalle ?? recurso,
       p_id: detalle ? id : null,
       p_limite: limite,
