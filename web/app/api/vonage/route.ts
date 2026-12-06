@@ -2,6 +2,7 @@
 // Vonage exige un 200 rápido: se responde al tiro y el bot contesta después con la API de mensajes.
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
+import { enlaceComprobante } from "@/lib/canal/expediente";
 import { esMensajeNuevo } from "@/lib/db";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
@@ -46,7 +47,7 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
     r.tipo === "imagen"
       ? { ...base, message_type: "image", image: { url: r.url, caption: r.pie } }
       : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
-  const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
   if (res.ok && "voz" in r && r.voz) await enviarVoz(to, from, r.voz, origen);
   if (!res.ok) {
     console.error("[vonage] Vonage rechazó el envío.", res.status);
@@ -137,6 +138,7 @@ export async function POST(request: Request) {
     let archivo: AdjuntoEntrante | undefined;
     let lectura: string | undefined;
     let claveTrato: string | undefined;
+    let nuevoAcuerdo: string | undefined;
     try {
       const tipo = m.message_type;
       if (tipo === "image" || tipo === "audio") {
@@ -149,6 +151,7 @@ export async function POST(request: Request) {
         : archivo ? { telefono: m.from, imagen: archivo }
         : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo },
         (texto, clave) => { lectura = texto; claveTrato = clave; },
+        (clave) => { nuevoAcuerdo = clave; },
       );
     } catch {
       console.error("[vonage] No se pudo procesar el mensaje.");
@@ -162,17 +165,24 @@ export async function POST(request: Request) {
       contenido: (m.message_type === "audio" ? lectura : cuerpo || leyenda) || null,
       detalle: { message_uuid: m.message_uuid, ...(m.message_type === "image" && lectura ? { interpretacion: lectura } : {}) },
     };
-    const salidas = respuestas.map((r) => ({
+    const enlace = nuevoAcuerdo ? await enlaceComprobante(m.from, nuevoAcuerdo) : null;
+    const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
+    const mensajes = comprobante ? [...respuestas, comprobante] : respuestas;
+    const salidas = mensajes.map((r) => ({
       direccion: "saliente" as const,
       tipo: r.tipo,
       contenido: r.tipo === "imagen" ? r.pie : r.texto,
       detalle: { estado: simulada(r) ? "simulada" : "preparada", ...(simulada(r) ? { simulado: true } : {}), ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
     }));
-    await registrarTurno(m.from, entrada, salidas, turnoId, archivo, claveTrato)
+    await registrarTurno(m.from, entrada, salidas, turnoId, archivo, nuevoAcuerdo ?? claveTrato)
       .catch(() => console.error("[vonage] No se pudo registrar el turno."));
-    for (const [i, r] of respuestas.entries()) {
+    for (const [i, r] of mensajes.entries()) {
       if (simulada(r)) continue; // la copia a la persona de confianza es simulada: no se envía
-      const uuid = await enviar(m.from, m.to, r, origen);
+      const salida = enlace && r === comprobante ? { ...comprobante, texto: `Tu comprobante: ${enlace}` } : r;
+      const uuid = await enviar(m.from, m.to, salida, origen).catch(() => {
+        console.error("[vonage] No se pudo enviar el mensaje.");
+        return undefined;
+      });
       await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
         .catch(() => console.error("[vonage] No se pudo registrar el envío."));
       await new Promise((ok) => setTimeout(ok, 1100)); // el sandbox permite 1 mensaje por segundo

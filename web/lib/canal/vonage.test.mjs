@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "./vonage.ts";
-import { emisorDoble } from "./expediente.ts";
+import { enlaceComprobante } from "./expediente.ts";
 import { sesionSimulador } from "./sesion.ts";
 
 const SECRETO = "secreto-de-prueba";
@@ -62,10 +62,33 @@ test("simulador: cada visitante recibe su propia sesión y la cookie la conserva
   assert.equal(sesionSimulador("acordao_sim=56912345678").nueva, true, "no acepta un teléfono como sesión");
 });
 
-test("enlace del expediente (doble): sin teléfono y estable por caso", async () => {
-  const pedido = { casoId: "4b1c7d2e-0000-4000-8000-000000000001", conversacion: "56912345678" };
-  const url = await emisorDoble(pedido);
-  assert.match(url, /\/trato\/[\w-]{22}$/);
-  assert.ok(!url.includes("56912345678") && !url.includes(pedido.casoId));
-  assert.equal(await emisorDoble(pedido), url);
+test("el comprobante usa la URL confiable de su entorno y un token en el fragmento", async (t) => {
+  const variables = ["ACORDAO_URL", "VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
+  const previas = new Map(variables.map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const [k, v] of previas) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  delete process.env.ACORDAO_URL;
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = "prod.example";
+  process.env.VERCEL_URL = "vista.example";
+  process.env.SUPABASE_URL = "https://db.example";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "clave-ficticia";
+  const pedir = t.mock.method(globalThis, "fetch", async () => Response.json({ caso_id: "caso", expira_en: "mañana" }));
+  const enlace = () => enlaceComprobante("56912345678", "caso");
+
+  process.env.VERCEL_ENV = "production";
+  assert.match(await enlace(), /^https:\/\/prod\.example\/trato\/ver#[a-f0-9]{64}$/);
+  process.env.VERCEL_ENV = "preview";
+  assert.match(await enlace(), /^https:\/\/vista\.example\/trato\/ver#[a-f0-9]{64}$/);
+  process.env.ACORDAO_URL = "https://acordao.example";
+  assert.match(await enlace(), /^https:\/\/acordao\.example\/trato\/ver#[a-f0-9]{64}$/);
+  process.env.ACORDAO_URL = "http://acordao.example";
+  assert.equal(await enlace(), null);
+  delete process.env.ACORDAO_URL;
+  process.env.VERCEL_ENV = "development";
+  assert.equal(await enlace(), null);
+  assert.equal(pedir.mock.callCount(), 3);
 });

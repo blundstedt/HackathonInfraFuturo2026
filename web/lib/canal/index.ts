@@ -5,7 +5,6 @@ import { verificarComprador } from "@/lib/fuentes";
 import { extraerLiquidacion, extraerOfertas, interpretarMensaje, transcribirAudio, type Interpretacion } from "@/lib/ia";
 import { clp, compararOfertas, conciliarLiquidacion } from "@/lib/motor";
 import { randomUUID } from "node:crypto";
-import { enlaceExpediente } from "@/lib/canal/expediente";
 
 export type Respuesta =
   | { tipo: "texto"; texto: string; voz?: string }
@@ -76,18 +75,16 @@ function preguntarRechazo(c: Conversacion): Respuesta[] {
   return [{ tipo: "texto", texto, voz: texto }];
 }
 
-// El casoId es aleatorio: nunca lleva el teléfono, porque puede terminar en un enlace público.
-async function cerrarTrato(c: Conversacion, ofertaId: string): Promise<Respuesta[]> {
+function cerrarTrato(c: Conversacion, ofertaId: string): Respuesta[] {
   const oferta = c.ofertas.find((o) => o.id === ofertaId)!;
   c.acuerdo = { casoId: randomUUID(), oferta, volumenKg: c.volumenKg!, fecha: new Date().toISOString(), version: 1 };
   c.estado = "acordado";
   const texto = `Anotado el trato con ${oferta.comprador.nombre}: ${detalleTrato(oferta, c.volumenKg!)}. Sin otros descuentos.`;
-  const enlace = await enlaceExpediente({ casoId: c.acuerdo.casoId, conversacion: c.telefono });
   return [
     {
       tipo: "imagen",
       url: `/api/tarjeta?tipo=trato&comprador=${encodeURIComponent(oferta.comprador.nombre)}&detalle=${encodeURIComponent(texto)}`,
-      pie: `${texto}\n\nGuarda esta tarjeta o reenvíasela al comprador. Cuando te paguen, mándame una foto de la liquidación y la reviso.${enlace ? `\n\nTu comprobante: ${enlace}` : ""}`,
+      pie: `${texto}\n\nGuarda esta tarjeta o reenvíasela al comprador. Cuando te paguen, mándame una foto de la liquidación y la reviso.`,
     },
   ];
 }
@@ -261,8 +258,13 @@ async function responderIntencion(c: Conversacion, i: Interpretacion): Promise<R
   return null;
 }
 
-export async function procesarMensaje(e: Entrada, guardarLectura?: (texto: string, claveTrato?: string) => void): Promise<Respuesta[]> {
+export async function procesarMensaje(
+  e: Entrada,
+  guardarLectura?: (texto: string, claveTrato?: string) => void,
+  acuerdoGuardado?: (claveTrato: string) => void,
+): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
+  const tratoPrevio = c.acuerdo?.casoId;
   let texto = (e.texto ?? "").trim();
   let out: Respuesta[];
 
@@ -350,12 +352,12 @@ export async function procesarMensaje(e: Entrada, guardarLectura?: (texto: strin
       ? [{ tipo: "texto", texto: `Tu trato con ${c.acuerdo.oferta.comprador.nombre} (${new Date(c.acuerdo.fecha).toLocaleDateString("es-CL")}): ${detalleTrato(c.acuerdo.oferta, c.acuerdo.volumenKg)}. Sin otros descuentos.`, voz: `Tu trato es con ${c.acuerdo.oferta.comprador.nombre}.` }]
       : [{ tipo: "texto", texto: "Todavía no tienes un trato anotado. Mándame las ofertas y te ayudo a elegir.", voz: "Todavía no tienes un trato anotado." }];
   } else if (boton && c.estado === "esperando_trato") {
-    if (boton === "Sí") out = await cerrarTrato(c, c.comparacion!.mejorOfertaId);
+    if (boton === "Sí") out = cerrarTrato(c, c.comparacion!.mejorOfertaId);
     else if (boton === "No") out = [{ tipo: "botones", texto: "¿Con quién cierras entonces?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
     else {
       const elegido = boton.replace("Cerrar con ", "");
       const id = c.ofertas.find((o) => o.id === elegido)?.id ?? buscarOferta(c, elegido)?.id;
-      out = id ? await cerrarTrato(c, id) : [{ tipo: "botones", texto: "¿Con quién cierras?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
+      out = id ? cerrarTrato(c, id) : [{ tipo: "botones", texto: "¿Con quién cierras?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
     }
   } else if (boton && c.estado === "confirmando_borrado") {
     if (boton === "Sí") Object.assign(c, EMPEZAR_DE_NUEVO, { acuerdo: undefined });
@@ -372,12 +374,10 @@ export async function procesarMensaje(e: Entrada, guardarLectura?: (texto: strin
     } else out = auditar(c, true);
   } else if (boton && c.estado === "ofreciendo_reclamo") {
     c.estado = "inicio";
-    const enlace = boton === "Sí" && c.acuerdo ? await enlaceExpediente({ casoId: c.acuerdo.casoId, conversacion: c.telefono }) : null;
     out = boton === "Sí"
       ? [
           { tipo: "texto", texto: "Aquí va el mensaje. Reenvíaselo tal cual al comprador:" },
           { tipo: "texto", texto: mensajeReclamo(c), voz: "Te dejé el mensaje de reclamo listo para reenviar." },
-          ...(enlace ? [{ tipo: "texto" as const, texto: `Tu expediente con el trato y la revisión (el mismo que ve tu asesor): ${enlace}` }] : []),
         ]
       : [{ tipo: "texto", texto: "Bueno. Si cambias de idea, la tarjeta del reclamo te sirve igual.", voz: "Bueno." }];
     c.reclamoPendiente = undefined;
@@ -442,5 +442,6 @@ export async function procesarMensaje(e: Entrada, guardarLectura?: (texto: strin
 
   c.ultimaRespuesta = out;
   await guardarConversacion(c);
+  if (c.acuerdo && c.acuerdo.casoId !== tratoPrevio) acuerdoGuardado?.(c.acuerdo.casoId);
   return out;
 }

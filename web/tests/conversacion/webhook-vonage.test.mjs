@@ -10,23 +10,39 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { crearSupabaseFalso, SUPABASE_URL } from "./dobles/supabase.mjs";
+import { caso } from "./fixtures.mjs";
 
 for (const k of ["CROMA_API_KEY", "VERCEL", "MEDIA_STORAGE", "ELEVENLABS_API_KEY", "VONAGE_MESSAGES_URL"]) delete process.env[k];
 process.env.SUPABASE_URL = SUPABASE_URL;
 process.env.SUPABASE_SERVICE_ROLE_KEY = "clave-de-prueba";
 process.env.VONAGE_API_KEY = "key-de-prueba";
 process.env.VONAGE_API_SECRET = "secret-de-prueba";
+process.env.ACORDAO_URL = "https://comprobantes.test";
 const SECRETO = (process.env.VONAGE_SIGNATURE_SECRET = "firma-de-prueba");
 process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-webhook-")));
 
 const db = crearSupabaseFalso();
 const objetos = new Map();
+const emisiones = [];
+let impedirGuardado = false;
+let rechazarComprobante = false;
 const contenidoAudio = "Esta es una transcripción privada.";
 const contenidoFoto = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xhcQAAAAASUVORK5CYII=", "base64");
 const enviados = []; // lo que el bot mandó a la API de mensajes de Vonage
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
   if (u.origin === SUPABASE_URL) {
+    if (u.pathname === "/rest/v1/bot_conversaciones" && init.method === "POST" && impedirGuardado) {
+      return new Response(null, { status: 503 });
+    }
+    if (u.pathname === "/rest/v1/rpc/comprobante_emitir") {
+      const parametros = JSON.parse(init.body);
+      const fila = db.tabla("bot_conversaciones").find((f) => f.telefono === parametros.p_telefono);
+      assert.equal(fila?.estado.estado, "acordado");
+      assert.equal(fila?.estado.acuerdo.casoId, parametros.p_clave);
+      emisiones.push(parametros);
+      return Response.json({ caso_id: "86d00000-0000-4000-8000-000000000001", expira_en: "2026-12-13T00:00:00Z" });
+    }
     if (u.pathname.startsWith("/storage/v1/object/medios/")) {
       assert.equal(init.method, "POST");
       assert.equal(init.headers.get("cache-control"), "0");
@@ -43,7 +59,11 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(contenidoFoto, { headers: { "content-type": "image/png" } });
   }
   if (/nexmo\.com|vonage\.com/.test(u.hostname) && u.pathname.endsWith("/messages")) {
-    enviados.push(JSON.parse(init.body));
+    const mensaje = JSON.parse(init.body);
+    enviados.push(mensaje);
+    if (rechazarComprobante && mensaje.text?.startsWith("Tu comprobante: ")) {
+      return Response.json({ detalle: mensaje.text }, { status: 400 });
+    }
     return Response.json({ message_uuid: `salida-${enviados.length}` }, { status: 202 });
   }
   return new Response("", { status: 404 });
@@ -123,6 +143,85 @@ test("un mensaje nuevo después de los reintentos sí se procesa", { timeout: 30
   await esperarTareas();
   assert.ok(enviados.length > desde, "un message_uuid distinto debe procesarse");
   assert.equal(entrantes("nuevo-1").length, 1);
+});
+
+function prepararCierre() {
+  const fila = db.tabla("bot_conversaciones").find((f) => f.telefono === TELEFONO);
+  fila.estado = {
+    ...fila.estado, estado: "esperando_trato", acuerdo: undefined, volumenKg: 9000,
+    ofertas: caso.ofertas, comparacion: { mejorOfertaId: caso.ofertas[0].id },
+  };
+}
+
+test("Vonage emite el comprobante después de guardar el acuerdo y solo envía el token al agricultor", { timeout: 15_000 }, async () => {
+  prepararCierre();
+  const desde = enviados.length;
+  const cierre = evento("confirma-trato", "sí");
+  await postear(cierre);
+  await esperarTareas();
+  assert.equal(emisiones.length, 1);
+
+  const entregas = enviados.slice(desde);
+  const comprobante = entregas.find((m) => m.text?.startsWith("Tu comprobante: "));
+  assert.equal(entrantes("confirma-trato").length, 1);
+  assert.equal(entrantes("confirma-trato")[0].caso_id, "86d00000-0000-4000-8000-000000000001");
+  assert.equal(comprobante?.to, TELEFONO);
+  assert.equal(comprobante.message_type, "text");
+  const url = new URL(comprobante.text.replace("Tu comprobante: ", ""));
+  assert.equal(url.origin + url.pathname, "https://comprobantes.test/trato/ver");
+  assert.equal(url.search, "");
+  assert.match(url.hash, /^#[a-f0-9]{64}$/);
+  const token = url.hash.slice(1);
+  assert.equal(emisiones[0].p_digest, createHash("sha256").update(token).digest("hex"));
+  assert.ok(!JSON.stringify(emisiones).includes(token));
+  assert.ok(!JSON.stringify(db.tabla("mensajes")).includes(token));
+  assert.ok(!JSON.stringify(db.tabla("bot_conversaciones")).includes(token));
+  assert.equal(db.tabla("mensajes").find((m) => m.contenido === "Enlace a tu comprobante.")?.detalle.estado, "aceptada");
+  assert.ok(!!entregas.find((m) => m.message_type === "image"), "también manda la tarjeta del trato");
+
+  await postear(cierre);
+  await esperarTareas();
+  assert.equal(emisiones.length, 1);
+  assert.equal(enviados.length, desde + entregas.length);
+
+  await postear(evento("repite-trato", "repetir"));
+  await esperarTareas();
+  assert.equal(emisiones.length, 1);
+  assert.doesNotMatch(textos(desde + entregas.length).join("\n"), /trato\/ver#/);
+});
+
+test("si falla el guardado, no se emite un comprobante", { timeout: 15_000 }, async () => {
+  prepararCierre();
+  const desde = enviados.length;
+  const emitidosAntes = emisiones.length;
+  impedirGuardado = true;
+  process.env.VERCEL = "1";
+  try {
+    await postear(evento("trato-no-guardado", "sí"));
+    await esperarTareas();
+  } finally {
+    impedirGuardado = false;
+    delete process.env.VERCEL;
+  }
+  assert.equal(emisiones.length, emitidosAntes);
+  assert.doesNotMatch(textos(desde).join("\n"), /trato\/ver#/);
+});
+
+test("un rechazo de Vonage conserva el estado sin registrar el enlace", { timeout: 15_000 }, async (t) => {
+  prepararCierre();
+  const logs = t.mock.method(console, "error", () => {});
+  rechazarComprobante = true;
+  try {
+    await postear(evento("comprobante-rechazado", "sí"));
+    await esperarTareas();
+  } finally {
+    rechazarComprobante = false;
+  }
+  assert.ok(logs.mock.callCount() > 0);
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls.map((c) => c.arguments)), /trato\/ver#/);
+  const comprobante = db.tabla("mensajes").find((m) => m.wa_message_id === "vonage:comprobante-rechazado:2");
+  assert.equal(comprobante?.contenido, "Enlace a tu comprobante.");
+  assert.equal(comprobante.detalle.estado, "rechazada");
 });
 
 test("el webhook exige firma cuando Supabase está conectado y no registra un rechazo", async () => {
