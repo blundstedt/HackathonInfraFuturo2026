@@ -537,7 +537,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
       <p className={cargando ? "comercial-sutil" : "comercial-oculto"} role="status">{cargando ? "Cargando registros…" : ""}</p>
       {error && <p className="comercial-aviso comercial-error" role="alert">{error}</p>}
       {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} simple={!avanzado} />}
-      {seccion === "Resumen" && puedeCrear && <PlanesTemporada />}
+      <div hidden={seccion !== "Resumen"}><PlanesTemporada /></div>
       {seccion === "Resumen" && actual?.comparativo && <Metricas resumen={actual.comparativo} periodo={filtros.mesComparacion} />}
       {seccion === "Resumen" && actual?.pendientes && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
         <h3 id="comercial-pendientes">Lo que falta revisar</h3>

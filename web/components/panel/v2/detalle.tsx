@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import type { Caso, Cambio, Comando, Diferencia, Liquidacion, Oferta, Resultado } from "@/lib/comercial/contrato";
 import { ejecutar, prepararOriginal } from "./cliente";
 import { cronologia } from "./cronologia";
-import { CamposLiquidacion, leerLiquidacion } from "./liquidacion";
+import { CamposLiquidacion, leerLiquidacion, revisarLiquidacion } from "./liquidacion";
 import AnalisisCaso from "./analisis";
 import { AcuerdoCompartido } from "./temporada";
 import { Descarga } from "./descarga";
@@ -14,8 +14,8 @@ import { Campo, OfertaCampos, informado, leerOferta, numero, pesos, texto } from
 type Edicion = {
   titulo: string;
   revision: number;
-  campos: ReactNode;
-  construir?: (form: FormData, caso: Caso) => Cambio;
+  campos: ReactNode | ((caso: Caso) => ReactNode);
+  construir?: (form: FormData, caso: Caso) => Cambio | string;
   confirmar?: boolean;
   ofertaAcuerdoId?: string;
 };
@@ -178,7 +178,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
     if (pendiente) focoConfirmacion.current?.focus();
   }, [pendiente]);
 
-  function abrir(titulo: string, campos: ReactNode, construir: Edicion["construir"], confirmar = false, ofertaAcuerdoId?: string) {
+  function abrir(titulo: string, campos: Edicion["campos"], construir: Edicion["construir"], confirmar = false, ofertaAcuerdoId?: string) {
     if (!caso || escritura.current || edicion) return;
     reintento.current = null;
     setDesfasado(false);
@@ -313,6 +313,10 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       return;
     }
     const cambio = edicion.construir(form, caso);
+    if (typeof cambio === "string") {
+      setError(cambio);
+      return;
+    }
     const payload = JSON.stringify({ revision: edicion.revision, cambio });
     if (reintento.current?.payload !== payload) reintento.current = { payload, id: crypto.randomUUID() };
     const comando: Comando = edicion.confirmar
@@ -344,6 +348,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
   const requiereRevision = Boolean(edicion && (desfasado || edicion.revision !== caso.revision));
   const ofertaAcuerdo = caso.ofertas.find((oferta) => oferta.id === edicion?.ofertaAcuerdoId);
   const ultimoAcuerdo = caso.acuerdos.reduce((mayor, actual) => Math.max(mayor, actual.version), 0);
+  const acuerdoVigente = caso.acuerdos.at(-1);
 
   const vinculosEvidencia = (ids: string[]) => ids.length > 0 && <ul className="comercial-lista">{ids.map((evidenciaId) => {
     const evidencia = caso.evidencias.find((elemento) => elemento.id === evidenciaId);
@@ -408,8 +413,17 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
   function editarLiquidacion(liq?: Liquidacion) {
     if (!caso) return;
     const identificador = liq?.id ?? crypto.randomUUID();
-    abrir(liq ? "Revisar liquidación" : "Registrar liquidación", <CamposLiquidacion caso={caso} liquidacion={liq} />,
-      form => ({ tipo: "guardar_liquidacion", liquidacion: leerLiquidacion(form, identificador, liq) }), true);
+    abrir(liq ? "Completar borrador de liquidación" : "Registrar liquidación",
+      actual => <CamposLiquidacion caso={actual} liquidacion={liq} />,
+      (form, actual) => {
+        const liquidacion = leerLiquidacion(form, identificador, liq);
+        if (typeof liquidacion === "string") return liquidacion;
+        if (liquidacion.confirmada) {
+          const revision = revisarLiquidacion(actual, liquidacion);
+          if (revision.faltantes.length) return revision.faltantes.join(" ") + " Puedes guardar un borrador y continuar después.";
+        }
+        return { tipo: "guardar_liquidacion", liquidacion };
+      }, true);
   }
   const eventos = cronologia(caso);
   return <div className="comercial">
@@ -459,7 +473,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
         <fieldset disabled={ocupado || Boolean(pendiente) || requiereRevision || Boolean(intentoIncierto)}>
           <legend>Datos del cambio</legend>
           {ofertaAcuerdo && <Condiciones oferta={ofertaAcuerdo} />}
-          {edicion.campos}
+          {typeof edicion.campos === "function" ? edicion.campos(caso) : edicion.campos}
         </fieldset>
         <div className="comercial-acciones">
           {!pendiente && <button className="comercial-boton-principal" disabled={ocupado || requiereRevision || Boolean(intentoIncierto)} type="submit">{edicion.confirmar ? "Revisar confirmación" : "Guardar"}</button>}
@@ -563,33 +577,39 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       <h2>Liquidaciones</h2>
       {editable && <button type="button" disabled={bloqueado} onClick={() => editarLiquidacion()}>Registrar liquidación</button>}
       {caso.liquidaciones.length === 0 && <p>Esta venta todavía no tiene liquidaciones guardadas.</p>}
-      {caso.liquidaciones.map((liq, i) => <details id={"liquidacion-" + liq.id} key={liq.id}>
-        <summary>Liquidación {liq.folio || i + 1} · {fecha(liq.fecha)}</summary>
-        <p>{liq.confirmada ? "Confirmada" : "Por confirmar"}{liq.comprador ? " · " + liq.comprador : ""}</p>
-        <dl className="comercial-campos">
-          {liq.acuerdoVersion != null && <div><dt>Versión del acuerdo</dt><dd>{liq.acuerdoVersion}</dd></div>}
-          {liq.kgRecibidos != null && <div><dt>Kilos recibidos</dt><dd>{liq.kgRecibidos.toLocaleString("es-CL")}</dd></div>}
-          {liq.kgRechazados != null && <div><dt>Kilos rechazados</dt><dd>{liq.kgRechazados.toLocaleString("es-CL")}</dd></div>}
-          <div><dt>Total liquidado</dt><dd>{pesos(liq.totalLiquidado)}</dd></div>
-        </dl>
-        <ul className="comercial-lista">{liq.lineas.map((linea) => <li key={linea.id}>
-          <strong>{linea.concepto} · {pesos(linea.monto)}</strong>
-          {linea.cantidad != null && <span> · {linea.cantidad} {linea.unidad}</span>}
-          {linea.precio != null && <span> · {pesos(linea.precio)} por unidad</span>}
-          {liq.aclaraciones?.[linea.id] && <p>{respuestas[liq.aclaraciones[linea.id]]}</p>}
-          {editable && <button type="button" disabled={bloqueado} onClick={() => abrir("Aclarar " + linea.concepto,
-            <Campo nombre="¿Acordaste este cargo con el comprador?">
-              <select name="respuesta" defaultValue={liq.aclaraciones?.[linea.id] ?? ""} required>
-                <option value="" disabled>Elige una respuesta</option>
-                {Object.entries(respuestas).map(([valor, label]) => <option key={valor} value={valor}>{label}</option>)}
-              </select>
-            </Campo>, (form) => ({
-              tipo: "aclarar_cargo", liquidacionId: liq.id, lineaId: linea.id, respuesta: texto(form, "respuesta") as keyof typeof respuestas,
-            }), true)}>Aclarar línea</button>}
-        </li>)}</ul>
-        {vinculosEvidencia(liq.evidenciaIds)}
-        {editable && !liq.confirmada && <button type="button" disabled={bloqueado} onClick={() => editarLiquidacion(liq)}>Revisar o confirmar campos</button>}
-      </details>)}
+      {caso.liquidaciones.map((liq, i) => {
+        const faltantes = liq.confirmada ? revisarLiquidacion(caso, liq).faltantes : [];
+        return <details id={"liquidacion-" + liq.id} key={liq.id}>
+          <summary>{liq.confirmada ? "Liquidación" : "Borrador de liquidación"} {liq.folio || i + 1} · {fecha(liq.fecha)}</summary>
+          <p>{liq.confirmada ? "Datos confirmados" : "Borrador pendiente de revisión"}{liq.comprador ? " · " + liq.comprador : ""}</p>
+          {faltantes.length > 0 && <><p>Faltan datos para completar la auditoría.</p>
+            <ul>{faltantes.map(faltante => <li key={faltante}>{faltante}</li>)}</ul></>}
+          <dl className="comercial-campos">
+            {liq.acuerdoVersion != null && <div><dt>Versión del acuerdo</dt><dd>{liq.acuerdoVersion}</dd></div>}
+            <div><dt>Entregas asociadas</dt><dd>{liq.entregaIds.length || "Sin asociar"}</dd></div>
+            {liq.kgRecibidos != null && <div><dt>Kilos recibidos</dt><dd>{liq.kgRecibidos.toLocaleString("es-CL")}</dd></div>}
+            {liq.kgRechazados != null && <div><dt>Kilos rechazados</dt><dd>{liq.kgRechazados.toLocaleString("es-CL")}</dd></div>}
+            <div><dt>{liq.confirmada ? "Total liquidado" : "Total ingresado"}</dt><dd>{pesos(liq.totalLiquidado)}</dd></div>
+          </dl>
+          <ul className="comercial-lista">{liq.lineas.map((linea) => <li key={linea.id}>
+            <strong>{linea.concepto} · {pesos(linea.monto)}</strong>
+            {linea.cantidad != null && <span> · {linea.cantidad} {linea.unidad}</span>}
+            {linea.precio != null && <span> · {pesos(linea.precio)} por unidad</span>}
+            {liq.aclaraciones?.[linea.id] && <p>{respuestas[liq.aclaraciones[linea.id]]}</p>}
+            {editable && <button type="button" disabled={bloqueado} onClick={() => abrir("Aclarar " + linea.concepto,
+              <Campo nombre="¿Acordaste este cargo con el comprador?">
+                <select name="respuesta" defaultValue={liq.aclaraciones?.[linea.id] ?? ""} required>
+                  <option value="" disabled>Elige una respuesta</option>
+                  {Object.entries(respuestas).map(([valor, label]) => <option key={valor} value={valor}>{label}</option>)}
+                </select>
+              </Campo>, (form) => ({
+                tipo: "aclarar_cargo", liquidacionId: liq.id, lineaId: linea.id, respuesta: texto(form, "respuesta") as keyof typeof respuestas,
+              }), true)}>Aclarar línea</button>}
+          </li>)}</ul>
+          {vinculosEvidencia(liq.evidenciaIds)}
+          {editable && !liq.confirmada && <button type="button" disabled={bloqueado} onClick={() => editarLiquidacion(liq)}>Completar borrador</button>}
+        </details>;
+      })}
     </section>
 
     <section className="comercial-ficha">
@@ -620,7 +640,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
         <h3>{diferencia.concepto}</h3>
         <p>{diferencias[diferencia.estado]} · {sentidos[diferencia.sentido]}{diferencia.monto == null ? "" : " · " + pesos(diferencia.monto)}</p>
         <p>{diferencia.explicacion}</p>
-        {diferencia.recuperado != null && <p>Recuperado · {pesos(diferencia.recuperado)}</p>}
+        {diferencia.recuperado != null && <p>Dinero recuperado y acreditado · {pesos(diferencia.recuperado)}</p>}
         {diferencia.seguimiento?.length ? <ul>{diferencia.seguimiento.map((s, i) => <li key={s.fecha + i}>
           {fecha(s.fecha)} · {diferencias[s.estado]}{s.nota && " · " + s.nota}
           {s.pagoId && <a href={"#pago-" + s.pagoId}> Ver pago asociado</a>}
@@ -671,7 +691,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       </div>}
     </section>
 
-    {caso.acuerdos.length > 0 && <AcuerdoCompartido key={caso.revision} caso={caso} />}
+    {acuerdoVigente && <AcuerdoCompartido key={acuerdoVigente.id + ":" + acuerdoVigente.version} caso={caso} />}
     <AnalisisCaso key={caso.revision} caso={caso} salir={salir} />
   </div>;
 }
