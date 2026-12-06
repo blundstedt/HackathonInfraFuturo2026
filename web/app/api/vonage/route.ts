@@ -16,24 +16,33 @@ const normalizarBoton = (t: string) => (/^s[ií]$/i.test(t) ? "Sí" : /^no$/i.te
 // Tarjetas con link corto que termina en .png (lo sirve /api/tarjeta/[archivo]).
 const tarjetas: Map<string, string> = ((globalThis as { __tarjetas?: Map<string, string> }).__tarjetas ??= new Map());
 
+// Imágenes enviadas cuyo pie hay que mandar como texto si WhatsApp las rechaza.
+const respaldos: Map<string, { to: string; from: string; texto: string; origen: string }> = ((globalThis as { __respaldos?: Map<string, { to: string; from: string; texto: string; origen: string }> }).__respaldos ??= new Map());
+
 async function enviar(to: string, from: string, r: Respuesta, origen: string): Promise<void> {
   const base = { to, from, channel: "whatsapp" };
+  let respaldo: string | undefined;
   if (r.tipo === "imagen") {
-    // Primero el texto, para que llegue aunque WhatsApp rechace la imagen.
-    await enviar(to, from, { tipo: "texto", texto: r.pie }, origen);
-    await new Promise((ok) => setTimeout(ok, 1100));
+    // El pie va como leyenda de la imagen. Si WhatsApp rechaza la imagen, se reenvía como texto (salvo que sea solo una etiqueta).
+    if (!r.pieOpcional) respaldo = r.pie;
     // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
     const query = r.url.split("?")[1] ?? "";
     const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
     if (!process.env.VERCEL) tarjetas.set(id, query);
-    r = { ...r, url: `/api/tarjeta/${id}.png`, pie: "" };
+    r = { ...r, url: `/api/tarjeta/${id}.png` };
   }
   const cuerpo =
     r.tipo === "imagen"
-      ? { ...base, message_type: "image", image: { url: origen + r.url } }
+      ? { ...base, message_type: "image", image: { url: origen + r.url, caption: r.pie } }
       : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
   const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-  if (!res.ok) console.error(`[vonage] envío ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) {
+    console.error(`[vonage] envío ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (respaldo) await enviar(to, from, { tipo: "texto", texto: respaldo }, origen);
+  } else if (respaldo) {
+    const { message_uuid } = await res.json().catch(() => ({}));
+    if (message_uuid) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
+  }
 }
 
 async function bajarImagen(url: string) {
@@ -46,7 +55,14 @@ async function bajarImagen(url: string) {
 
 export async function POST(request: Request) {
   const m = await request.json().catch(() => null);
-  if (m?.status && !["submitted", "delivered", "read"].includes(m.status)) console.error(`[vonage] estado ${m.status}: ${JSON.stringify(m.error ?? m).slice(0, 300)}`);
+  if (m?.status && !["submitted", "delivered", "read"].includes(m.status)) {
+    console.error(`[vonage] estado ${m.status}: ${JSON.stringify(m.error ?? m).slice(0, 300)}`);
+    const r = respaldos.get(m.message_uuid);
+    if (r && ["rejected", "undeliverable", "failed"].includes(m.status)) {
+      respaldos.delete(m.message_uuid);
+      after(() => enviar(r.to, r.from, { tipo: "texto", texto: r.texto }, r.origen));
+    }
+  }
   if (/^join\s/i.test(String(m?.text ?? ""))) return new Response("ok"); // el "join" del sandbox no es para el bot
   if (!m || m.channel !== "whatsapp" || !m.from || !m.message_type || m.status) return new Response("ok"); // estados u otros eventos
   if (m.message_uuid && !(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok"); // reintento de Vonage

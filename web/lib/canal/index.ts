@@ -8,7 +8,7 @@ import { clp, compararOfertas, conciliarLiquidacion } from "@/lib/motor";
 export type Respuesta =
   | { tipo: "texto"; texto: string; voz?: string }
   | { tipo: "botones"; texto: string; botones: string[]; voz?: string }
-  | { tipo: "imagen"; url: string; pie: string }
+  | { tipo: "imagen"; url: string; pie: string; pieOpcional?: boolean } // pieOpcional: el pie no se manda solo si la imagen no llega
   | { tipo: "aviso"; texto: string }; // mensajes de sistema / mocks marcados
 
 export interface Entrada {
@@ -147,10 +147,13 @@ function auditar(c: Conversacion, cargosConfirmados = false): Respuesta[] {
   c.estado = "ofreciendo_reclamo";
   // El motor nombra la oferta por su letra; para el agricultor se usa el nombre del comprador.
   const otra = conc.impactoEnDecision?.match(/la oferta (\S+) habría/)?.[1];
-  const impacto = otra ? `Con ese cobro, te habría convenido más ${c.ofertas.find((o) => o.id === otra)?.comprador.nombre ?? `la oferta ${otra}`}.` : "";
+  const netoOtra = c.comparacion?.resultados.find((r) => r.ofertaId === otra)?.neto;
+  const netoElegida = c.comparacion?.resultados.find((r) => r.ofertaId === acuerdo.oferta.id)?.neto;
+  const montos = netoOtra && netoElegida ? `: te habría dejado ${clp(netoOtra)}, y con ${comprador} te quedan ${clp(netoElegida - totalCobros)}` : "";
+  const impacto = otra ? `Con ese cobro, te habría convenido más ${c.ofertas.find((o) => o.id === otra)?.comprador.nombre ?? `la oferta ${otra}`}${montos}.` : "";
   const aviso = [`⚠️ ${cobros.map((o) => o.mensaje).join("\n")}`, impacto, ...notas].filter(Boolean).join("\n\n");
   return [
-    { tipo: "imagen", url: `/api/tarjeta?tipo=reclamo&comprador=${encodeURIComponent(comprador)}&concepto=${encodeURIComponent(principal.concepto)}&monto=${Math.round(totalCobros)}&esperado=${Math.round(conc.netoEsperado)}&pagado=${Math.round(conc.netoPagado)}`, pie: "Tarjeta del reclamo." },
+    { tipo: "imagen", url: `/api/tarjeta?tipo=reclamo&comprador=${encodeURIComponent(comprador)}&concepto=${encodeURIComponent(principal.concepto)}&monto=${Math.round(totalCobros)}&esperado=${Math.round(conc.netoEsperado)}&pagado=${Math.round(conc.netoPagado)}`, pie: "Tarjeta del reclamo.", pieOpcional: true },
     { tipo: "botones", texto: `${aviso}\n\n¿Te preparo un mensaje de reclamo para mandarle a ${comprador}?`, botones: ["Sí", "No"], voz: `Ojo. ${principal.mensaje} ¿Te preparo un mensaje de reclamo?` },
     { tipo: "aviso", texto: `[SIMULADO] Copia enviada por WhatsApp a tu persona de confianza: ${PERSONA_CONFIANZA}.` },
   ];
