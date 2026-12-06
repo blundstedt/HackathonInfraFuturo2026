@@ -763,3 +763,18 @@ test("la IA detecta que quiere retirar el permiso, pero solo un sí lo retira", 
   await t.hablar("sí");
   assert.equal(t.memoria().contexto.consentimiento, false);
 });
+
+test("«reiniciar» limpia la conversación sin borrar tratos ni el permiso", async () => {
+  const t = armar({ planes: () => plan([oferta("Maipo", 1450), { herramienta: "guardar_acuerdo", args: { ofertaId: "x" } }]) });
+  await t.hablar("me ofrecieron 1450 la Maipo");
+  t.memoria().contexto.lotes = [{ origen: "viejo", pasos: [], indice: 0 }];
+  const tratos = t.svc.almacen.get(ACTOR.sujeto).casos.size;
+  const r = await t.hablar("Reiniciar");
+  assert.match(r.texto, /empezamos de nuevo/);
+  const m = t.memoria();
+  assert.equal(m.contexto.consentimiento, true);
+  assert.equal(m.contexto.lotes, undefined);
+  assert.equal(m.focoCasoId, undefined);
+  assert.equal(m.pendientes.length, 0);
+  assert.equal(t.svc.almacen.get(ACTOR.sujeto).casos.size, tratos);
+});

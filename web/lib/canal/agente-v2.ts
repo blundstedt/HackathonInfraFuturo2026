@@ -711,6 +711,14 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   }
 
 
+  // «reiniciar»: limpia solo la memoria de la conversación (foco, lotes, confirmaciones y esperas). Los tratos y el permiso quedan.
+  if (/^(reiniciar|reinicia|reiniciar chat|reiniciar conversacion|empezar de nuevo|empecemos de nuevo|nueva conversacion)$/.test(normalizar(texto))) {
+    mem.contexto = { consentimiento: mem.contexto.consentimiento, ...(mem.contexto.voz ? { voz: mem.contexto.voz } : {}) };
+    mem.pendientes = [];
+    mem.focoCasoId = undefined;
+    return fin("Listo, empezamos de nuevo. No borré nada: tus tratos siguen guardados. Cuéntame qué te ofrecieron o qué venta quieres anotar.");
+  }
+
   // 3) Revocación, recordatorios y preferencias: reglas, sin IA. Retirar el permiso siempre espera un sí explícito.
   const revocacionPedida = typeof mem.contexto.revocarPendiente === "number" && mem.contexto.revocarPendiente > (deps.ahora?.() ?? new Date()).getTime();
   delete mem.contexto.revocarPendiente;
