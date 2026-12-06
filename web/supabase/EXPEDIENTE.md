@@ -60,6 +60,8 @@ El acuerdo corresponde a la última versión y la liquidación a la última conf
 
 ### Cobro confirmado y devolución pendiente
 
+Los netos de la conciliación corresponden a la liquidación. El flete pagado por fuera interviene en la comparación entre ofertas. Este ejemplo se verifica ejecutando el motor.
+
 ```json
 {
   "caso_id": "22222222-2222-4222-8222-222222222222",
@@ -97,17 +99,19 @@ El acuerdo corresponde a la última versión y la liquidación a la última conf
     "confirmadaPorAgricultor": true
   },
   "conciliacion": {
-    "netoEsperado": 2757600,
-    "netoPagado": 2671200,
     "observaciones": [
       {
-        "tipo": "cargo_no_acordado",
         "concepto": "Embalaje",
-        "diferencia": 86400,
+        "encontrado": 86400,
         "lineaFuente": 1,
-        "mensaje": "Se descontaron $86.400 por embalaje."
+        "tipo": "cargo_no_acordado",
+        "esperado": 0,
+        "diferencia": 86400,
+        "mensaje": "El cargo por Embalaje de $86.400 no figura entre los cargos que confirmaste."
       }
-    ]
+    ],
+    "netoEsperado": 2937600,
+    "netoPagado": 2851200
   },
   "reclamo": {
     "concepto": "Embalaje",
@@ -133,7 +137,7 @@ foreach ($archivo in (Get-ChildItem supabase/tests/*.sql | Sort-Object Name)) {
   psql -X -v ON_ERROR_STOP=1 -f $archivo.FullName
   if ($LASTEXITCODE) { throw $archivo.Name }
 }
-node supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
+node --experimental-strip-types supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
 ```
 
 Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. La última reproduce el guardado del bot y compara ambos lectores con los dos ejemplos publicados arriba.

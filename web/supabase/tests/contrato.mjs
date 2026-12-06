@@ -1,5 +1,6 @@
 // Genera una prueba SQL que reproduce las dos respuestas publicadas en el contrato.
 import assert from "node:assert/strict";
+import { conciliarLiquidacion } from "../../lib/motor/index.ts";
 import { readFileSync } from "node:fs";
 const contrato = readFileSync(new URL("../EXPEDIENTE.md", import.meta.url), "utf8");
 const ejemplos = Array.from(contrato.matchAll(/^`{3}json\r?\n([\s\S]*?)\r?\n`{3}/gm), m => JSON.parse(m[1]));
@@ -12,6 +13,7 @@ const clave = telefono + "-ejemplo";
 const trato = { ...pendiente.acuerdo, casoId: clave };
 const estado = { consentimiento: true, acuerdo: trato, historial: [] };
 const { liquidacion, conciliacion, reclamo } = confirmado;
+assert.deepEqual(conciliacion, conciliarLiquidacion(trato, { ...liquidacion, casoId: clave }, [], { cargosConfirmados: true }));
 console.log(`begin;
 do $prueba$
 declare
