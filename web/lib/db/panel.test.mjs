@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { servirPanel } from "./panel.ts";
@@ -24,31 +25,19 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
     }
   });
 
-  const jwt = (sub, metodo) => "cabecera." + Buffer.from(JSON.stringify({
-    sub, ...(metodo ? { amr: [{ method: metodo }] } : {}),
-  })).toString("base64url") + ".firma";
-  const tokens = {
-    "usuario-a": jwt(usuario, "password"),
-    "usuario-b": jwt(otroUsuario, "password"),
-    "anonimo": jwt(usuario, "anonymous"),
-    "otp": jwt(usuario, "otp"),
-    "sin-amr": jwt(usuario, null),
-    "otro-sub": jwt("otro-id-del-token", "password"),
-  };
+  const tokenWA = () => "wa_" + randomBytes(32).toString("hex");
+  const digest = valor => createHash("sha256").update(valor).digest("hex");
+  const tokens = { "usuario-a": tokenWA(), "usuario-b": tokenWA(), "auth-caida": tokenWA() };
   let parametros;
   let descargas = 0;
   const mensaje = "c0150000-0000-4000-8000-000000000001";
   const rutaArchivo = "historial/" + usuario + "/" + "a".repeat(64) + ".ogg";
   const red = t.mock.method(globalThis, "fetch", async (url, opciones) => {
-    if (url.pathname === "/auth/v1/user") {
-      assert.equal(opciones.headers.apikey, entorno.SUPABASE_PUBLISHABLE_KEY);
-      const token = opciones.headers.Authorization.slice("Bearer ".length);
-      if (token === "auth-caida") return new Response(null, { status: 502 });
-      if (!Object.values(tokens).includes(token)) return new Response(null, { status: 403 });
-      return Response.json({
-        id: token === tokens["usuario-b"] ? otroUsuario : usuario,
-        role: "authenticated", is_anonymous: token === tokens.anonimo,
-      });
+    if (url.pathname === "/rest/v1/rpc/panel_wa_resolver") {
+      const { p_sesion_digest } = JSON.parse(opciones.body);
+      if (p_sesion_digest === digest(tokens["auth-caida"])) return new Response(null, { status: 503 });
+      if (p_sesion_digest === digest(tokens["usuario-a"])) return Response.json(usuario);
+      return Response.json(p_sesion_digest === digest(tokens["usuario-b"]) ? otroUsuario : null);
     }
     if (url.pathname === "/rest/v1/rpc/panel_personal_medio") {
       const datos = JSON.parse(opciones.body);
@@ -83,12 +72,12 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
   for (const token of ["token-global-anterior", "anonimo", "jwt-expirado"]) {
     assert.equal((await solicitar(["agricultores"], token)).status, 401);
   }
-  assert.equal(red.mock.callCount(), 3);
+  assert.equal(red.mock.callCount(), 0);
   for (const token of ["otp", "sin-amr", "otro-sub"]) {
     assert.equal((await solicitar(["expedientes", caso], token)).status, 401);
   }
   assert.equal((await solicitar(["medios", mensaje], "otp")).status, 401);
-  assert.equal(red.mock.callCount(), 7, "Una sesión sin contraseña solo consulta a Auth.");
+  assert.equal(red.mock.callCount(), 0, "Un token mal formado se rechaza antes de consultar la base.");
 
   const propio = await solicitar(["expedientes", caso], "usuario-a", "?asesor_id=" + otroUsuario);
   assert.equal(propio.status, 200);

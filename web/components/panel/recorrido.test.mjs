@@ -1,7 +1,7 @@
 // Desde web, después de npm run build: node --test components/panel/recorrido.test.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHmac, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as esperar } from "node:timers/promises";
@@ -11,26 +11,9 @@ import { test } from "node:test";
 const host = "127.0.0.1";
 const web = fileURLToPath(new URL("../../", import.meta.url));
 const proyecto = "acordao-fixture";
-const clavePrueba = randomUUID();
-const tokens = new Map(["titular", "sin-historial"].map((persona) => {
-  const codificar = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
-  const cabecera = codificar({ alg: "HS256", typ: "JWT" });
-  const cuerpo = codificar({
-    sub: randomUUID(), role: "authenticated", aud: "authenticated", amr: [{ method: "password" }],
-    exp: Math.floor(Date.now() / 1000) + 3600,
-  });
-  const firma = createHmac("sha256", clavePrueba).update(cabecera + "." + cuerpo).digest("base64url");
-  return [persona, "Bearer " + cabecera + "." + cuerpo + "." + firma];
-}));
-const sesion = (persona) => ({ authorization: tokens.get(persona) });
-
-function cookieSupabasePartida(accessToken, refreshToken) {
-  const clave = "sb-" + proyecto + "-auth-token";
-  const json = JSON.stringify({ access_token: accessToken, refresh_token: refreshToken });
-  const contenido = "base64-" + Buffer.from(json).toString("base64url");
-  const corte = Math.floor(contenido.length / 2);
-  return { cookie: clave + ".0=" + contenido.slice(0, corte) + "; " + clave + ".1=" + contenido.slice(corte) };
-}
+const tokens = new Map(["titular", "sin-historial"].map(persona =>
+  [persona, "Bearer wa_" + randomBytes(32).toString("hex")]));
+const sesion = persona => ({ authorization: tokens.get(persona) });
 
 function contenidoHtml(html) {
   return html.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<!--.*?-->/g, "");
@@ -268,19 +251,17 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.ok(!htmlVacio.includes("Respuesta privada de Acordao"));
 
   const accessToken = tokens.get("titular").slice("Bearer ".length);
-  const refreshToken = "refresh-centinela-" + randomUUID();
-  const cookiePartida = cookieSupabasePartida(accessToken, refreshToken);
-  const conCookie = await solicitar("/panel", undefined, cookiePartida);
+  const cookiePersonal = { cookie: "acordao_historial=" + accessToken };
+  const conCookie = await solicitar("/panel", undefined, cookiePersonal);
   assert.equal(conCookie.status, 200);
   const htmlConCookie = await conCookie.text();
   assert.match(htmlConCookie, /Respuesta privada de Acordao/);
   for (const html of [htmlInicial, htmlAuditoria, htmlVacio, htmlConCookie]) {
     assert.ok(!html.includes(accessToken), "El token de acceso debe quedarse en el servidor.");
-    assert.ok(!html.includes(refreshToken), "El token de renovación debe quedarse en el servidor.");
     assert.ok(!html.includes(datos.ajeno.nombre), "El HTML no debe incluir el nombre del agricultor ajeno.");
   }
 
-  const expediente = await solicitar(datos.comprobante, undefined, cookiePartida);
+  const expediente = await solicitar(datos.comprobante, undefined, cookiePersonal);
   const htmlDetalle = contenidoHtml(await expediente.text());
   assert.equal(expediente.status, 200);
   assert.match(htmlDetalle, /Volver a mi historial/);
@@ -288,17 +269,17 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.doesNotMatch(htmlDetalle, /Respuesta privada de Acordao/);
   const rutaPdf = "/trato/ver/reclamo?caso=" + datos.idCasoDb;
   assert.ok(htmlDetalle.includes('href="' + rutaPdf + '"'));
-  const pdf = await solicitar(rutaPdf, undefined, cookiePartida);
+  const pdf = await solicitar(rutaPdf, undefined, cookiePersonal);
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
   assert.match(Buffer.from(await pdf.arrayBuffer()).toString("ascii", 0, 8), /^%PDF-/);
-  const pdfAjeno = await solicitar("/trato/ver/reclamo?caso=" + datos.idCasoAjeno, undefined, cookiePartida);
+  const pdfAjeno = await solicitar("/trato/ver/reclamo?caso=" + datos.idCasoAjeno, undefined, cookiePersonal);
   assert.equal(pdfAjeno.status, 404);
   await pdfAjeno.text();
 
   const rutaDatos = (id) => "/panel/expedientes/" + id + "/datos";
   const [comprobante, comprobantePendiente, comprobanteAjeno, comprobanteDenegado, comprobanteSinSesion] = await Promise.all([
-    solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida),
+    solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePersonal),
     solicitar(rutaDatos(datos.idCasoPendiente), "titular"),
     solicitar(rutaDatos(datos.idCasoAjeno), "titular"),
     solicitar(rutaDatos(datos.idCasoDb), "sin-historial"),
@@ -316,7 +297,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
     assert.equal(respuesta.headers.has("set-cookie"), false);
     assert.equal(respuesta.headers.has("authorization"), false);
     const cuerpo = await respuesta.text();
-    for (const datoPrivado of [accessToken, refreshToken, datos.ajeno.nombre, datos.ajeno.telefono, datos.titular.telefono]) {
+    for (const datoPrivado of [accessToken, datos.ajeno.nombre, datos.ajeno.telefono, datos.titular.telefono]) {
       assert.ok(!cuerpo.includes(datoPrivado), "El comprobante no debe incluir credenciales ni datos privados.");
     }
     assert.doesNotMatch(cuerpo, /"(?:rut|compradorRut|telefono|transcripcion|media_path|access_token|refresh_token)"\s*:/);
@@ -338,7 +319,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   }
 
   caida = true;
-  const datosCaidos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida);
+  const datosCaidos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePersonal);
   assert.doesNotMatch(JSON.stringify(await respuestaPrivada(datosCaidos, 503)), /Comprador de prueba|86400|2851200/);
   const fallido = await consultarHistorial();
   const htmlFallido = await fallido.text();
@@ -348,7 +329,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
     (digest && htmlFallido.includes(digest)), "La falla debe llegar al límite de error del panel.");
   assert.doesNotMatch(htmlFallido, /Respuesta privada de Acordao/);
   caida = false;
-  const reintentoDatos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida);
+  const reintentoDatos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePersonal);
   assert.deepEqual(await respuestaPrivada(reintentoDatos, 200), datos.pruebaPublica);
   const reintento = await consultarHistorial();
   assert.equal(reintento.status, 200);

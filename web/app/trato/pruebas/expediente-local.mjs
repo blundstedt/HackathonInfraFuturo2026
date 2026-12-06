@@ -25,24 +25,17 @@ export async function abrirEnsayo() {
   let estado = "pendiente";
   const caso = "22222222-2222-4222-8222-222222222222";
   const titular = "11111111-1111-4111-8111-111111111111";
-  const codifica = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
-  const sesion = codifica({ alg: "HS256" }) + "." +
-    codifica({ sub: titular, amr: [{ method: "password" }] }) + "." + randomBytes(16).toString("hex");
-  const usuario = { id: titular, phone: "12025550152", phone_confirmed_at: "2026-12-01T00:00:00Z", role: "authenticated", is_anonymous: false };
-  const cookie = "sb-127-auth-token=base64-" + Buffer.from(JSON.stringify({
-    access_token: sesion, refresh_token: randomBytes(16).toString("hex"),
-    expires_at: Math.floor(Date.now() / 1000) + 3600, user: usuario,
-  })).toString("base64url");
+  const sesion = "wa_" + randomBytes(32).toString("hex");
+  const cookie = "acordao_historial=" + sesion;
   const digest = createHash("sha256").update(token).digest("hex");
   const upstream = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/auth/v1/user") {
-      if (req.headers.authorization !== "Bearer " + sesion) return res.writeHead(401).end();
-      return res.end(JSON.stringify(usuario));
-    }
     const body = [];
     for await (const chunk of req) body.push(chunk);
     const args = JSON.parse(Buffer.concat(body).toString() || "{}");
+    if (req.url === "/rest/v1/rpc/panel_wa_resolver") {
+      return res.end(JSON.stringify(args.p_sesion_digest === createHash("sha256").update(sesion).digest("hex") ? titular : null));
+    }
     const esPanel = req.url === "/rest/v1/rpc/panel_personal_consultar";
     const autorizado = esPanel ? args.p_usuario === titular && args.p_id === caso :
       req.url === "/rest/v1/rpc/comprobante_leer" && args.p_digest === digest && !["vencido", "revocado"].includes(estado);

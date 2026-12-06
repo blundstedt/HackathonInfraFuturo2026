@@ -1,4 +1,4 @@
-import { bearerIncluyeClave } from "../auth/bearer.ts";
+import { digestSesionWhatsApp } from "../auth/bearer.ts";
 import { leerAdjunto } from "../media/privados.ts";
 import { rpc } from "./supabase.ts";
 
@@ -6,30 +6,12 @@ const uuidPanel = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 async function verificarSesionPanel(autorizacion: string | null): Promise<string | null> {
   const token = autorizacion?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!token) return null;
-
-  const proyecto = process.env.SUPABASE_URL;
-  const clave = process.env.SUPABASE_PUBLISHABLE_KEY;
-  if (!proyecto || !clave) throw new Error("Falta la configuración de Supabase Auth.");
-  const base = new URL(proyecto);
-  if (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))) {
-    throw new Error("Supabase remoto requiere HTTPS.");
-  }
-  const respuesta = await fetch(new URL("/auth/v1/user", base), {
-    headers: { apikey: clave, Authorization: `Bearer ${token}` },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if ([400, 401, 403].includes(respuesta.status)) return null;
-  if (!respuesta.ok) throw new Error(`Supabase Auth no respondió correctamente (HTTP ${respuesta.status}).`);
-  const usuario = await respuesta.json();
-  if (typeof usuario?.id !== "string" || !uuidPanel.test(usuario.id)) {
-    throw new Error("Supabase Auth devolvió una identidad inválida.");
-  }
-  return usuario.role === "authenticated" && usuario.is_anonymous === false &&
-    bearerIncluyeClave(token, usuario.id) ? usuario.id : null;
+  const digest = token && digestSesionWhatsApp(token);
+  if (!digest) return null;
+  const id = await rpc<string | null>("panel_wa_resolver", { p_sesion_digest: digest });
+  if (id === null) return null;
+  if (typeof id !== "string" || !uuidPanel.test(id)) throw new Error("Sesión de historial inválida.");
+  return id;
 }
 
 const recursos = new Set(["agricultores", "tratos", "liquidaciones", "reclamos", "cargos", "precios", "metricas"]);

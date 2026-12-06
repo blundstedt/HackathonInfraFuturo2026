@@ -40,7 +40,7 @@ export default function Home() {
       </div>
       <aside className={s.recibo}>
         <h2>Tu historial</h2>
-        <p>Entra con tu número de WhatsApp y tu contraseña para ver la conversación con Acordao, revisar tus liquidaciones y descargar los comprobantes de tus tratos.</p>
+        <p>Pídele el enlace privado al bot por WhatsApp para ver la conversación con Acordao, revisar tus liquidaciones y descargar los comprobantes de tus tratos.</p>
         <Link href="/panel">Ver mi historial <span aria-hidden="true">→</span></Link>
       </aside>
     </section>
