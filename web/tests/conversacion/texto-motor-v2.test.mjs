@@ -55,3 +55,16 @@ test("el impacto distingue la alternativa estimada de la recuperación acreditad
   assert.match(texto, /Recuperado con respaldo: .*10[.]000/);
   assert.match(texto, /Valle dejaría .*5[.]000 menos.*Bodega/);
 });
+
+test("con acuerdo y un abono, el saldo previo a liquidar sale del motor real y se explica sin jerga", async () => {
+  const { motorComercial } = await import("../../lib/motor/comercial.ts");
+  const { plantillaMotor } = await import("../../lib/canal/agente-v2-texto.ts");
+  const oferta = { id: "o1", comprador: "Frutícola Central", producto: "nueces", precio: { valor: 4200, certeza: "informado" }, unidad: "kilo" };
+  const c = { id: "c", estado: "acordado", producto: "nueces", revision: 3, cantidadKg: { valor: 3000, certeza: "informado" }, ofertas: [oferta],
+    acuerdos: [{ id: "a", version: 1, oferta, cantidadKg: { valor: 3000, certeza: "informado" }, fecha: "2026-12-06", respaldo: "agricultor", evidenciaIds: [] }],
+    entregas: [], liquidaciones: [], pagos: [{ id: "p", fecha: "2026-12-05", monto: 5000000, estado: "informado", evidenciaIds: [] }], diferencias: [], evidencias: [] };
+  const texto = plantillaMotor("saldo", motorComercial.ejecutar(c, { tipo: "saldo" }), c);
+  assert.match(texto, /quedarían \$7\.600\.000 antes de liquidar/);
+  assert.match(texto, /Supone que el flete no corre por tu cuenta/);
+  assert.doesNotMatch(texto, /me falta saber Falta/);
+});

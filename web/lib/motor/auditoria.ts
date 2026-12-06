@@ -462,9 +462,19 @@ function saldo(caso: Caso, liquidacionId?: string): ResultadoMotor {
     const cargos = oferta.cargos ?? [];
     const pagosClaros = [...porId.values()].every(p => p && fechaCivil(p.fecha) && !p.liquidacionId &&
       clp(p.monto) && p.monto > 0 && (p.estado === "informado" || (pagoDocumentado(p) && tieneEvidencia(caso, p))));
-    if (pagosClaros && datoValido(oferta.flete) === 0 && cargos.every(c => c.incluidoEnLiquidacion !== undefined)) {
+    // Sin flete dicho se estima sin flete a cargo del agricultor y se advierte el supuesto; un flete positivo sigue sin estimarse.
+    const fleteDicho = datoValido(oferta.flete);
+    if (pagosClaros && (fleteDicho ?? 0) === 0 && cargos.every(c => c.incluidoEnLiquidacion !== undefined)) {
       const cantidad = datoValido(acuerdo.cantidadKg);
-      const estimacion = calcularOferta({ ...oferta, cargos: cargos.filter(c => c.incluidoEnLiquidacion) }, cantidad, datoValido(oferta.rechazo));
+      const base = { ...oferta, flete: oferta.flete ?? { valor: 0, certeza: "estimado" as const }, cargos: cargos.filter(c => c.incluidoEnLiquidacion) };
+      let estimacion = calcularOferta(base, cantidad, datoValido(oferta.rechazo));
+      // Si solo faltan el rechazo o la aclaración de cargos, se estima con el precio pactado por todos los kilos y se dice.
+      const soloSupuestos = estimacion.faltantes.every(f => f === "kilos que paga el comprador" || f === "confirmar todos los cargos");
+      if (!clp(estimacion.fila.neto) && estimacion.faltantes.length && soloSupuestos && oferta.rechazo === undefined) {
+        estimacion = calcularOferta({ ...base, pagaSoloAceptado: oferta.pagaSoloAceptado ?? false, cargosAclarados: true }, cantidad, undefined);
+        if (clp(estimacion.fila.neto)) advertencias.add("Supone el precio pactado por todos los kilos, sin rechazo ni descuentos que no me hayas contado.");
+      }
+      if (fleteDicho === undefined && clp(estimacion.fila.neto)) advertencias.add("Supone que el flete no corre por tu cuenta, porque no me lo dijiste.");
       const neto = estimacion.fila.neto;
       if (clp(neto) && neto >= 0) {
         const restante = BigInt(neto) - informados;

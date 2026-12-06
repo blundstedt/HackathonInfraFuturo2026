@@ -142,7 +142,14 @@ export function leerOfertasMotor(datos: Dict): FilaMotor[] {
 }
 
 const NOMBRE_FALTANTE: Record<string, string> = { liquidacion: "la liquidación", rechazo: "el rechazo", precio: "el precio", flete: "el flete", cantidad: "la cantidad", acuerdo: "el acuerdo", entrega: "la entrega", pago: "el pago" };
-const faltanteTxt = (f: string[]) => (f.length ? `me falta saber ${lista(f.slice(0, 3).map((x) => NOMBRE_FALTANTE[x] ?? x.replace(/_/g, " ")))}` : "");
+// El motor real entrega frases completas («Falta una liquidación…»); el resto son claves cortas.
+const esFrase = (x: string) => /\s/.test(x) && /\.$/.test(x);
+const faltanteTxt = (f: string[]) => {
+  if (!f.length) return "";
+  const cortos = f.filter((x) => !esFrase(x));
+  if (cortos.length) return `me falta saber ${lista(cortos.slice(0, 3).map((x) => NOMBRE_FALTANTE[x] ?? x.replace(/_/g, " ")))}`;
+  return f.slice(0, 2).map((x) => x.charAt(0).toLowerCase() + x.slice(1, -1)).join("; ");
+};
 
 export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | undefined, hipotesis = false): string {
   const l: string[] = [];
@@ -172,7 +179,8 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
     } else if (esNumero(datos.saldoDocumentado)) l.push(`Saldo con respaldo: ${clp(datos.saldoDocumentado)}.`);
 
     if (!l.length) l.push("Todavía no tengo cifras para armar el saldo.");
-    if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
+    if (esNumero(datos.saldoPrevistoAcuerdo) && !esNumero(datos.deudaInformada)) l.push("Ojo: es una estimación; el monto final sale de la liquidación del comprador.");
+    else if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
   } else if (tipo === "precio_minimo") {
     if (esNumero(datos.precioMinimo)) {
       const objetivo = typeof datos.alternativaId === "string" ? `Para igualar la oferta de ${nombreOferta(caso, datos.alternativaId)}`

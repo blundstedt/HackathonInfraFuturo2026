@@ -195,6 +195,10 @@ test("pago de 200.000 ante acuerdo por 900.000 mantiene previsión separada y ac
   assert.equal(r.datos.saldoPrevistoAcuerdo, 700000);
   assert.equal(r.datos.pagosDocumentados, 200000);
   delete oferta.flete;
+  const sinFlete = ejecutar(c, "saldo");
+  assert.equal(sinFlete.datos.saldoPrevistoAcuerdo, 700000);
+  assert.ok(sinFlete.advertencias.some(a => /flete/.test(a)));
+  oferta.flete = dato(5000);
   assert.equal(ejecutar(c, "saldo").datos.saldoPrevistoAcuerdo, undefined);
 });
 
