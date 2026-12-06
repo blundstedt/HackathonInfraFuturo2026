@@ -1,14 +1,14 @@
 # Puente de WhatsApp
 
-El computador mantiene una conexión con WhatsApp y hace peticiones salientes al backend. Usa una cuenta dedicada de prueba y conversaciones consentidas del equipo. Baileys es una integración no oficial, la cuenta puede sufrir restricciones o desconexiones y la vinculación no resuelve una restricción de Meta Business. El simulador web permite ensayar por separado. [Proyecto Baileys](https://github.com/WhiskeySockets/Baileys) · [Migración v7](https://baileys.wiki/migration/v7)
+El computador mantiene una conexión con WhatsApp y hace peticiones salientes al backend. Usa una cuenta dedicada de prueba y conversaciones consentidas del equipo. Baileys es una integración no oficial, la cuenta puede sufrir restricciones o desconexiones y la vinculación no resuelve una restricción de Meta Business. [Proyecto Baileys](https://github.com/WhiskeySockets/Baileys) · [Migración v7](https://baileys.wiki/migration/v7)
 
 ## Vincular y probar
 
 1. En un computador con Node 22.16 o superior, abre una terminal en `whatsapp/` y ejecuta `npm ci`. Se fija Baileys 7.1.0. El puente usa el módulo SQLite integrado en Node.
 2. Ejecuta `npm run pair`, abre [la página local](http://127.0.0.1:8765/) en ese mismo computador y escanea el QR desde WhatsApp → Dispositivos vinculados → Vincular un dispositivo. La página se actualiza sola. Cuando WhatsApp confirma la vinculación, el proceso guarda la sesión y termina. El QR solo se presenta en esa página.
-3. Copia `.env.example` a `.env`. En `BAILEYS_ALLOWED_SENDERS` escribe los JID personales consentidos, separados por comas. Para un teléfono se usa el número internacional sin `+` seguido de `@s.whatsapp.net`. Si solo se conoce un identificador LID auténtico, usa su valor completo terminado en `@lid`. Mantén una identidad por contacto. Un remitente desconocido se descarta antes de descargar medios.
+3. Si todavía no tienes `.env`, copia `.env.example` a `.env`. En `BAILEYS_ALLOWED_SENDERS` escribe los JID personales consentidos, separados por comas. Para un teléfono se usa el número internacional sin `+` seguido de `@s.whatsapp.net`. Si solo se conoce un identificador LID auténtico, usa su valor completo terminado en `@lid`. Mantén una identidad por contacto. Un remitente desconocido se descarta antes de descargar medios.
 4. Ejecuta `npm run eco`. Desde otro teléfono autorizado, envía un mensaje de texto y verifica la respuesta. Detén el proceso con Ctrl+C antes de iniciar la conversación comercial.
-5. En `BAILEYS_BACKEND_URL` pon la URL completa de `/api/canal`. Para desarrollo sirve `http://127.0.0.1:3000/api/canal`. En Vercel usa el dominio HTTPS del preview. En `BAILEYS_BACKEND_TOKEN` usa el mismo valor aleatorio de al menos 32 caracteres que el backend recibe en su entorno privado. El puente lo envía en `Authorization: Bearer …`.
+5. En `BAILEYS_BACKEND_URL` pon la URL completa de `/api/canal`. En el computador del equipo se usa `http://127.0.0.1:3176/api/canal`. En Vercel usa el dominio HTTPS del preview. En `BAILEYS_BACKEND_TOKEN` usa el mismo valor aleatorio de al menos 32 caracteres que el backend recibe en su entorno privado. El puente lo envía en `Authorization: Bearer …`.
 6. Ejecuta `npm start` y deja esta terminal encendida durante la demo. Tras detenerla con Ctrl+C, vuelve a iniciar desde la misma carpeta con `npm start`. La cuenta vinculada reaprovecha sus claves. Para verificarlo en el teléfono, envía un segundo texto tras el reinicio. `npm run dev` activa la vigilancia de cambios para desarrollo.
 
 ## Sesión y entrega
