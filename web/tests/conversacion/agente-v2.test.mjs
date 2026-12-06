@@ -803,3 +803,27 @@ test("un pedido nuevo para guardar reemplaza la confirmación olvidada en vez de
   assert.equal(t.memoria().pendientes.length, 0);
   assert.equal([...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0].pagos.length, 0);
 });
+
+test("las zanahorias no se mezclan con papas y completar una oferta no abre una confirmación de acuerdo", async () => {
+  const t = armar({ planes: (texto, e) => {
+    if (texto === "Papas") return plan([{ herramienta: "crear_caso", args: { producto: "papa" } }, oferta("Frutas Maule", 320)]);
+    if (texto.includes("zanahoria")) return plan([oferta("Feria de Linares", 800, { producto: "zanahoria", plazoDias: 0 })]);
+    const id = e.contexto.tratos.find(c => c.producto === "zanahoria").ofertas[0].id;
+    return plan([
+      { herramienta: "guardar_oferta", args: { oferta: { comprador: "Feria de Linares", cantidadMaxKg: 600, pagaSoloAceptado: false } } },
+      { herramienta: "guardar_acuerdo", args: { ofertaId: id } },
+    ]);
+  } });
+  await t.hablar("Papas");
+  await t.hablar("Feria de Linares ofrece 800 por kilo de zanahoria y paga el mismo día");
+  const r = await t.hablar("Al final tengo 600 kilos. Los de la feria vienen a buscarlos, me pagan todos los kilos y no me descuentan nada");
+  const casos = [...t.svc.almacen.get(ACTOR.sujeto).casos.values()];
+  assert.deepEqual(casos.find(c => c.producto === "papa").ofertas.map(o => o.comprador), ["Frutas Maule"]);
+  const [feria] = casos.find(c => c.producto === "zanahoria").ofertas;
+  assert.equal(feria.precio.valor, 800);
+  assert.equal(feria.cantidadMaxKg, 600);
+  assert.equal(feria.plazoDias, 0);
+  assert.equal(t.memoria().pendientes.length, 0);
+  assert.doesNotMatch(r.texto, /¿Lo confirmo/);
+  assert.match((await t.hablar("Ya, me quedo con la feria")).texto, /¿Lo confirmo/);
+});

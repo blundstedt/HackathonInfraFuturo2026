@@ -291,6 +291,15 @@ function objetivo(ctx: Ctx, mem: MemoriaAgente, args: Dict): string | undefined 
   return (typeof args.casoId === "string" ? args.casoId : undefined) ?? ctx.actual ?? (ctx.clavePaso ? undefined : mem.focoCasoId);
 }
 
+const mismoProducto = (a: string, b: string) => normalizar(a).replace(/s$/, "") === normalizar(b).replace(/s$/, "");
+
+function expresaAcuerdo(texto: string): boolean {
+  const n = normalizar(texto);
+  const eleccion = /\b(?:me quedo|me quede|quede|cerre|cerramos|cerremos|acorde|acordamos) con\b|\b(?:acepte|acepto|aceptemos) (?:la oferta|el trato|a)\b|\b(?:cerremos|cierra|cerrar|guarda|anota) (?:el|este|ese) (?:trato|acuerdo)\b|\b(?:le )?vendi\b/;
+  return !/\b(?:no|nunca) (?:le )?(?:me quedo|me quede|quede|cerre|acorde|acepte|acepto|vendi)\b/.test(n)
+    && eleccion.test(n);
+}
+
 const coincide = (c: Caso, t: string) => {
   const n = normalizar(t);
   return n.length >= 3 && [c.producto ?? "", ...c.ofertas.map((o) => o.comprador)].some((s) => normalizar(s).includes(n) || (normalizar(s).length >= 3 && n.includes(normalizar(s))));
@@ -436,6 +445,9 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
     case "editar_borrador": return mutar(ctx, mem, id, { tipo: "editar_borrador", producto: str("producto"), cantidadKg: dato("cantidadKg"), notas: str("notas") }, () => "Listo, corregí el trato.");
     case "guardar_oferta": {
       const o = { ...(a.oferta as Dict) } as Dict;
+      if (typeof o.producto === "string" && c.producto && !mismoProducto(o.producto, c.producto)) {
+        return { texto: `La oferta es de ${o.producto} y este trato es de ${c.producto}. ¿A qué trato quieres agregar la oferta?`, pregunta: true };
+      }
       // Misma persona compradora = misma oferta: se actualizan campos en vez de duplicar.
       const previa = c.ofertas.find((x) => normalizar(x.comprador) === normalizar(String(o.comprador)));
       o.id = typeof o.id === "string" ? o.id : previa?.id ?? nuevoId(ctx);
@@ -446,6 +458,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       oferta.cargos = (oferta.cargos ?? undefined)?.map((x, i) => ({ ...x, id: `c${i + 1}-${nuevoId(ctx).slice(0, 8)}` }));
       if (!oferta.cargos) delete oferta.cargos;
       const pieza = await mutar(ctx, mem, id, { tipo: "guardar_oferta", oferta }, () => plantillaOferta(oferta));
+      if (!pieza.confirma && pieza.texto.startsWith("Anoté la oferta")) mem.focoCasoId = ctx.actual = id;
       const conocido = candidatos.some(anterior => anterior.acuerdos.some(ac => normalizar(ac.oferta.comprador) === normalizar(oferta.comprador)));
       if (!pieza.confirma && pieza.texto.startsWith("Anoté la oferta") && conocido && ctx.llamadas < MAX_LLAMADAS - 2) {
         const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "compradores", comprador: oferta.comprador } });
@@ -613,7 +626,7 @@ function contextoPlan(mem: MemoriaAgente, casos: Caso[]): Dict {
     tratos: casos.slice(0, 10).map((c, i) => ({
       n: i + 1, casoId: c.id, producto: c.producto ?? null, estado: c.estado,
       cantidadKg: c.cantidadKg?.valor ?? null,
-      ofertas: c.ofertas.slice(0, 6).map((o) => ({ id: o.id, comprador: o.comprador, precio: o.precio?.valor ?? null, unidad: o.unidad ?? null })),
+      ofertas: c.ofertas.slice(0, 6).map((o) => ({ id: o.id, comprador: o.comprador, producto: o.producto ?? c.producto ?? null, precio: o.precio?.valor ?? null, unidad: o.unidad ?? null, plazoDias: o.plazoDias ?? null })),
     })),
   };
 }
@@ -968,7 +981,13 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       texto, hoy: ctx.hoy, contexto: contextoPlan(mem, candidatos),
     }, ctx.signal)));
     const hipotesis = plan.hipotesis || esHipotesis(texto);
-    const pasos = plan.pasos.filter(p => !(hipotesis && muta(p.herramienta)));
+    const intentoAcuerdo = plan.pasos.some(p => p.herramienta === "guardar_acuerdo");
+    const acuerdoExplicito = expresaAcuerdo(texto);
+    const pasos = plan.pasos.filter(p => !(hipotesis && muta(p.herramienta))
+      && (p.herramienta !== "guardar_acuerdo" || acuerdoExplicito));
+    if (intentoAcuerdo && !acuerdoExplicito && !pasos.length) {
+      return fin("Para dejar un acuerdo, dime explícitamente con qué comprador cerraste.");
+    }
     // Un pedido nuevo para guardar algo reemplaza la confirmación que quedó sin responder (no se guardó nada):
     // así no se apilan solicitudes detrás de un «¿Lo confirmo?» olvidado. Las consultas la conservan.
     if (mem.pendientes.length && pasos.some(p => muta(p.herramienta)) && !continuar) {
@@ -978,10 +997,22 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       recordar = "";
       aviso += "Dejé sin guardar lo que estaba por confirmar y sigo con esto. ";
     }
-    // Da a la creación implícita su propia clave de idempotencia.
-    if (pasos[0]?.herramienta === "guardar_oferta" && !candidatos.length && !mem.focoCasoId && !hipotesis) {
-      const producto = dict(pasos[0].args.oferta).producto;
-      pasos.unshift({ herramienta: "crear_caso", args: typeof producto === "string" ? { producto } : {} });
+    // La oferta de otro producto nunca hereda el foco anterior.
+    const primera = pasos[0];
+    if (primera?.herramienta === "guardar_oferta" && !hipotesis) {
+      const producto = dict(primera.args.oferta).producto;
+      const foco = candidatos.find(c => c.id === (primera.args.casoId ?? mem.focoCasoId));
+      if (typeof producto === "string" && (!foco?.producto || !mismoProducto(producto, foco.producto))) {
+        const compatibles = candidatos.filter(c => c.producto && mismoProducto(producto, c.producto));
+        if (compatibles.length > 1) return fin(preguntaCual(compatibles).texto);
+        if (compatibles.length === 1) primera.args.casoId = compatibles[0].id;
+        else {
+          delete primera.args.casoId;
+          pasos.unshift({ herramienta: "crear_caso", args: { producto } });
+        }
+      } else if (!candidatos.length && !mem.focoCasoId) {
+        pasos.unshift({ herramienta: "crear_caso", args: {} });
+      }
     }
     lote = { origen: entrada.eventoId, pasos, indice: 0, foco: mem.focoCasoId ?? null, hipotesis, pregunta: plan.pregunta ?? null };
     if (pasos.length) {
