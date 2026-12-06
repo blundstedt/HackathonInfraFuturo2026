@@ -44,6 +44,9 @@ export default async function ComprobantePanel({ params }: { params: Promise<{ i
           <div><dt>Monto recuperado</dt><dd>{pesos(reclamo.recuperado)}</dd></div>
         </dl>{reclamo.texto && <blockquote className="panel-reclamo">{reclamo.texto}</blockquote>}
       </section>}
+      {!modoDemo() && <a className="panel-boton panel-boton-contorno" href={"/trato/ver/comprobante?caso=" + expediente.caso_id}>
+        Descargar comprobante en PDF
+      </a>}
       {!modoDemo() && liquidacion?.confirmadaPorAgricultor &&
         cobrosParaReclamar(conciliacion).length > 0 &&
         <a className="panel-boton panel-boton-contorno" href={"/trato/ver/reclamo?caso=" + expediente.caso_id}>
