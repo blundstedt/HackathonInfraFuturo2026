@@ -87,7 +87,7 @@ export interface ExtraccionOfertas {
 
 export async function extraerOfertas(texto: string): Promise<ExtraccionOfertas> {
   const r = await pedirJson<{ producto?: string; volumenKg?: number; rechazoPorcentaje?: number; ofertas: Array<Omit<Oferta, "comprador" | "cargosDeclarados" | "producto"> & { comprador: string }>; faltantes: string[] }>(
-    [{ text: `Eres el asistente de un pequeño agricultor chileno. Extrae las ofertas de compra de su mensaje. Interpreta "180 mil" como 180000 y "5.400" como 5400. Si un dato imprescindible no está (kilos totales, precio, kilos por caja o malla, monto del flete si lo paga el agricultor), no lo inventes: agrégalo a "faltantes" como pregunta corta y simple. NO preguntes por el porcentaje de rechazo ni por datos opcionales: eso lo maneja el sistema.\n\nMensaje:\n${texto}` }],
+    [{ text: `Eres el asistente de un pequeño agricultor chileno. Extrae las ofertas de compra de su mensaje. Interpreta "180 mil" como 180000 y "5.400" como 5400. Suele venir de un audio transcrito: "nueve mil kilos"=9000, "cinco cuatro" o "cinco cuatrocientos" la malla=5400, "cinco y medio"=5500, "lucas"=mil ("ciento ochenta lucas"=180000), "un palo"=1000000, "medio palo"=500000; un flete de "ciento ochenta" es 180000. Si un dato imprescindible no está (kilos totales, precio, kilos por caja o malla, monto del flete si lo paga el agricultor), no lo inventes: agrégalo a "faltantes" como pregunta corta y simple. NO preguntes por el porcentaje de rechazo ni por datos opcionales: eso lo maneja el sistema.\n\nMensaje:\n${texto}` }],
     {
       type: "object",
       properties: {
@@ -161,6 +161,56 @@ export async function extraerLiquidacion(imagenBase64: string, mimeType: string)
   );
 }
 
+// Intérprete de cada mensaje escrito o hablado: decide qué quiso decir la persona según el momento de la conversación.
+// La IA no decide montos ni recomendaciones: solo clasifica y, en preguntas libres, explica usando las cifras del contexto.
+export type Intencion =
+  | "aceptar" | "rechazar" | "elegir_comprador" | "dar_ofertas" | "corregir_dato" | "dar_rechazo"
+  | "pregunta_libre" | "repetir" | "empezar_de_nuevo" | "hablar_con_persona" | "no_entendi";
+
+export interface Interpretacion {
+  intencion: Intencion;
+  confianza: number; // 0..1
+  comprador?: string;
+  rechazoPorcentaje?: number;
+  fleteNuevo?: number;
+  volumenKg?: number;
+  respuesta?: string;
+}
+
+export async function interpretarMensaje(texto: string, contexto: object): Promise<Interpretacion> {
+  return pedirJson<Interpretacion>(
+    [{ text: `Interpreta el mensaje de un pequeño agricultor chileno, muchas veces mayor y por audio transcrito con errores.
+Contexto de la conversación (estado, última pregunta del bot y cifras ya calculadas):
+${JSON.stringify(contexto)}
+
+Reglas:
+- "ya po", "dale nomás", "bueno ya", "sí po", "ya, con ese" son aceptar. "no", "nunca me dijeron", "para nada" son rechazar.
+- "puede ser", "no sé", "a lo mejor" son dudas: usa la intención más probable con confianza menor a 0.6.
+- Si nombra o describe a un comprador ("con Don Pato", "con el de la malla"), es elegir_comprador con su nombre exacto del contexto.
+- Si trae ofertas nuevas (kilos, precios, compradores), es dar_ofertas.
+- Si corrige un dato ("no, eran ocho mil kilos", "el flete subió a doscientos cincuenta"), es corregir_dato solo con lo que cambia (volumenKg o fleteNuevo en pesos).
+- Si dice cuánto le rechazan ("cinco de cada cien"), es dar_rechazo con rechazoPorcentaje (5). Si no sabe, dar_rechazo sin número.
+- Números hablados: "nueve mil"=9000, "cinco cuatro la malla"=5400, "lucas"=mil, "un palo"=1000000. Si la cifra es dudosa, no la adivines: confianza baja.
+- "no te entendí", "otra vez", "cómo" son repetir. "empecemos de nuevo", "me equivoqué en todo" es empezar_de_nuevo. Pedir a una persona o a un familiar es hablar_con_persona. Ruido o frases sin sentido son no_entendi.
+- Una pregunta ("¿por qué no Don Pato?", "¿qué es el rechazo?") es pregunta_libre: escribe "respuesta" en máximo 2 frases simples, tuteando, sin jerga. Usa SOLO cifras que estén en el contexto; si el dato no está, dilo.
+
+Mensaje:
+${texto}` }],
+    {
+      type: "object",
+      properties: {
+        intencion: { type: "string", enum: ["aceptar", "rechazar", "elegir_comprador", "dar_ofertas", "corregir_dato", "dar_rechazo", "pregunta_libre", "repetir", "empezar_de_nuevo", "hablar_con_persona", "no_entendi"] },
+        confianza: { type: "number", description: "0 a 1" },
+        comprador: { type: "string" },
+        rechazoPorcentaje: { type: "number" },
+        fleteNuevo: { type: "number" },
+        volumenKg: { type: "number" },
+        respuesta: { type: "string" },
+      },
+      required: ["intencion", "confianza"],
+    },
+  );
+}
 // Voz con ElevenLabs (código traído de la rama del equipo). Solo se activa si hay ELEVENLABS_API_KEY;
 // sin key, transcribirAudio falla y el bot pide escribir, y el simulador usa la voz del navegador.
 const VOZ = "https://api.elevenlabs.io/v1";

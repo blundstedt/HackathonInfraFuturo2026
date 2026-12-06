@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.mjs\"",
-    "test:flujo": "node --test scripts/prueba-flujo.mjs"
+    "test:flujo": "node --test scripts/prueba-flujo.mjs",
+    "test:comprension": "node --experimental-strip-types --test scripts/prueba-comprension.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
