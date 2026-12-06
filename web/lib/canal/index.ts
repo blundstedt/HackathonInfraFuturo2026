@@ -34,7 +34,14 @@ type ConvX = Conversacion & {
   pendienteDeAudio?: boolean;
   corrigiendoCaso?: string; // casoId del trato reabierto con "Corregir trato": al cerrarlo se guarda como nueva versión de ese mismo trato
   indiceVentaAnterior?: number;
+  aclaraciones?: Record<string, Aclaracion>; // respuesta del agricultor por cada cargo de la liquidación (clave: concepto normalizado)
+  compradorLecturaPorConfirmar?: string; // la liquidación nombra a otro comprador que el del trato abierto
+  auditoriaIncompleta?: boolean; // la última revisión quedó con datos por aclarar: no se cerró ni se guardó en el historial
+  favorReclamo?: { favorable: number; neto: number }; // lo que quedó a favor del agricultor y el perjuicio neto, para el mensaje al comprador
 };
+type Aclaracion = "acordado" | "no_acordado" | "desconocido";
+type CobroX = CobroReclamado & { abono?: { esperado: number; encontrado: number; etiqueta?: string } };
+const claveConcepto = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 const x = (c: Conversacion) => c as ConvX;
 
 const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
@@ -106,14 +113,13 @@ async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
   const par = c.ofertas.filter((o) => [m, s].some((r) => r?.ofertaId === o.id));
   const sensible = par.find((o) => o.pagaSoloAceptado);
   const calculo = `Calculé con ${kg(c.rechazoSupuesto * volumen)} rechazados.`;
+  let advertenciaVoz = ""; // la condición que puede invertir el resultado también se dice en el audio
   if (comp.umbralRechazo !== null && sensible) {
     const otro = par.find((o) => o !== sensible)!;
     const limite = kgUmbral(comp.umbralRechazo, volumen);
-    partes.push(
-      sensible.id === mejor.id
-        ? `${calculo} Ojo: si te rechazan más de unos ${kg(limite)}, te conviene más ${otro.comprador.nombre}.`
-        : `${calculo} ${sensible.comprador.nombre} te convendría solo si te rechazan menos de unos ${kg(limite)}.`,
-    );
+    const condicion = sensible.id === mejor.id ? `Ojo: si te rechazan más de unos ${kg(limite)}, te conviene más ${otro.comprador.nombre}.` : `${sensible.comprador.nombre} te convendría solo si te rechazan menos de unos ${kg(limite)}.`;
+    advertenciaVoz = condicion;
+    partes.push(`${calculo} ${condicion}`);
   } else {
     if (c.ofertas.some((o) => o.pagaSoloAceptado)) partes.push(calculo);
     if (solo) partes.push("Es la única oferta que me contaste. Si tienes otra, mándamela y las comparo.");
@@ -124,7 +130,8 @@ async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
   const revision = await revisarComprador(mejor.comprador.nombre);
   if (revision) partes.push(revision);
   partes.push(`¿Cierras el trato con ${mejor.comprador.nombre}?`);
-  const voz = solo ? `Con ${mejor.comprador.nombre} te quedan ${clp(m.neto)}. ¿Cierras el trato?` : `Te conviene ${mejor.comprador.nombre}: te deja ${clp(m.neto)}. ¿Cierras el trato?`;
+  const cifra = solo ? `Con ${mejor.comprador.nombre} te quedan ${clp(m.neto)}.` : `Te conviene ${mejor.comprador.nombre}: te deja ${clp(m.neto)}.`;
+  const voz = [cifra, advertenciaVoz, solo ? "¿Cierras el trato?" : `¿Cierras el trato con ${mejor.comprador.nombre}?`].filter(Boolean).join(" ");
   return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz }];
 }
 
@@ -160,11 +167,8 @@ function cerrarTrato(c: Conversacion, ofertaId: string, enlaces?: Enlaces): Resp
   const venta = oferta.producto && oferta.producto !== "producto" ? `tu venta de ${oferta.producto}` : "tu venta";
   const primerTrato = `Guardé ${venta}. Aquí puedes ver el acuerdo y descargar el comprobante. Cuando quieras volver, pídemelo por audio o por escrito.`;
   return [
-    {
-      tipo: "imagen",
-      url: `/api/tarjeta?tipo=trato&comprador=${encodeURIComponent(oferta.comprador.nombre)}&detalle=${encodeURIComponent(texto)}`,
-      pie: `${texto}\n\nGuarda esta tarjeta o reenvíasela al comprador. Cuando te paguen, mándame una foto de la liquidación y la reviso.`,
-    },
+    // Sin tarjeta: el detalle del trato no viaja en una URL. Va como texto, que el agricultor puede reenviar.
+    { tipo: "texto", texto: `${texto}\n\nPuedes reenviarle este mensaje al comprador. Cuando te paguen, mándame una foto de la liquidación y la reviso.`, voz: texto },
     ...(primero ? [{ tipo: "texto" as const, texto: primerTrato, voz: primerTrato }] : []),
     ...seguimientoDelTrato(c, opcionesSeguimiento(c, enlaces)),
   ];
@@ -187,12 +191,17 @@ function detalleTrato(oferta: Conversacion["ofertas"][number], volumenKg: number
 
 // Cada cobro con el concepto tal como lo escribió el comprador en la liquidación del agricultor.
 function lineasReclamo(r: NonNullable<Conversacion["reclamoPendiente"]>): string {
-  const cobros: CobroReclamado[] = r.cobros?.length ? r.cobros : [{ concepto: r.concepto, monto: r.monto }];
-  if (cobros.length === 1 && cobros[0].acordado === undefined) {
-    return `En la liquidación aparece un descuento de ${clp(cobros[0].monto)} por "${cobros[0].concepto}" que no estaba en el trato. Le pido devolver esa diferencia.`;
+  // El mensaje pide aclarar y no acusa: el agricultor puede haber olvidado un acuerdo.
+  const cobros = (r.cobros?.length ? r.cobros : [{ concepto: r.concepto, monto: r.monto }]) as CobroX[];
+  if (cobros.length === 1 && cobros[0].acordado === undefined && !cobros[0].abono) {
+    return `En la liquidación aparece un descuento de ${clp(cobros[0].monto)} por "${cobros[0].concepto}" que no tengo registrado en el trato. ¿Me puede aclarar de qué es?`;
   }
-  const lista = cobros.map((k) => (k.acordado === undefined ? `• "${k.concepto}": ${clp(k.monto)}, que no estaba en el trato` : `• "${k.concepto}": acordamos ${clp(k.acordado)} y descontaron ${clp(k.acordado + k.monto)}, ${clp(k.monto)} de más`));
-  return `En la liquidación aparecen cobros que no coinciden con el trato:\n${lista.join("\n")}\nLe pido devolver ${clp(cobros.reduce((t, k) => t + k.monto, 0))}.`;
+  const lista = cobros.map((k) => {
+    if (k.abono) return `• ${k.abono.etiqueta ?? "Abonos por la venta"}: según el trato correspondían ${clp(k.abono.esperado)} y la liquidación indica ${clp(k.abono.encontrado)}, ${clp(k.monto)} menos`;
+    if (k.acordado === undefined) return `• "${k.concepto}": ${clp(k.monto)}, que no tengo registrado en el trato`;
+    return `• "${k.concepto}": acordamos ${clp(k.acordado)} y descontaron ${clp(k.acordado + k.monto)}, ${clp(k.monto)} de diferencia`;
+  });
+  return `En la liquidación aparecen diferencias con el trato:\n${lista.join("\n")}\n¿Me puede revisar y aclarar estas diferencias? Suman ${clp(cobros.reduce((t, k) => t + k.monto, 0))}.`;
 }
 
 // Mensaje listo para que el agricultor se lo reenvíe al comprador.
@@ -200,9 +209,11 @@ function mensajeReclamo(c: Conversacion): string {
   const r = c.reclamoPendiente!;
   const a = c.acuerdo!;
   const fecha = new Date(a.fecha).toLocaleDateString("es-CL");
+  const favor = x(c).favorReclamo;
   return [
     `Hola, ${r.comprador}. El ${fecha} acordamos ${detalleTrato(a.oferta, a.volumenKg, true)}, sin otros descuentos.`,
     lineasReclamo(r),
+    ...(favor && favor.favorable > 0 ? [`En la misma liquidación también vi ${clp(favor.favorable)} a mi favor; considerando eso, la diferencia neta sería ${clp(Math.max(0, favor.neto))}.`] : []),
     "Me baso en el trato que acordamos. La Ley 20.656 regula las transacciones comerciales de productos agropecuarios.",
     "Quedo atento. Saludos.",
   ].join("\n\n");
@@ -214,62 +225,114 @@ function textoLectura(c: Conversacion): string {
   return `Leí esto:\nRecibidos ${l.kgRecibidos.toLocaleString("es-CL")} kg, rechazados ${l.kgRechazados.toLocaleString("es-CL")} kg\n${detalle}\nTotal pagado: ${clp(l.totalPagado)}\n¿Está bien?`;
 }
 
-// Revisa la liquidación contra el trato. Si aparece un cobro que no está en el trato, primero pregunta
-// si se había acordado (idea de la rama del equipo); solo con un "no" lo trata como cobro no acordado.
+type Observacion = ReturnType<typeof conciliarLiquidacion>["observaciones"][number];
+type Hallazgo = { concepto: string; monto: number; mensaje: string; cobro: CobroX };
+
+const preguntaCargo = (k: { concepto: string; monto: number }, comprador: string): Respuesta => {
+  const texto = `En la liquidación aparece un descuento de "${k.concepto}" por ${clp(k.monto)}. ¿Habías acordado ese cobro con ${comprador}?`;
+  return { tipo: "botones", texto, botones: ["Sí", "No", "No sé"], voz: texto };
+};
+
+// Nombre de comprador que la liquidación trae y que no corresponde al trato abierto (null si coincide o no se leyó).
+function compradorLeidoDistinto(c: Conversacion): string | null {
+  const leido = c.lecturaPendiente?.comprador?.trim();
+  if (!leido || !c.acuerdo) return null;
+  const a = claveConcepto(c.acuerdo.oferta.comprador.nombre);
+  const b = claveConcepto(leido);
+  if (a.includes(b) || b.includes(a)) return null;
+  const palabras = new Set(a.split(" ").filter((t) => t.length > 2));
+  return b.split(" ").some((t) => t.length > 2 && palabras.has(t)) ? null : leido;
+}
+
+// Revisa la liquidación contra el trato, con signo: lo cobrado de más va en contra del agricultor, lo cobrado de menos queda
+// a su favor y nunca se suman como si fueran lo mismo. Hay tres cifras distintas: los hallazgos (cada línea), el perjuicio neto
+// (en contra menos a favor) y el reclamo (solo lo que está en contra y no quedó por aclarar). Un cargo que el agricultor no
+// sabe si acordó ("no sé") no se reclama ni se da por acordado: queda como dato faltante. El acuerdo guardado no se modifica.
 function auditar(c: Conversacion, cargosConfirmados = false, enlaces?: Enlaces): Respuesta[] {
   const l = c.lecturaPendiente!;
   const acuerdo = c.acuerdo!;
-  const conc = conciliarLiquidacion(acuerdo, { casoId: acuerdo.casoId, ...l, confirmadaPorAgricultor: true }, c.ofertas, { cargosConfirmados });
   const comprador = acuerdo.oferta.comprador.nombre;
+  const aclar = x(c).aclaraciones ?? {};
+  const liquidacion = { casoId: acuerdo.casoId, ...l, confirmadaPorAgricultor: true };
 
-  const enDuda = conc.observaciones.filter((o) => o.tipo === "dato_faltante" && o.encontrado !== undefined);
-  if (!cargosConfirmados && enDuda.length) {
-    c.cargosEnDuda = enDuda.map((o) => ({ concepto: o.concepto, monto: o.encontrado! }));
+  const enDuda = conciliarLiquidacion(acuerdo, liquidacion, c.ofertas, { cargosConfirmados: false }).observaciones.filter((o) => o.tipo === "dato_faltante" && o.encontrado !== undefined);
+  const sinRespuesta = enDuda.filter((o) => !aclar[claveConcepto(o.concepto)]);
+  if (!cargosConfirmados && sinRespuesta.length) {
+    c.cargosEnDuda = sinRespuesta.map((o) => ({ concepto: o.concepto, monto: o.encontrado! }));
     c.estado = "confirmando_cargo";
-    const lista = c.cargosEnDuda.map((x) => `"${x.concepto}" por ${clp(x.monto)}`).join(" y ");
-    const texto = `En la liquidación aparece un descuento de ${lista}. ¿Habías acordado ese cobro con ${comprador}?`;
-    return [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+    return [preguntaCargo(c.cargosEnDuda[0], comprador)];
   }
 
+  const acordados = enDuda.filter((o) => aclar[claveConcepto(o.concepto)] === "acordado").map((o) => ({ concepto: o.concepto, montoFijo: o.encontrado! }));
+  const efectivo = { ...acuerdo, oferta: { ...acuerdo.oferta, cargosDeclarados: [...acuerdo.oferta.cargosDeclarados, ...acordados] } };
+  const conc = conciliarLiquidacion(efectivo, liquidacion, c.ofertas, { cargosConfirmados: true });
+
+  const contra: Hallazgo[] = [];
+  const favor: Hallazgo[] = [];
+  const faltantes: string[] = [];
+  for (const o of conc.observaciones as Observacion[]) {
+    const d = o.diferencia ?? 0;
+    if (o.tipo === "cargo_no_acordado") {
+      if (aclar[claveConcepto(o.concepto)] === "desconocido") faltantes.push(`No sé si acordaron "${o.concepto}" por ${clp(o.encontrado ?? d)}: pregúntale a ${comprador} o revisa tus mensajes.`);
+      else contra.push({ concepto: o.concepto, monto: d, mensaje: o.mensaje, cobro: { concepto: o.concepto, monto: d } });
+    } else if (o.tipo === "diferencia_monto" && d > 0) {
+      const sinLinea = o.lineaFuente === undefined;
+      const cobro: CobroX = sinLinea
+        ? { concepto: o.concepto, monto: d, abono: { esperado: o.esperado ?? 0, encontrado: o.encontrado ?? 0, etiqueta: o.concepto === "total pagado" ? "Total pagado" : "Abonos por la venta" } }
+        : { concepto: o.concepto, monto: d, acordado: o.esperado };
+      contra.push({ concepto: o.concepto, monto: d, mensaje: o.mensaje, cobro });
+    } else if (o.tipo === "diferencia_monto" && d < 0) {
+      favor.push({ concepto: o.concepto, monto: -d, mensaje: `${o.concepto}: ${clp(o.encontrado ?? 0)} contra ${clp(o.esperado ?? 0)} del trato, ${clp(-d)} a tu favor.`, cobro: { concepto: o.concepto, monto: -d } });
+    } else if (o.tipo === "dato_faltante") faltantes.push(o.mensaje);
+  }
+  const totalContra = contra.reduce((t, h) => t + h.monto, 0);
+  const totalFavor = favor.reduce((t, h) => t + h.monto, 0);
+  const neto = totalContra - totalFavor;
+  const completo = faltantes.length === 0;
+
   c.ultimaConciliacion = conc;
-  const cobros = conc.observaciones.filter((o) => o.tipo === "cargo_no_acordado" || o.tipo === "diferencia_monto");
-  const notas = conc.observaciones.filter((o) => o.tipo === "dato_faltante").map((o) => o.mensaje);
-  const totalCobros = cobros.reduce((s, o) => s + Math.abs(o.diferencia ?? 0), 0);
-  vincularVentaAnterior(c);
-  c.historial.push({ casoId: acuerdo.casoId, fecha: new Date().toISOString(), producto: acuerdo.oferta.producto, comprador, volumenKg: acuerdo.volumenKg, netoPagado: l.totalPagado, cobrosNoAcordados: totalCobros });
-  c.estado = "inicio";
+  if (completo) {
+    vincularVentaAnterior(c);
+    c.historial.push({ casoId: acuerdo.casoId, fecha: new Date().toISOString(), producto: acuerdo.oferta.producto, comprador, volumenKg: acuerdo.volumenKg, netoPagado: l.totalPagado, cobrosNoAcordados: totalContra });
+    x(c).indiceVentaAnterior = undefined;
+  }
+  x(c).auditoriaIncompleta = completo ? undefined : true;
+  c.estado = completo ? "inicio" : "acordado";
   c.lecturaPendiente = undefined;
   c.cargosEnDuda = undefined;
-  x(c).corrigiendoCaso = undefined;
-  x(c).indiceVentaAnterior = undefined;
+  x(c).aclaraciones = undefined;
+  x(c).compradorLecturaPorConfirmar = undefined;
+  if (completo) x(c).corrigiendoCaso = undefined;
 
   const confianza = seguimientoDe(c).confianza;
   const copia = (texto: string): Respuesta[] => (copiarAConfianza(c, texto, enlaces?.copia) ? [decir(`Le mandé una copia corta a ${confianza!.nombre}.`)] : []);
+  const cierre = completo ? preguntaDeCierre(c) : [];
+  const pendientes = completo ? "" : `\n\nTodavía no puedo decirte que está todo revisado. Falta:\n${faltantes.map((f) => `• ${f}`).join("\n")}`;
+  const aFavor = favor.length ? `\n\nA tu favor:\n${favor.map((h) => `• ${h.mensaje}`).join("\n")}${contra.length ? `\nPerjuicio neto: ${clp(Math.max(0, neto))}${neto < 0 ? " (en total la liquidación te favorece)" : ""}.` : ""}` : "";
 
-  if (cobros.length === 0) {
-    const texto = [`Todo cuadra con el trato. Te pagaron ${clp(l.totalPagado)}.`, ...notas].join("\n\n");
-    return [{ tipo: "texto", texto, voz: "Todo cuadra con el trato." }, ...copia(`La liquidación de ${comprador} cuadra con el trato: pagaron ${clp(l.totalPagado)}.`), ...preguntaDeCierre(c)];
+  if (contra.length === 0) {
+    x(c).favorReclamo = undefined;
+    if (!favor.length && completo) {
+      const texto = `Todo cuadra con el trato. La liquidación indica ${clp(l.totalPagado)}; eso es lo que dice el papel, no sé si ya te llegó la plata.`;
+      return [{ tipo: "texto", texto, voz: "Todo cuadra con el trato. Ojo que es lo que dice el papel: confirma que te llegó la plata." }, ...copia(`La liquidación de ${comprador} cuadra con el trato: indica ${clp(l.totalPagado)}.`), ...cierre];
+    }
+    const cabecera = favor.length ? "No encontré cobros en tu contra." : "No encontré cobros de más.";
+    return [{ tipo: "texto", texto: `${cabecera}${aFavor}${pendientes}`, voz: `${cabecera} ${completo ? "" : "Pero faltan datos para cerrarlo."}`.trim() }, ...cierre];
   }
-  const principal = cobros[0];
-  // Los conceptos salen de la liquidación que mandó el agricultor, sin lista fija. Solo cuentan las líneas cobradas de más.
-  const cobrados: CobroReclamado[] = cobros
-    .filter((o) => o.lineaFuente !== undefined && (o.diferencia ?? 0) > 0)
-    .map((o) => (o.tipo === "diferencia_monto" ? { concepto: o.concepto, monto: o.diferencia!, acordado: o.esperado } : { concepto: o.concepto, monto: o.diferencia! }));
-  c.reclamoPendiente = cobrados.length
-    ? { comprador, concepto: cobrados.map((k) => k.concepto).join(" y "), monto: cobrados.reduce((t, k) => t + k.monto, 0), cobros: cobrados }
-    : { comprador, concepto: principal.concepto, monto: totalCobros };
+
+  c.reclamoPendiente = { comprador, concepto: contra.map((h) => h.concepto).join(" y "), monto: totalContra, cobros: contra.map((h) => h.cobro) };
+  x(c).favorReclamo = { favorable: totalFavor, neto };
   c.estado = "ofreciendo_reclamo";
   // El motor nombra la oferta por su letra; para el agricultor se usa el nombre del comprador.
   const otra = conc.impactoEnDecision?.match(/la oferta (\S+) habría/)?.[1];
   const netoOtra = c.comparacion?.resultados.find((r) => r.ofertaId === otra)?.neto;
   const netoElegida = c.comparacion?.resultados.find((r) => r.ofertaId === acuerdo.oferta.id)?.neto;
-  const montos = netoOtra && netoElegida ? `: te habría dejado ${clp(netoOtra)}, y con ${comprador} te quedan ${clp(netoElegida - totalCobros)}` : "";
+  const montos = netoOtra && netoElegida ? `: te habría dejado ${clp(netoOtra)}, y con ${comprador} te quedan ${clp(netoElegida - neto)}` : "";
   const impacto = otra ? `Con ese cobro, te habría convenido más ${c.ofertas.find((o) => o.id === otra)?.comprador.nombre ?? `la oferta ${otra}`}${montos}.` : "";
-  const aviso = [`⚠️ ${cobros.map((o) => o.mensaje).join("\n")}`, impacto, ...notas].filter(Boolean).join("\n\n");
+  const aviso = [`⚠️ ${contra.map((h) => h.mensaje).join("\n")}`, impacto].filter(Boolean).join("\n\n") + aFavor + pendientes;
   return [
-    { tipo: "imagen", url: `/api/tarjeta?tipo=reclamo&comprador=${encodeURIComponent(comprador)}&concepto=${encodeURIComponent(c.reclamoPendiente.concepto)}&monto=${Math.round(c.reclamoPendiente.monto)}&esperado=${Math.round(conc.netoEsperado)}&pagado=${Math.round(conc.netoPagado)}`, pie: "Tarjeta del reclamo.", pieOpcional: true },
-    { tipo: "botones", texto: `${aviso}\n\n¿Te preparo un mensaje de reclamo para mandarle a ${comprador}?`, botones: ["Sí", "No"], voz: `Ojo. ${principal.mensaje} ¿Te preparo un mensaje de reclamo?` },
-    ...copia(`Al revisar la liquidación de ${comprador} encontré cobros que no coinciden con el trato: ${(cobrados.length ? cobrados : [{ concepto: principal.concepto, monto: totalCobros } as CobroReclamado]).map((k) => `"${k.concepto}" por ${clp(k.monto)}${k.acordado === undefined ? "" : " de más"}`).join("; ")}.`),
+    { tipo: "botones", texto: `${aviso}\n\n¿Te preparo un mensaje de reclamo para mandarle a ${comprador}?`, botones: ["Sí", "No"], voz: `Ojo. ${contra[0].mensaje} ¿Te preparo un mensaje de reclamo?` },
+    ...copia(`Al revisar la liquidación de ${comprador} encontré cobros que no coinciden con el trato: ${contra.map((h) => `"${h.cobro.concepto}" por ${clp(h.monto)}${h.cobro.acordado === undefined ? "" : " de diferencia"}`).join("; ")}.`),
   ];
 }
 // Una corrección agrega una revisión nueva del mismo trato (casoId): cuenta solo la última de cada trato.
@@ -281,7 +344,7 @@ function responderHistorial(c: Conversacion): Respuesta[] {
   const total = ventas.reduce((s, h) => s + h.netoPagado, 0);
   const cobros = ventas.reduce((s, h) => s + h.cobrosNoAcordados, 0);
   const ultima = ventas[ventas.length - 1];
-  const texto = `Este mes te pagaron ${clp(total)} en ${ventas.length} venta(s). La última: ${ultima.comprador}, ${ultima.volumenKg.toLocaleString("es-CL")} kg.${cobros ? ` Hay ${clp(cobros)} en cobros que no estaban en el trato.` : ""}`;
+  const texto = `Las liquidaciones que revisé suman ${clp(total)} en ${ventas.length} venta(s); no sé si ya te llegó cada pago. La última: ${ultima.comprador}, ${ultima.volumenKg.toLocaleString("es-CL")} kg.${cobros ? ` Hay ${clp(cobros)} en cobros que no estaban en el trato.` : ""}`;
   return [{ tipo: "texto", texto, voz: texto }];
 }
 
@@ -303,6 +366,7 @@ const nuevoFlete = (s: string) => {
 };
 
 const SI = /^(s[ií]+|ya( po)?|dale( nom[aá]s)?|ok(ey)?|bueno( ya)?|claro|de acuerdo|acepto|obvio|s[ií],? po)[.!]*$/i;
+const NO_SE = /^(no s[eé]|ni idea|no recuerdo|no me acuerdo|quiz[aá]s?|no estoy segur[oa])[.!]*$/i;
 const NO = /^(no+( po)?|nada|para nada|todav[ií]a no)[.!]*$/i;
 const ESPERA_BOTON = ["consentir", "esperando_trato", "confirmando_cargo", "ofreciendo_reclamo", "confirmando_liquidacion", "confirmando_borrado"];
 const EMPEZAR_DE_NUEVO = { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ofertasPorAudio: undefined, compradorPorConfirmar: undefined, corrigiendoCaso: undefined, indiceVentaAnterior: undefined } as const;
@@ -425,7 +489,7 @@ function corregirTrato(c: Conversacion, d: NonNullable<Awaited<ReturnType<typeof
     c.cargosEnDuda = [{ concepto: reclamo.concepto, monto: reclamo.monto }];
     c.estado = "confirmando_cargo";
     const texto = `Abrí tu trato con ${comprador}: ${detalleTrato(acuerdo.oferta, acuerdo.volumenKg)}. En la liquidación aparece un descuento de "${reclamo.concepto}" por ${clp(reclamo.monto)}. ¿Lo acordaron después con ${comprador}?`;
-    return [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+    return [{ tipo: "botones", texto, botones: ["Sí", "No", "No sé"], voz: texto }];
   }
   c.estado = "acordado";
   return [decir(`Abrí tu trato con ${comprador}: ${detalleTrato(acuerdo.oferta, acuerdo.volumenKg)}. ${liquidacion ? "Dime qué quieres corregir." : "Si ya te pagaron, mándame la foto de la liquidación y la reviso."}`)];
@@ -434,7 +498,7 @@ function corregirTrato(c: Conversacion, d: NonNullable<Awaited<ReturnType<typeof
 function explicarTrato(d: NonNullable<Awaited<ReturnType<typeof cargarDetalle>>>): Respuesta {
   const { acuerdo, liquidacion, reclamo } = d;
   const partes = [`Tu trato con ${acuerdo.oferta.comprador.nombre}: ${detalleTrato(acuerdo.oferta, acuerdo.volumenKg)}.`];
-  if (liquidacion) partes.push(`Te pagaron ${clp(liquidacion.totalPagado)}.`);
+  if (liquidacion) partes.push(`La liquidación indica ${clp(liquidacion.totalPagado)}.`);
   else partes.push("Todavía no reviso ninguna liquidación de este trato.");
   if (reclamo) partes.push(`Apareció un descuento de ${clp(reclamo.monto)} por "${reclamo.concepto}" que no estaba en el trato.`);
   return decir(partes.join(" "));
@@ -654,6 +718,7 @@ export async function procesarMensaje(
     if (SI.test(texto)) boton = "Sí";
     else if (NO.test(texto)) boton = "No";
     else if (/^repet\w*$/i.test(texto)) boton = "Repetir";
+    else if (c.estado === "confirmando_cargo" && NO_SE.test(texto)) boton = "No sé";
     else if (esperaBoton || c.estado === "esperando_rechazo" || texto.length <= 200) {
       try {
         interp = await interpretarMensaje(texto, contextoParaIa(c));
@@ -743,12 +808,16 @@ export async function procesarMensaje(
       ? [{ tipo: "texto", texto: "Listo, borré el trato. Cuéntame las ofertas que tienes.", voz: "Listo, borré el trato. Cuéntame las ofertas que tienes." }]
       : [{ tipo: "texto", texto: "Bueno, dejo el trato como estaba.", voz: "Bueno, dejo el trato como estaba." }];
   } else if (boton && c.estado === "confirmando_cargo") {
-    if (boton === "Sí") {
-      // Estaba acordado: se suma al trato y se vuelve a revisar.
-      const a = c.acuerdo!;
-      a.oferta = { ...a.oferta, cargosDeclarados: [...a.oferta.cargosDeclarados, ...c.cargosEnDuda!.map((x) => ({ concepto: x.concepto, montoFijo: x.monto }))] };
-      out = auditar(c, true, enlaces);
-    } else out = auditar(c, true, enlaces);
+    // Cada cargo se aclara por separado: "no sé" no es "no acordado". El acuerdo guardado no cambia; la respuesta queda aparte.
+    const respuesta: Aclaracion | undefined = boton === "Sí" ? "acordado" : boton === "No" ? "no_acordado" : boton === "No sé" ? "desconocido" : undefined;
+    const pendientes = c.cargosEnDuda ?? [];
+    if (!respuesta || !pendientes.length) {
+      out = pendientes.length ? [preguntaCargo(pendientes[0], c.acuerdo!.oferta.comprador.nombre)] : auditar(c, true, enlaces);
+    } else {
+      x(c).aclaraciones = { ...x(c).aclaraciones, [claveConcepto(pendientes[0].concepto)]: respuesta };
+      c.cargosEnDuda = pendientes.slice(1);
+      out = c.cargosEnDuda.length ? [preguntaCargo(c.cargosEnDuda[0], c.acuerdo!.oferta.comprador.nombre)] : auditar(c, true, enlaces);
+    }
   } else if (boton && c.estado === "ofreciendo_reclamo") {
     c.estado = "inicio";
     out = boton === "Sí"
@@ -756,8 +825,8 @@ export async function procesarMensaje(
           { tipo: "texto", texto: "Aquí va el mensaje. Reenvíaselo tal cual al comprador:" },
           { tipo: "texto", texto: mensajeReclamo(c), voz: "Te dejé el mensaje de reclamo listo para reenviar." },
         ]
-      : [{ tipo: "texto", texto: "Bueno. Si cambias de idea, la tarjeta del reclamo te sirve igual.", voz: "Bueno." }];
-    out.push(...preguntaDeCierre(c));
+      : [{ tipo: "texto", texto: "Bueno. Si cambias de idea, escríbeme y te lo preparo.", voz: "Bueno." }];
+    if (!x(c).auditoriaIncompleta) out.push(...preguntaDeCierre(c));
     c.reclamoPendiente = undefined;
   } else if (c.estado === "esperando_rechazo" && texto) {
     const n = interp?.rechazoPorcentaje != null ? [, String(interp.rechazoPorcentaje)] : texto.match(/(\d+[.,]?\d*)/);
@@ -768,7 +837,19 @@ export async function procesarMensaje(
     out = await respuestaComparacion(c);
     if (!n && palabra < 0) out = [{ tipo: "texto", texto: "Para comparar, supuse un rechazo de 4 de cada 100 kilos." }, ...out];
   } else if (boton && c.estado === "confirmando_liquidacion") {
-    if (boton === "Sí") out = auditar(c, false, enlaces);
+    const otro = compradorLeidoDistinto(c);
+    if (boton === "Sí" && otro && !x(c).compradorLecturaPorConfirmar) {
+      // La liquidación nombra a otro comprador: no se audita contra el trato abierto sin que el agricultor lo confirme.
+      x(c).compradorLecturaPorConfirmar = otro;
+      const texto = `La liquidación parece ser de "${otro}", pero el trato que tengo abierto es con ${c.acuerdo!.oferta.comprador.nombre}. ¿La reviso contra ese trato?`;
+      out = [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+    } else if (boton === "No" && x(c).compradorLecturaPorConfirmar) {
+      const otroNombre = x(c).compradorLecturaPorConfirmar;
+      x(c).compradorLecturaPorConfirmar = undefined;
+      c.lecturaPendiente = undefined;
+      c.estado = "acordado";
+      out = [{ tipo: "texto", texto: `Entonces no la reviso con ese trato. Cuéntame el trato con ${otroNombre} (las ofertas) y después la reviso.`, voz: "Entonces no la reviso con ese trato." }];
+    } else if (boton === "Sí") out = auditar(c, false, enlaces);
     else if (boton === "Repetir") out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"] }];
     else {
       c.estado = "acordado";
@@ -778,10 +859,12 @@ export async function procesarMensaje(
     if (!c.acuerdo) out = [{ tipo: "texto", texto: "Primero cuéntame el trato (las ofertas) y después reviso la liquidación.", voz: "Primero cuéntame el trato." }];
     else {
       c.lecturaPendiente = await extraerLiquidacion(e.imagen.base64, e.imagen.mimeType);
+      x(c).aclaraciones = undefined;
+      x(c).compradorLecturaPorConfirmar = undefined;
       c.estado = "confirmando_liquidacion";
       const lectura = textoLectura(c);
       guardarLectura?.(lectura, c.acuerdo.casoId);
-      out = [{ tipo: "botones", texto: lectura, botones: ["Sí", "No", "Repetir"], voz: `Leí que te pagaron ${clp(c.lecturaPendiente.totalPagado)}. ¿Está bien?` }];
+      out = [{ tipo: "botones", texto: lectura, botones: ["Sí", "No", "Repetir"], voz: `Leí que la liquidación indica ${clp(c.lecturaPendiente.totalPagado)}. ¿Está bien?` }];
     }
   } else if (c.ofertas.length >= 1 && interp?.intencion === "corregir_dato" && interp.volumenKg && !interp.fleteNuevo) {
     c.volumenKg = interp.volumenKg;

@@ -1,11 +1,15 @@
 // Webhook de WhatsApp vía el Messages Sandbox de Vonage. Usa la misma lógica del bot que el simulador.
 // Vonage exige un 200 rápido: se responde al tiro y el bot contesta después con la API de mensajes.
+//
+// Orden de cada evento (nada se hace antes de la firma ni del consentimiento):
+//   firma → reservar el evento → consentimiento → (comandos) → descargar/transcribir → bot → guardar turno → enviar.
+// Un evento solo queda "procesado" al terminar; si falla antes de dejar efectos se reintenta una vez y, si sigue
+// fallando, se avisa a la persona y el evento queda en "error" para que otra entrega pueda repetirlo.
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { emitirAccesoPanel, pideAccesoHistorial, solicitudHistorial } from "@/lib/canal/acceso-panel";
 import { enlaceComprobante } from "@/lib/canal/expediente";
-import { esMensajeNuevo, obtenerConversacion } from "@/lib/db";
 import type { Mensaje } from "@/lib/db/tipos";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
@@ -13,6 +17,12 @@ import { sintetizarVoz } from "@/lib/ia";
 import type { AdjuntoEntrante } from "@/lib/media/privados";
 import { subirNotaDeVoz, subirTarjeta, usarStorage } from "@/lib/media";
 import { GET as tarjeta } from "../tarjeta/route";
+import { logCanal } from "@/lib/canal/log-seguro";
+import { ejecutarComandoCanal, interpretarComandoCanal, puertoConsentimiento, textoMediaSinConsentimiento, textoReenvio, type EstadoCanal } from "@/lib/canal/consentimiento";
+import { procesarEventoReservado, puertoEventos, type Intento } from "@/lib/canal/eventos-webhook";
+import { textoAudioFalla, textoAudioIlegible, textoMedioFalla, transcribirConConsentimiento } from "@/lib/canal/audio-entrante";
+import { conVozCompleta } from "@/lib/canal/voz-respuesta";
+import { avisoCopia, avisoCopiaOmitida, copiaAutorizada, sinPromesasDeEnvio } from "@/lib/canal/confianza-canal";
 
 export const maxDuration = 60;
 
@@ -59,11 +69,12 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string, si
     body: JSON.stringify(cuerpo),
   }).catch(() => null);
   if (!res?.ok) {
-    console.error("[vonage] No se pudo entregar el mensaje.", res?.status);
+    logCanal("envio_no_entregado", { datos: { status: res?.status } });
     return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
   }
   if ("voz" in r && r.voz) {
-    await enviarVoz(to, from, r.voz, origen).catch(() => console.error("[vonage] No se pudo enviar la nota de voz."));
+    // Si la nota de voz falla, el texto ya salió con lo mismo: no hace falta avisar nada más.
+    await enviarVoz(to, from, r.voz, origen).catch(() => logCanal("voz_no_enviada"));
   }
   const { message_uuid } = (await res.json().catch(() => ({}))) as { message_uuid?: string };
   if (message_uuid && respaldo) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
@@ -74,7 +85,7 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string, si
 const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
 async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
   if (usarStorage()) {
-    const url = await subirNotaDeVoz(texto).catch(() => (console.error("[vonage] No se pudo preparar el adjunto saliente."), null));
+    const url = await subirNotaDeVoz(texto).catch((e) => (logCanal("adjunto_saliente_no_preparado", { causa: e }), null));
     if (url) await enviarAudio(to, from, url);
     return;
   }
@@ -90,7 +101,7 @@ async function enviarAudio(to: string, from: string, url: string): Promise<void>
   await new Promise((ok) => setTimeout(ok, 1100));
   const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url } };
   const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-  if (!res.ok) console.error("[vonage] Vonage rechazó el envío.", res.status);
+  if (!res.ok) logCanal("audio_rechazado", { datos: { status: res.status } });
 }
 
 // Renderiza la tarjeta en el servidor y devuelve un enlace temporal al objeto privado.
@@ -100,7 +111,7 @@ async function tarjetaEnStorage(url: string): Promise<string | null> {
     if (!res.ok) throw new Error(`tarjeta ${res.status}`);
     return await subirTarjeta(await res.arrayBuffer());
   } catch {
-    console.error("[vonage] No se pudo preparar el adjunto saliente.");
+    logCanal("adjunto_saliente_no_preparado");
     return null;
   }
 }
@@ -108,7 +119,7 @@ async function tarjetaEnStorage(url: string): Promise<string | null> {
 // Mismo enlace de un solo uso para texto y audio: lo emite panel_wa_emitir solo al número que firmó Vonage y con consentimiento.
 async function enviarEnlaceHistorial(to: string, from: string, origen: string) {
   const enlace = await emitirAccesoPanel(to).catch(() => {
-    console.error("[vonage] No se pudo emitir el acceso al historial.");
+    logCanal("acceso_historial_no_emitido", { usuario: to });
     return null;
   });
   const texto = enlace
@@ -119,16 +130,211 @@ No lo compartas.`
   await enviar(to, from, { tipo: "texto", texto }, origen, Boolean(enlace));
 }
 
+type EventoVonage = { message_uuid: string; from: string; to: string; message_type: string; text?: unknown; image?: { url?: unknown; caption?: unknown }; audio?: { url?: unknown } };
+
+const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+// Guarda el turno solo si la persona tiene consentimiento activo. `salidas` ya incluye lo que se le va a decir.
+async function guardarTurno(m: EventoVonage, turnoId: string, contenido: string | null, extra: Record<string, unknown>, salidas: Mensaje[], archivo?: AdjuntoEntrante, clave?: string) {
+  const entrada = { direccion: "entrante" as const, tipo: String(m.message_type), contenido, detalle: { message_uuid: m.message_uuid, ...extra } };
+  await registrarTurno(m.from, entrada, salidas, turnoId, archivo, clave).catch(() => logCanal("turno_no_registrado", { usuario: m.from }));
+}
+
+const comoSalidas = (mensajes: Respuesta[]): Mensaje[] =>
+  mensajes.map((r) => ({
+    direccion: "saliente" as const,
+    tipo: r.tipo,
+    contenido: r.tipo === "imagen" ? r.pie : r.texto,
+    detalle: { estado: "preparada", ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
+  }));
+
+// Envía una lista de respuestas, anota el estado de cada una y respeta el ritmo del sandbox. Devuelve cuántas salieron.
+async function enviarRespuestas(m: EventoVonage, turnoId: string, mensajes: Respuesta[], origen: string, reemplazo?: (r: Respuesta) => Respuesta) {
+  for (const [i, r] of mensajes.entries()) {
+    const uuid = await enviar(m.from, m.to, reemplazo ? reemplazo(r) : r, origen).catch(() => {
+      logCanal("envio_fallido", { usuario: m.from });
+      return undefined;
+    });
+    await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+      .catch(() => logCanal("estado_envio_no_registrado", { usuario: m.from }));
+    await esperar(1100); // el sandbox permite 1 mensaje por segundo
+  }
+}
+
+// Responde y cierra sin pasar por el bot (pedir consentimiento, errores recuperables). Con `consentimiento` también guarda el turno.
+async function responderYCerrar(m: EventoVonage, turnoId: string, origen: string, texto: string, opciones: { guardar?: { contenido: string | null; extra?: Record<string, unknown>; archivo?: AdjuntoEntrante }; voz?: boolean } = {}) {
+  const r: Respuesta = { tipo: "texto", texto, ...(opciones.voz ? { voz: texto } : {}) };
+  if (opciones.guardar) await guardarTurno(m, turnoId, opciones.guardar.contenido, opciones.guardar.extra ?? {}, comoSalidas([r]), opciones.guardar.archivo);
+  await enviarRespuestas(m, turnoId, [r], origen);
+}
+
+async function atenderEvento(m: EventoVonage, origen: string, turnoId: string, ultimoIntento: boolean): Promise<Intento> {
+  const tipo = m.message_type;
+  const cuerpo = String(m.text ?? "").trim();
+  const canal = puertoConsentimiento();
+  let antes: EstadoCanal;
+  let archivo: AdjuntoEntrante | undefined;
+  let texto = cuerpo;
+  let lectura: string | undefined;
+  let respuestas: Respuesta[];
+
+  const falloRecuperable = async (aviso: string): Promise<Intento> => {
+    if (!ultimoIntento) return "reintentable";
+    await responderYCerrar(m, turnoId, origen, aviso).catch(() => logCanal("aviso_de_error_no_enviado", { usuario: m.from }));
+    return "fallido";
+  };
+
+  try {
+    antes = await canal.leerEstado(m.from);
+  } catch (e) {
+    logCanal("estado_no_disponible", { usuario: m.from, causa: e });
+    return falloRecuperable("Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo.");
+  }
+
+  const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
+  if (solicitaHistorial && antes.consentimiento) {
+    await enviarEnlaceHistorial(m.from, m.to, origen);
+    return "procesado";
+  }
+
+  // Sin consentimiento no se descarga, no se transcribe, no se lee ni se guarda ningún audio o foto.
+  if ((tipo === "audio" || tipo === "image") && !antes.consentimiento) {
+    const medio = tipo === "audio" ? "audio" : "imagen";
+    try {
+      await canal.pedirConsentimiento(m.from, medio);
+    } catch (e) {
+      logCanal("consentimiento_no_preparado", { usuario: m.from, causa: e });
+      return falloRecuperable("Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo.");
+    }
+    await responderYCerrar(m, turnoId, origen, textoMediaSinConsentimiento(medio), { voz: medio === "audio" && antes.preferencia !== "texto" });
+    return "procesado";
+  }
+
+  // Comandos del canal escritos: revocar el consentimiento o elegir voz o texto.
+  const ejecutarComando = async (t: string): Promise<boolean> => {
+    const cmd = interpretarComandoCanal(t);
+    const r = cmd && (await ejecutarComandoCanal(m.from, cmd, antes, canal));
+    if (!r) return false;
+    const salida: Respuesta = { tipo: "texto", texto: r.texto };
+    if (antes.consentimiento) await guardarTurno(m, turnoId, tipo === "audio" ? t : cuerpo || null, {}, comoSalidas([salida]));
+    await r.despues?.();
+    await enviarRespuestas(m, turnoId, [salida], origen);
+    return true;
+  };
+  if (tipo === "text" && (await ejecutarComando(cuerpo).catch((e) => (logCanal("comando_fallido", { usuario: m.from, causa: e }), false)))) return "procesado";
+
+  // Audio y foto: se descargan y, si es audio, se transcriben. Solo llegamos acá con consentimiento.
+  if (tipo === "image" || tipo === "audio") {
+    const url = tipo === "audio" ? m.audio?.url : m.image?.url;
+    try {
+      if (typeof url !== "string") throw new Error("Falta el adjunto.");
+      archivo = await descargarMedio(url, tipo, auth);
+    } catch (e) {
+      logCanal("adjunto_no_descargado", { usuario: m.from, causa: e });
+      return falloRecuperable(textoMedioFalla);
+    }
+    if (tipo === "audio") {
+      const t = await transcribirConConsentimiento(archivo, antes.consentimiento);
+      if (!t.ok && t.motivo === "falla") {
+        logCanal("transcripcion_no_disponible", { usuario: m.from });
+        return falloRecuperable(textoAudioFalla);
+      }
+      if (!t.ok) {
+        // Sin voz clara: se guarda el audio como respaldo y se pide repetirlo, sin tocar la conversación.
+        await responderYCerrar(m, turnoId, origen, textoAudioIlegible, { guardar: { contenido: null, archivo } });
+        return "procesado";
+      }
+      lectura = texto = t.texto;
+      if (await ejecutarComando(texto).catch(() => false)) return "procesado";
+    }
+  }
+
+  const copias: { telefono: string; nombre: string; texto: string }[] = []; // copias para la persona de confianza que autorizó el agricultor
+  let claveTrato: string | undefined = tipo === "audio" ? antes.casoActivo : undefined;
+  let nuevoAcuerdo: string | undefined;
+  let pidioHistorial = false;
+  let comprobantePedido: string | undefined;
+  try {
+    respuestas = await procesarMensaje(
+      tipo === "audio" ? { telefono: m.from, texto, deAudio: true }
+      : tipo === "image" && archivo ? { telefono: m.from, imagen: archivo }
+      : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
+      (t, clave) => { lectura = t; claveTrato = clave; },
+      (clave) => { nuevoAcuerdo = clave; },
+      { historial: () => { pidioHistorial = true; }, comprobante: (clave) => { comprobantePedido = clave; }, copia: (c) => { copias.push(c); } },
+    );
+  } catch (e) {
+    logCanal("mensaje_no_procesado", { usuario: m.from, causa: e });
+    return falloRecuperable("Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo.");
+  }
+
+  // A partir de acá la conversación ya avanzó: ningún fallo repite el evento.
+  let despues: EstadoCanal = antes;
+  try {
+    despues = await canal.leerEstado(m.from);
+  } catch {
+    logCanal("estado_posterior_no_disponible", { usuario: m.from });
+  }
+  // Aceptó el aviso en este mensaje y antes había mandado un audio o una foto que no se leyó: se le pide reenviarlo.
+  if (!antes.consentimiento && despues.consentimiento && antes.mediaPendiente) {
+    respuestas = [...respuestas, { tipo: "texto", texto: textoReenvio(antes.mediaPendiente) }];
+    await canal.limpiarMediaPendiente(m.from).catch(() => logCanal("pendiente_no_limpiado", { usuario: m.from }));
+  }
+
+  const preferencia = despues.preferencia ?? antes.preferencia;
+  const enlace = (nuevoAcuerdo ?? comprobantePedido) ? await enlaceComprobante(m.from, (nuevoAcuerdo ?? comprobantePedido)!) : null;
+  const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
+  const sinComprobante = comprobantePedido && !enlace ? { tipo: "texto" as const, texto: "No pude generar el comprobante ahora. Vuelve a pedirlo en un rato." } : null;
+  const mensajes = conVozCompleta(sinPromesasDeEnvio(comprobante ? [...respuestas, comprobante] : sinComprobante ? [...respuestas, sinComprobante] : respuestas), preferencia);
+  const salidas = comoSalidas(mensajes);
+  // La copia a la persona de confianza queda en el historial de quien la autorizó, sin guardar el número de la otra persona.
+  for (const copia of copias) salidas.push({ direccion: "saliente", tipo: "texto", contenido: `Copia a ${copia.nombre}: ${copia.texto}`, detalle: { estado: "preparada", copia_confianza: true } });
+
+  // Sin consentimiento no se registra el turno (por ejemplo, el aviso inicial o un «no»).
+  if (despues.consentimiento) {
+    const leyenda = typeof m.image?.caption === "string" ? m.image.caption.trim() : "";
+    await guardarTurno(m, turnoId, (tipo === "audio" ? lectura : cuerpo || leyenda) || null, tipo === "image" && lectura ? { interpretacion: lectura } : {}, salidas, archivo, nuevoAcuerdo ?? claveTrato);
+  }
+
+  const pos = (r: Respuesta) => (comprobante && r.tipo === "texto" && r.texto === comprobante.texto && enlace ? { ...r, texto: `Tu comprobante: ${enlace}` } : r);
+  await enviarRespuestas(m, turnoId, mensajes, origen, pos);
+
+  // Copia real a la persona de confianza (en el sandbox solo reciben los números que se unieron). Solo sale si el
+  // agricultor tiene consentimiento y confirmó a esa persona; y se le cuenta lo que el proveedor confirmó, no lo que se encoló.
+  for (const [j, copia] of copias.entries()) {
+    const posicion = mensajes.length + j + 1;
+    if (!(await copiaAutorizada(m.from, copia.telefono))) {
+      logCanal("copia_sin_autorizacion", { usuario: m.from });
+      await marcarEnvio(`${turnoId}:${posicion}`, { estado: "omitida", motivo: "sin_autorizacion" }).catch(() => {});
+      await enviar(m.from, m.to, avisoCopiaOmitida(copia.nombre), origen).catch(() => undefined);
+      await esperar(1100);
+      continue;
+    }
+    const uuid = await enviar(copia.telefono, m.to, { tipo: "texto", texto: copia.texto }, origen).catch(() => {
+      logCanal("copia_no_enviada", { usuario: m.from });
+      return undefined;
+    });
+    await marcarEnvio(`${turnoId}:${posicion}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+      .catch(() => logCanal("estado_envio_no_registrado", { usuario: m.from }));
+    await esperar(1100);
+    await enviar(m.from, m.to, avisoCopia(copia.nombre, Boolean(uuid)), origen).catch(() => undefined);
+    await esperar(1100);
+  }
+  // El enlace al historial lleva un secreto: se manda aparte y no queda guardado en el chat.
+  if (pidioHistorial) await enviarEnlaceHistorial(m.from, m.to, origen).catch(() => logCanal("acceso_historial_no_enviado", { usuario: m.from }));
+  return "procesado";
+}
+
 export async function POST(request: Request) {
   const secreto = process.env.VONAGE_SIGNATURE_SECRET;
   if (!secreto) {
-    console.error("[vonage] Falta el secreto para verificar el origen de los eventos.");
+    logCanal("falta_secreto_de_firma");
     return new Response("servicio no disponible", { status: 503 });
   }
   const crudo = await request.text();
   const problema = verificarFirma(request.headers.get("authorization"), crudo, secreto);
   if (problema) {
-    console.error("[vonage] Evento sin firma válida.");
+    logCanal("evento_sin_firma_valida");
     return new Response("firma inválida", { status: 401 });
   }
   let m;
@@ -141,8 +347,8 @@ export async function POST(request: Request) {
   // Webhook de estado: aceptado, entregado, leído o rechazado. Se anota en el mensaje que lo originó.
   if (m?.status && m.message_uuid) {
     const estado = estadoDesdeVonage(m.status);
-    if (estado === "rechazada") console.error("[vonage] Vonage rechazó un envío.");
-    if (estado && estado !== "aceptada") after(() => marcarEnvioPorUuid(m.message_uuid, estado).catch(() => console.error("[vonage] No se pudo registrar el estado.")));
+    if (estado === "rechazada") logCanal("proveedor_rechazo_envio");
+    if (estado && estado !== "aceptada") after(() => marcarEnvioPorUuid(m.message_uuid, estado).catch(() => logCanal("estado_no_registrado")));
     const r = respaldos.get(m.message_uuid);
     if (r && estado === "rechazada") {
       respaldos.delete(m.message_uuid);
@@ -154,89 +360,15 @@ export async function POST(request: Request) {
   if (!m || m.channel !== "whatsapp" || typeof m.from !== "string" || !m.from || !m.message_type) return new Response("ok"); // otros eventos
   // Vonage reintenta si no recibe 200 a tiempo: el mismo message_uuid se procesa una sola vez.
   if (!m.message_uuid) return new Response("ok");
-  if (!(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok");
+  const turnoId = `vonage:${m.message_uuid}`;
+  const reserva = await puertoEventos().reservar(turnoId);
+  if (reserva.estado !== "reservado") return new Response("ok");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const origen = `${request.headers.get("x-forwarded-proto") ?? "https"}://${host}`;
-  const cuerpo = String(m.text ?? "").trim();
-  const turnoId = `vonage:${m.message_uuid}`;
 
   after(async () => {
-    let respuestas: Respuesta[];
-    let archivo: AdjuntoEntrante | undefined;
-    let lectura: string | undefined;
-    let claveTrato: string | undefined;
-    let nuevoAcuerdo: string | undefined;
-    let pidioHistorial = false;
-    let comprobantePedido: string | undefined;
-    const copias: { telefono: string; nombre: string; texto: string }[] = []; // copias para la persona de confianza que autorizó el agricultor
-    try {
-      const tipo = m.message_type;
-      const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
-      if (solicitaHistorial && (await obtenerConversacion(m.from)).consentimiento) {
-        await enviarEnlaceHistorial(m.from, m.to, origen);
-        return;
-      }
-      if (tipo === "image" || tipo === "audio") {
-        const url = m[tipo]?.url;
-        if (typeof url !== "string") throw new Error("Falta el adjunto.");
-        archivo = await descargarMedio(url, tipo, auth);
-      }
-      respuestas = await procesarMensaje(
-        archivo && tipo === "audio" ? { telefono: m.from, audio: archivo }
-        : archivo ? { telefono: m.from, imagen: archivo }
-        : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
-        (texto, clave) => { lectura = texto; claveTrato = clave; },
-        (clave) => { nuevoAcuerdo = clave; },
-        { historial: () => { pidioHistorial = true; }, comprobante: (clave) => { comprobantePedido = clave; }, copia: (c) => { copias.push(c); } },
-      );
-    } catch {
-      console.error("[vonage] No se pudo procesar el mensaje.");
-      respuestas = [{ tipo: "texto", texto: "Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo." }];
-    }
-    // Guardar el texto y el adjunto local, sin URLs del proveedor ni parámetros de tarjetas salientes.
-    const leyenda = typeof m.image?.caption === "string" ? m.image.caption.trim() : "";
-    const entrada = {
-      direccion: "entrante" as const, tipo: String(m.message_type),
-      contenido: (m.message_type === "audio" ? lectura : cuerpo || leyenda) || null,
-      detalle: { message_uuid: m.message_uuid, ...(m.message_type === "image" && lectura ? { interpretacion: lectura } : {}) },
-    };
-    const claveEnlace = nuevoAcuerdo ?? comprobantePedido;
-    const enlace = claveEnlace ? await enlaceComprobante(m.from, claveEnlace) : null;
-    const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
-    const sinComprobante = comprobantePedido && !enlace ? { tipo: "texto" as const, texto: "No pude generar el comprobante ahora. Vuelve a pedirlo en un rato." } : null;
-    const mensajes = comprobante ? [...respuestas, comprobante] : sinComprobante ? [...respuestas, sinComprobante] : respuestas;
-    const salidas: Mensaje[] = mensajes.map((r) => ({
-      direccion: "saliente" as const,
-      tipo: r.tipo,
-      contenido: r.tipo === "imagen" ? r.pie : r.texto,
-      detalle: { estado: "preparada", ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
-    }));
-    // La copia a la persona de confianza queda en el historial de quien la autorizó, sin guardar el número de la otra persona.
-    for (const copia of copias) salidas.push({ direccion: "saliente", tipo: "texto", contenido: `Copia a ${copia.nombre}: ${copia.texto}`, detalle: { estado: "preparada", copia_confianza: true } });
-    await registrarTurno(m.from, entrada, salidas, turnoId, archivo, nuevoAcuerdo ?? claveTrato)
-      .catch(() => console.error("[vonage] No se pudo registrar el turno."));
-    for (const [i, r] of mensajes.entries()) {
-      const salida = enlace && r === comprobante ? { ...comprobante, texto: `Tu comprobante: ${enlace}` } : r;
-      const uuid = await enviar(m.from, m.to, salida, origen).catch(() => {
-        console.error("[vonage] No se pudo enviar el mensaje.");
-        return undefined;
-      });
-      await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
-        .catch(() => console.error("[vonage] No se pudo registrar el envío."));
-      await new Promise((ok) => setTimeout(ok, 1100)); // el sandbox permite 1 mensaje por segundo
-    }
-    // Copia real a la persona de confianza (en el sandbox solo reciben los números que se unieron). Si falla, el agricultor no se entera de un error que no puede arreglar.
-    for (const [j, copia] of copias.entries()) {
-      const uuid = await enviar(copia.telefono, m.to, { tipo: "texto", texto: copia.texto }, origen).catch(() => {
-        console.error("[vonage] No se pudo enviar la copia a la persona de confianza.");
-        return undefined;
-      });
-      await marcarEnvio(`${turnoId}:${mensajes.length + j + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
-        .catch(() => console.error("[vonage] No se pudo registrar el envío."));
-      await new Promise((ok) => setTimeout(ok, 1100));
-    }
-    // El enlace al historial lleva un secreto: se manda aparte y no queda guardado en el chat.
-    if (pidioHistorial) await enviarEnlaceHistorial(m.from, m.to, origen).catch(() => console.error("[vonage] No se pudo enviar el enlace al historial."));
+    await procesarEventoReservado(turnoId, reserva.lease, (ultimo) => atenderEvento(m as EventoVonage, origen, turnoId, ultimo))
+      .catch((e) => logCanal("evento_fallido", { usuario: m.from, causa: e }));
   });
   return new Response("ok");
 }

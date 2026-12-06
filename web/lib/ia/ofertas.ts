@@ -110,3 +110,6 @@ export function normalizarExtraccion(r: CrudoExtraccion): ExtraccionOfertas {
     faltantes: [...new Set(faltantes)].filter((f) => !/rechaz/i.test(f)),
   };
 }
+
+// Extracción V2 (parcial, con certeza): ver ofertas-v2.ts.
+export * from "./ofertas-v2.ts";
