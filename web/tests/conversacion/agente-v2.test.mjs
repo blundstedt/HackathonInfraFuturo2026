@@ -14,14 +14,14 @@ const OTRO = { canal: "whatsapp", sujeto: "agricultor-2" };
 const oferta = (comprador, precio, extra = {}) => ({ herramienta: "guardar_oferta", args: { oferta: { comprador, precio: { valor: precio, certeza: "informado" }, unidad: "kilo", ...extra } } });
 const plan = (pasos, extra = {}) => ({ intencion: "registrar", pasos, ...extra });
 
-function armar({ planes = () => plan([]), sintesis, ahora, consentido = true, servicio, transcribir, leerImagen } = {}) {
+function armar({ planes = () => plan([]), sintesis, ahora, consentido = true, servicio, transcribir, leerImagen, registrarEvidencia } = {}) {
   const svc = servicio ?? crearServicioFalso({ ahora: ahora ? () => ahora().getTime() : undefined });
   const canal = crearPuertoFalso();
   if (consentido) canal.memorias.set(ACTOR.sujeto, { revision: 1, contexto: { consentimiento: true }, pendientes: [] });
   const ia = crearIAFalsa(planes, sintesis);
   let n = 0;
   let id = 0;
-  const deps = { canal, ia, transcribir, leerImagen, ahora, nuevoId: () => `id-${++id}-xxxxxxxx` };
+  const deps = { canal, ia, transcribir, leerImagen, registrarEvidencia, ahora, nuevoId: () => `id-${++id}-xxxxxxxx` };
   const hablar = async (texto, extra = {}, actor = ACTOR) => {
     const r = await procesarTurnoV2({ eventoId: `ev-${++n}`, texto, ...extra }, actor, svc, deps);
     return { ...r, texto: r.respuestas.map((x) => x.texto).join("\n"), voz: r.respuestas.map((x) => x.voz).join(" ") };
@@ -44,6 +44,26 @@ test("sin consentimiento no se transcribe el audio, no se llama a la IA y se pid
   assert.equal(t.memoria().contexto.consentimiento, true);
   await t.hablar(undefined, { audio: { base64: "AAAA", mimeType: "audio/ogg" } });
   assert.equal(transcripciones, 1);
+});
+
+test("avisa de un archivo no admitido sin descargar ni pedir lectura a la IA", async () => {
+  const t = armar();
+  t.deps.descargar = async () => assert.fail("no debe descargar el archivo");
+  const respuesta = await t.hablar(undefined, { archivoNoCompatible: true });
+  assert.match(respuesta.texto, /mándame una foto/);
+  assert.equal(t.ia.llamadas.planificar.length, 0);
+});
+
+test("un fallo de IA permite aviso solo si la base confirmó el cierre sin salida", async () => {
+  const t = armar({ planes: () => { throw new Error("sin servicio"); } });
+  const confirmado = await t.hablar("compara");
+  assert.equal(confirmado.estado, "error");
+  assert.equal(confirmado.errorConfirmado, true);
+  assert.match(confirmado.texto, /no sé si alcancé a guardar/);
+  t.canal.finalizarTurno = async () => { throw new Error("sin confirmación del cierre"); };
+  const ambiguo = await t.hablar("compara");
+  assert.equal(ambiguo.estado, "error");
+  assert.equal(ambiguo.errorConfirmado, undefined);
 });
 
 test("audio natural: crea el trato y la oferta con datos parciales, sin inventar kilos ni rechazo", async () => {
@@ -211,7 +231,10 @@ test("cambiar de foco por el nombre del comprador", async () => {
 
 test("foto de otro trato: no se pega al trato activo, se pregunta primero", async () => {
   const lectura = { tipo: "liquidacion", comprador: "Agro Sur", kgRecibidos: 1000, lineas: [{ concepto: "Fruta", monto: 500000 }, { concepto: "Flete", monto: -30000 }], totalLiquidado: 470000 };
-  const t = armar({ leerImagen: async () => lectura, planes: (x) => (x.includes("uno") ? plan([{ herramienta: "crear_caso", args: { producto: "papas" } }, oferta("Agro Sur", 500)]) : plan([{ herramienta: "crear_caso", args: { producto: "nueces" } }, oferta("Frutas Norte", 900)])) });
+  const evidencia = { id: "foto-verificada", hash: "ab".repeat(32), tipo: "foto", creadoEn: "2026-12-06T00:00:00Z" };
+  const t = armar({ leerImagen: async () => lectura, registrarEvidencia: async () => evidencia,
+    planes: (x) => (x.includes("uno") ? plan([{ herramienta: "crear_caso", args: { producto: "papas" } }, oferta("Agro Sur", 500)])
+      : plan([{ herramienta: "crear_caso", args: { producto: "nueces" } }, oferta("Frutas Norte", 900)])) });
   await t.hablar("uno");
   await t.hablar("dos"); // el foco queda en Frutas Norte
   const antes = mutaciones(t.svc).length;
@@ -219,10 +242,16 @@ test("foto de otro trato: no se pega al trato activo, se pregunta primero", asyn
   assert.match(r.texto, /parece del trato con Agro Sur, pero estamos hablando de nueces/);
   assert.equal(mutaciones(t.svc).length, antes, "no se adjuntó nada todavía");
   const si = await t.hablar("sí");
-  assert.match(si.texto, /Anoté la liquidación/);
-  assert.match(si.texto, /Flete: \$30\.000 \(a tu contra\)/);
+  assert.match(si.texto, /Reenvíame la foto/);
+  const foto = await t.hablar(undefined, { imagen: { base64: "AAAA", mimeType: "image/jpeg" } });
+  assert.match(foto.texto, /Responde sí o no/);
+  const revisar = await t.hablar("sí");
+  assert.match(revisar.texto, /Leí esta liquidación.*\$470\.000/);
+  assert.match(revisar.texto, /Flete/);
+  const confirmada = await t.hablar("sí");
+  assert.match(confirmada.texto, /Guardé la liquidación/);
   const casos = [...t.svc.almacen.get(ACTOR.sujeto).casos.values()];
-  assert.equal(casos.find((c) => c.producto === "papas").liquidaciones[0].confirmada, false);
+  assert.equal(casos.find((c) => c.producto === "papas").liquidaciones[0].confirmada, true);
   assert.equal(casos.find((c) => c.producto === "nueces").liquidaciones.length, 0);
   assert.equal(casos.find((c) => c.producto === "papas").pagos.length, 0, "el total de la foto no es un pago recibido");
 });
@@ -234,16 +263,23 @@ test("foto ilegible: pide otra y no guarda", async () => {
   assert.equal(mutaciones(t.svc).length, 0);
 });
 
-test("recordatorio y revocación: se apagan los recordatorios, se quita el permiso y no se borra nada", async () => {
+test("desactivar un recordatorio pide confirmación y revocar en el simulador quita el permiso local", async () => {
   const t = armar({ planes: (x) => (x.includes("avísame") ? plan([{ herramienta: "recordatorio", args: { fecha: "2026-12-20", activo: true } }]) : plan([{ herramienta: "crear_caso", args: { producto: "nueces" } }])) });
   await t.hablar("registro");
   const r1 = await t.hablar("avísame el 20 de diciembre");
   assert.match(r1.texto, /te aviso el 2026-12-20/);
   const caso = () => [...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0];
   assert.equal(caso().recordatorio.activo, true);
+  const apagar = await t.hablar("apaga los recordatorios");
+  assert.match(apagar.texto, /Responde sí o no/);
+  assert.equal(caso().recordatorio.activo, true);
+  const token = t.memoria().pendientes[0].token;
+  await t.hablar("sí");
+  assert.equal(caso().recordatorio.activo, false);
+  const confirmacion = t.svc.llamadas.find(l => l.tipo === "confirmar");
+  assert.doesNotMatch(confirmacion?.idempotencia ?? "", new RegExp(token));
   const r2 = await t.hablar("ya no quiero que guarden mis datos");
-  assert.match(r2.texto, /apagué 1 recordatorio/);
-  assert.match(r2.texto, /No borré lo que ya está guardado/);
+  assert.match(r2.texto, /Tus tratos anteriores siguen guardados/);
   assert.equal(caso().recordatorio.activo, false);
   assert.equal(t.memoria().contexto.consentimiento, false);
   assert.equal(t.svc.llamadas.some((l) => l.cambio === "archivar"), false);
@@ -251,6 +287,20 @@ test("recordatorio y revocación: se apagan los recordatorios, se quita el permi
   const r3 = await t.hablar("hola");
   assert.match(r3.texto, /¿Aceptas\?/);
   assert.equal(t.ia.llamadas.planificar.length, llamadasIA, "sin permiso no se llama a la IA");
+});
+
+test("revocación del WhatsApp real consulta el puerto autorizado antes de afirmarla", async () => {
+  const t = armar();
+  let llamadas = 0;
+  t.deps.consentimientoVerificado = true;
+  t.deps.revocar = async () => ++llamadas === 2;
+  const fallida = await t.hablar("retiro mi consentimiento");
+  assert.match(fallida.texto, /No pude retirar el permiso/);
+  assert.equal(fallida.revocacionConfirmada, undefined);
+  const confirmada = await t.hablar("retiro mi consentimiento");
+  assert.match(confirmada.texto, /Retiré tu permiso/);
+  assert.equal(confirmada.revocacionConfirmada, true);
+  assert.equal(t.svc.llamadas.length, 0);
 });
 
 test("preferencia de texto: sin audio en las respuestas", async () => {

@@ -5,11 +5,17 @@
 //   firma → reservar el evento → consentimiento → (comandos) → descargar/transcribir → bot → guardar turno → enviar.
 // Un evento solo queda "procesado" al terminar; si falla antes de dejar efectos se reintenta una vez y, si sigue
 // fallando, se avisa a la persona y el evento queda en "error" para que otra entrega pueda repetirlo.
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { emitirAccesoPanel, pideAccesoHistorial, solicitudHistorial } from "@/lib/canal/acceso-panel";
-import { enlaceComprobante } from "@/lib/canal/expediente";
+import { enlaceComprobante, origenPublicoAcordao } from "@/lib/canal/expediente";
+import type { Actor, Json } from "@/lib/comercial/contrato";
+import {
+  activarWhatsAppNuevo, consultarElegibilidadWhatsApp, reactivarConsentimientoWhatsAppLegado,
+  retirarConsentimientoWhatsApp, retiroWhatsAppLegadoDisponible,
+} from "@/lib/db/comercial/elegibilidad";
+import { atenderTurnoVonageV2, canalVonageV2, corteWhatsAppActivo, despacharSalidasVonage, whatsappV2Operativo } from "@/lib/canal/vonage-v2";
 import type { Mensaje } from "@/lib/db/tipos";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
@@ -132,6 +138,98 @@ No lo compartas.`
 
 type EventoVonage = { message_uuid: string; from: string; to: string; message_type: string; text?: unknown; image?: { url?: unknown; caption?: unknown }; audio?: { url?: unknown } };
 
+function contenidoSalida(valor: Json) {
+  return valor && typeof valor === "object" && !Array.isArray(valor) ? valor : {};
+}
+
+async function despacharV2(actor: Actor, desde: string, origen: string) {
+  await despacharSalidasVonage(actor, async (telefono, valor, referencia) => {
+    const r = contenidoSalida(valor);
+    const base = { channel: "whatsapp", from: desde, to: telefono.replace(/^\+/, ""), client_ref: referencia };
+    let texto: string;
+    let privado = false;
+    if (r.tipo === "enviar_enlace_panel" || r.tipo === "enviar_comprobante") {
+      const acceso = await emitirAccesoPanel(telefono);
+      const portal = origenPublicoAcordao();
+      if (!acceso || !portal) {
+        texto = "No pude generar un enlace privado. Vuelve a pedírmelo en un momento.";
+      } else if (r.tipo === "enviar_comprobante" && typeof r.casoId === "string") {
+        const documento = new URL("/api/comercial/documento", portal);
+        documento.searchParams.set("tipo", "pdf");
+        documento.searchParams.set("casoId", r.casoId);
+        texto = `Primero abre tu historial con este enlace personal:\n${acceso}\nLuego descarga tu comprobante:\n${documento.href}\nNo compartas el enlace de acceso.`;
+        privado = true;
+      } else {
+        texto = `Abre tu historial con este enlace personal:\n${acceso}\nNo lo compartas.`;
+        privado = true;
+      }
+    } else {
+      if ((r.tipo !== "texto" && r.tipo !== "botones" && r.tipo !== "aviso") || typeof r.texto !== "string") return { estado: "revisar" };
+      texto = r.texto;
+      if (r.tipo === "botones" && Array.isArray(r.botones) && r.botones.every(b => typeof b === "string")) {
+        texto += "\n\nResponde: " + r.botones.join(" / ");
+      }
+    }
+    const cuerpo = privado ? { ...base, message_type: "custom", custom: { type: "text", text: { body: texto, preview_url: false } } }
+      : { ...base, message_type: "text", text: texto };
+    const respuesta = await fetch(API, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+    if (respuesta.status === 429) return { estado: "reintentar" };
+    if (!respuesta.ok) return { estado: "revisar" };
+    const leida = await respuesta.json() as { message_uuid?: unknown };
+    if (typeof leida.message_uuid !== "string" || !leida.message_uuid) return { estado: "revisar" };
+    return { estado: "aceptado", proveedorId: leida.message_uuid };
+  }, async (telefono, valor) => {
+    const r = contenidoSalida(valor);
+    if (typeof r.voz === "string" && r.voz && await consultarElegibilidadWhatsApp(telefono).then(c => c.estado === "v2")) {
+      await enviarVoz(telefono.replace(/^\+/, ""), desde, r.voz, origen);
+    }
+  });
+}
+
+const aceptarV2 = (texto: string) => /^acepto usar acordao$/i.test(texto.trim().replace(/[.!]$/, ""));
+const avisoPermisoV2 = "Soy Acordao. Para revisar tus tratos necesito permiso para usar y guardar lo que me mandes. Si aceptas, escribe ACEPTO USAR ACORDAO. Después puedes volver a mandar el mensaje, audio o foto.";
+
+async function atenderV2(m: EventoVonage, actor: Actor, turnoId: string, origen: string) {
+  const desde = /^\+?[1-9]\d{7,14}$/.test(m.to) ? m.to.replace(/^\+/, "") : null;
+  if (!desde) return;
+  const media = m.message_type === "audio" ? "audio" : m.message_type === "image" ? "imagen" : undefined;
+  const url = m.message_type === "audio" ? m.audio?.url : m.image?.url;
+  const input = {
+    eventoId: turnoId, texto: m.message_type === "text" ? String(m.text ?? "").trim() : undefined, tipoMedio: media,
+    archivoNoCompatible: m.message_type !== "text" && !media,
+  } as const;
+  const descargar = media ? async () => {
+    if (typeof url !== "string") throw new Error("Falta el adjunto.");
+    return descargarMedio(url, media === "imagen" ? "image" : "audio", auth);
+  } : undefined;
+  const ejecutar = () => atenderTurnoVonageV2({ ...actor }, { ...input }, descargar, () => retirarConsentimientoWhatsApp(m.from));
+  let r = await ejecutar();
+  if (r.estado === "error") {
+    await esperar(1500);
+    r = await ejecutar();
+  }
+  if (r.revocacionConfirmada) {
+    for (const salida of r.respuestas) await enviar(m.from, desde, salida, origen);
+    return;
+  }
+  if (r.errorConfirmado) {
+    // Solo si la base cerró el turno como error y no se pudo confirmar una salida.
+    // El aviso se reserva aparte y no se repite si el proveedor reentrega el evento.
+    const avisoId = `${turnoId}:aviso`;
+    const aviso = await puertoEventos().reservar(avisoId);
+    if (aviso.estado === "reservado") {
+      try {
+        for (const salida of r.respuestas) await enviar(m.from, desde, salida, origen);
+      } finally {
+        await puertoEventos().finalizar(avisoId, aviso.lease, "procesado");
+      }
+    }
+    return;
+  }
+  if (r.estado !== "ocupado" && whatsappV2Operativo()) await despacharV2(actor, desde, origen);
+}
+
 const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 // Guarda el turno solo si la persona tiene consentimiento activo. `salidas` ya incluye lo que se le va a decir.
@@ -216,8 +314,15 @@ async function atenderEvento(m: EventoVonage, origen: string, turnoId: string, u
     const r = cmd && (await ejecutarComandoCanal(m.from, cmd, antes, canal));
     if (!r) return false;
     const salida: Respuesta = { tipo: "texto", texto: r.texto };
-    if (antes.consentimiento) await guardarTurno(m, turnoId, tipo === "audio" ? t : cuerpo || null, {}, comoSalidas([salida]));
-    await r.despues?.();
+    if (antes.consentimiento) await guardarTurno(m, turnoId, tipo === "audio" ? t : cuerpo || null, {},
+      cmd?.tipo === "revocar" ? [] : comoSalidas([salida]));
+    try {
+      await r.despues?.();
+    } catch (e) {
+      logCanal("comando_fallido", { usuario: m.from, causa: e });
+      await enviarRespuestas(m, turnoId, [{ tipo: "texto", texto: "No pude confirmar el retiro del permiso. Inténtalo de nuevo." }], origen);
+      return true;
+    }
     await enviarRespuestas(m, turnoId, [salida], origen);
     return true;
   };
@@ -349,6 +454,9 @@ export async function POST(request: Request) {
     const estado = estadoDesdeVonage(m.status);
     if (estado === "rechazada") logCanal("proveedor_rechazo_envio");
     if (estado && estado !== "aceptada") after(() => marcarEnvioPorUuid(m.message_uuid, estado).catch(() => logCanal("estado_no_registrado")));
+    if (corteWhatsAppActivo() && (estado === "entregada" || estado === "leida")) {
+      after(() => canalVonageV2.marcarSalidaEntregada(m.message_uuid).catch(() => logCanal("estado_no_registrado")));
+    }
     const r = respaldos.get(m.message_uuid);
     if (r && estado === "rechazada") {
       respaldos.delete(m.message_uuid);
@@ -361,19 +469,86 @@ export async function POST(request: Request) {
   // Vonage reintenta si no recibe 200 a tiempo: el mismo message_uuid se procesa una sola vez.
   if (!m.message_uuid) return new Response("ok");
   const turnoId = `vonage:${m.message_uuid}`;
-  const reserva = await puertoEventos().reservar(turnoId);
-  if (reserva.estado !== "reservado") return new Response("ok");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const origen = `${request.headers.get("x-forwarded-proto") ?? "https"}://${host}`;
+  let entradaV2: { aviso: string } | { accion: "activar" | "retirar" | "reactivar_legado" } | undefined;
+  try {
+    if (corteWhatsAppActivo() || await retiroWhatsAppLegadoDisponible()) {
+      const corte = await consultarElegibilidadWhatsApp(m.from);
+      if (corte.estado === "v2" && whatsappV2Operativo()) {
+        after(() => atenderV2(m as EventoVonage, corte.actor, turnoId, origen).catch(e => logCanal("evento_fallido", { causa: e })));
+        return new Response("ok");
+      }
+      const texto = m.message_type === "text" ? String(m.text ?? "").trim() : "";
+      if (corte.estado === "pausado" && corte.motivo !== "identidad_ambigua" && interpretarComandoCanal(texto)?.tipo === "revocar") {
+        entradaV2 = { accion: "retirar" };
+      } else if ((corte.estado === "pausado" && corte.motivo === "sin_consentimiento") || (corte.estado === "v1" && corte.nuevo)) {
+        if (corte.estado === "pausado" && corte.legacy && aceptarV2(texto)) entradaV2 = { accion: "reactivar_legado" };
+        else entradaV2 = aceptarV2(texto) && whatsappV2Operativo() ? { accion: "activar" } : { aviso: avisoPermisoV2 };
+      } else if (corte.estado !== "v1") {
+        entradaV2 = { aviso: "Ahora no puedo acceder a tus tratos. Intenta más tarde." };
+      }
+    }
+  } catch {
+    logCanal("estado_no_disponible");
+    return new Response("servicio no disponible", { status: 503 });
+  }
+
+  const reserva = await puertoEventos().reservar(turnoId);
+  if (reserva.estado !== "reservado") return new Response("ok");
 
   after(async () => {
-    await procesarEventoReservado(turnoId, reserva.lease, (ultimo) => atenderEvento(m as EventoVonage, origen, turnoId, ultimo))
+    await procesarEventoReservado(turnoId, reserva.lease, async (ultimo) => {
+      if (!entradaV2) return atenderEvento(m as EventoVonage, origen, turnoId, ultimo);
+      let texto: string;
+      if ("aviso" in entradaV2) {
+        texto = entradaV2.aviso;
+      } else {
+        if (entradaV2.accion === "retirar") {
+          texto = await retirarConsentimientoWhatsApp(m.from)
+            ? "Retiré tu permiso y desactivé los recordatorios pendientes."
+            : "No pude confirmar un retiro de permiso para este número.";
+        } else if (entradaV2.accion === "reactivar_legado") {
+          texto = await reactivarConsentimientoWhatsAppLegado(m.from)
+            ? "Quedó anotado tu permiso. Ahora puedes mandarme tu mensaje, audio o foto."
+            : "No pude anotar tu permiso. Intenta más tarde.";
+        } else {
+          const alta = await activarWhatsAppNuevo(m.from);
+          texto = alta.estado === "v2" ? "Quedó anotado tu permiso. Ahora puedes mandarme tu mensaje, audio o foto."
+            : "No pude anotar tu permiso. Intenta más tarde.";
+        }
+      }
+      await enviar(m.from, m.to, { tipo: "texto", texto }, origen);
+      return "procesado";
+    })
       .catch((e) => logCanal("evento_fallido", { usuario: m.from, causa: e }));
   });
   return new Response("ok");
 }
 
 // Vonage solo usa POST; se deja el GET para comprobar que la ruta responde.
-export async function GET() {
+export async function GET(request?: Request) {
+  if (request && new URL(request.url).searchParams.get("tarea") === "salidas-v2") {
+    const esperado = Buffer.from("Bearer " + (process.env.CRON_SECRET ?? ""));
+    const recibido = Buffer.from(request.headers.get("authorization") ?? "");
+    if (!process.env.CRON_SECRET || esperado.length !== recibido.length || !timingSafeEqual(recibido, esperado)) {
+      return new Response("sin autorización", { status: 401, headers: { "Cache-Control": "no-store" } });
+    }
+    const desde = process.env.VONAGE_WHATSAPP_FROM?.trim().replace(/^\+/, "");
+    const origen = origenPublicoAcordao()?.origin;
+    if (!desde || !/^\d{8,15}$/.test(desde) || !origen ||
+        !process.env.VONAGE_API_KEY || !process.env.VONAGE_API_SECRET || !whatsappV2Operativo()) {
+      return new Response("servicio no disponible", { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    try {
+      const pendientes = await canalVonageV2.listarSalidasPendientes();
+      const resultados = await Promise.allSettled(pendientes.slice(0, 5).map(({ sujeto }) =>
+        despacharV2({ sujeto, canal: "whatsapp" }, desde, origen)));
+      const completo = resultados.every(resultado => resultado.status === "fulfilled");
+      return new Response(completo ? "ok" : "error de despacho", { status: completo ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return new Response("servicio no disponible", { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+  }
   return new Response("ok");
 }

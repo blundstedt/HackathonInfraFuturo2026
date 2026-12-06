@@ -107,12 +107,15 @@ test("cebolla: foto de la liquidación, cobro de embalaje de $86.400 y reclamo",
   assert.match(await enviar("¿cuánto me pagaron este mes?"), /\$2\.851\.200 en 1 venta/);
 });
 
-test("cebolla: si el embalaje estaba acordado, todo cuadra", TIEMPO, async () => {
+test("cebolla: si el embalaje estaba acordado, queda pendiente verificar comprador y flete", TIEMPO, async () => {
   const enviar = chat();
   await hastaTrato(enviar);
   await enviar(await foto());
   await enviar({ boton: "Sí" });
-  assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato\. La liquidación indica \$2\.851\.200/);
+  const revision = await enviar({ boton: "Sí" });
+  assert.match(revision, /No encontré cobros de más/);
+  assert.match(revision, /Falta un RUT válido/);
+  assert.match(revision, /Falta confirmar si el flete/);
 });
 
 test("foto antes de tener trato: pide primero las ofertas", TIEMPO, async () => {

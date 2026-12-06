@@ -9,6 +9,7 @@
 // guardarMemoria): `puertoDesdeCanal` lo adapta sin importar el contrato (aún no está en esta rama).
 import { guardarConversacion, obtenerConversacion, type Conversacion } from "@/lib/db";
 import { fijarRecordatorios, quitarConfianza } from "../db/confianza.ts";
+import { retirarConsentimientoWhatsApp, retiroWhatsAppLegadoDisponible } from "../db/comercial/elegibilidad.ts";
 import { normalizar } from "./intencion.ts";
 import { seguimientoDe } from "./seguimiento.ts";
 
@@ -60,6 +61,10 @@ export const puertoConsentimientoV1: PuertoConsentimiento = {
     await guardarConversacion(c);
   },
   async revocar(telefono) {
+    if (await retiroWhatsAppLegadoDisponible()) {
+      if (!await retirarConsentimientoWhatsApp(telefono)) throw new Error("No se confirmó el retiro de consentimiento.");
+      return;
+    }
     const c = (await obtenerConversacion(telefono)) as ConCanal;
     const s = seguimientoDe(c);
     c.consentimiento = false;
@@ -133,7 +138,7 @@ export const textoReenvio = (medio: TipoMedio) =>
 
 export const textoRevocado =
   "Listo, quité tu autorización. No te voy a mandar recordatorios ni le voy a avisar a nadie. " +
-  "Lo que ya anotamos de tus tratos queda guardado como respaldo y no lo borré. Si quieres volver, escríbeme y acepta de nuevo.";
+  "Tus tratos anteriores siguen guardados. Si quieres volver, escríbeme y sigue el aviso de consentimiento.";
 
 export const textoNoHayConsentimiento = "No tengo tu autorización activa, así que no estoy guardando nada tuyo. Si quieres usarme, escríbeme y acepta el aviso.";
 

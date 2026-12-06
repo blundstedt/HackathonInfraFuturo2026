@@ -118,7 +118,8 @@ test("la liquidación indica un total: no se presenta como plata recibida", TIEM
   try {
     const enviar = await conTratoYLectura([ABONO, { concepto: "Embalaje", monto: -86400 }]);
     await enviar({ boton: "Sí" });
-    await enviar({ boton: "Sí" }); // estaba acordado
+    await enviar({ boton: "No" }); // el cobro no estaba acordado
+    await enviar({ boton: "No" }); // no prepara reclamo
     const historial = await enviar("¿cuánto me pagaron este mes?");
     assert.doesNotMatch(historial, /te pagaron/i);
     assert.match(historial, /no sé si ya te llegó/);
@@ -174,7 +175,7 @@ test("abono mixto: el abono menor al trato entra al reclamo junto con el cargo",
     const enviar = await conTratoYLectura([{ ...ABONO, monto: 2900000 }, { concepto: "Embalaje", monto: -86400 }]);
     await enviar({ boton: "Sí" });
     const revision = await enviar({ boton: "No" });
-    assert.match(revision, /Antes de descuentos, el trato da \$2\.937\.600 y los abonos de la liquidación suman \$2\.900\.000/);
+    assert.match(revision, /Antes de descuentos, el trato da \$2\.937\.600 y los abonos por venta suman \$2\.900\.000/);
     const reclamo = await enviar({ boton: "Sí" });
     assert.match(reclamo, /Embalaje/);
     assert.match(reclamo, /Abonos por la venta: según el trato correspondían \$2\.937\.600 y la liquidación indica \$2\.900\.000, \$37\.600 menos/);

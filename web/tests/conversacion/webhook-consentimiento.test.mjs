@@ -25,12 +25,15 @@ const enviados = []; // lo que el bot mandó a la API de mensajes de Vonage
 const descargas = []; // descargas de audios y fotos entrantes
 const rechazar = new Set(); // teléfonos a los que Vonage rechaza el envío
 const objetos = new Map();
+let rpcV2;
 const logs = []; // todo lo que el código escribió en consola
 for (const nivel of ["error", "warn", "log", "info"]) console[nivel] = (...a) => { logs.push(a.map(String).join(" ")); };
 
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
   if (u.origin === SUPABASE_URL) {
+    const respuestaV2 = rpcV2?.(u.pathname, init.body ? JSON.parse(init.body) : Object.fromEntries(u.searchParams));
+    if (respuestaV2) return respuestaV2;
     if (u.pathname === "/storage/v1/bucket/medios") return Response.json({ public: false });
     if (u.pathname.startsWith("/storage/v1/object/medios/")) {
       objetos.set(u.pathname, Buffer.from(init.body));
@@ -62,7 +65,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 register("./cargador.mjs", import.meta.url);
 register("./cargador-rutas.mjs", import.meta.url);
-const { POST } = await import("../../app/api/vonage/route.ts");
+const { POST, GET } = await import("../../app/api/vonage/route.ts");
 const { POST: postTwilio } = await import("../../app/api/twilio/route.ts");
 const { dependenciasAudio, transcribirConConsentimiento } = await import("../../lib/canal/audio-entrante.ts");
 const { configEventos } = await import("../../lib/canal/eventos-webhook.ts");
@@ -113,6 +116,12 @@ const mensajesDe = (telefono) => {
   const id = ficha(telefono)?.id;
   return db.tabla("mensajes").filter((f) => f.agricultor_id === id);
 };
+
+test("el trabajador de salidas rechaza solicitudes sin credencial", async () => {
+  const respuesta = await GET(new Request("https://acordao.test/api/vonage?tarea=salidas-v2"));
+  assert.equal(respuesta.status, 401);
+  assert.equal(respuesta.headers.get("cache-control"), "no-store");
+});
 
 test("un audio sin consentimiento no se descarga, no se transcribe ni se guarda, y se pide el permiso y el reenvío", { timeout: 30_000 }, async () => {
   const T = "56900000101";
@@ -360,4 +369,136 @@ test("logCanal redacta la causa y solo identifica con un seudónimo", async () =
   assert.match(linea, /^\[canal\] prueba u=[0-9a-f]{8} causa=/);
   assert.doesNotMatch(linea, /56900000199|0199|https?:|token=abc|zzzz/);
   assert.match(linea, /status=502/);
+});
+
+test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su memoria", async t => {
+  const A = "56900000901";
+  const B = "56900000902";
+  const revocado = "56900000903";
+  const nuevo = "56900000904";
+  const sujeto = "91422025-4b6f-4e01-bb0e-c3568e490123";
+  const reserva = "3f08a757-d2fa-4213-b236-c3568e490123";
+  const anterior = Object.fromEntries(["COMERCIAL_V2", "AGENTE_V2", "PRIVACIDAD_V1_REQUERIDA"].map(k => [k, process.env[k]]));
+  t.after(() => {
+    rpcV2 = undefined;
+    for (const [clave, valor] of Object.entries(anterior)) {
+      if (valor === undefined) delete process.env[clave];
+      else process.env[clave] = valor;
+    }
+  });
+  process.env.COMERCIAL_V2 = "1";
+  process.env.PRIVACIDAD_V1_REQUERIDA = "1";
+  delete process.env.AGENTE_V2;
+  sembrar(B);
+  const registradas = new Set();
+  let ultimaSalida = null;
+  let finalizadas = 0;
+  let resultado;
+  let altas = 0;
+  let descartadas = 0;
+  let legadoRetirado = false;
+  let legadoReactivado = false;
+  rpcV2 = (ruta, datos) => {
+    switch (ruta) {
+      case "/rest/v1/rpc/comercial_wa_elegibilidad":
+        if (datos.p_telefono === revocado) return Response.json({ estado: "pausado", motivo: "sin_consentimiento" });
+        if (datos.p_telefono === nuevo) return Response.json({ estado: "v1", nuevo: true });
+        if (datos.p_telefono === B && legadoRetirado) return Response.json({ estado: "pausado", motivo: "sin_consentimiento", legacy: true });
+        return Response.json(datos.p_telefono === A ? { estado: "v2", sujeto } : { estado: "v1" });
+      case "/rest/v1/rpc/comercial_wa_retiro_capacidad":
+        return Response.json([{ version: 1 }]);
+      case "/rest/v1/rpc/privacidad_v1_capacidad":
+        return Response.json([{ version: 1 }]);
+      case "/rest/v1/rpc/privacidad_v1_leer":
+        assert.equal(datos.p_telefono, B);
+        return Response.json({ bloqueada: false, retirada: false, generacion: null, estado: conversacion(B) });
+      case "/rest/v1/rpc/privacidad_v1_guardar":
+        assert.equal(datos.p_telefono, B);
+        db.tabla("bot_conversaciones").find(f => f.telefono === B).estado = datos.p_estado;
+        return Response.json("ok");
+      case "/rest/v1/rpc/canal_v2_reservar":
+        assert.equal(datos.p_sujeto, sujeto);
+        assert.equal(datos.p_ambito, "real");
+        if (registradas.has(datos.p_evento)) return Response.json({ estado: "duplicado" });
+        registradas.add(datos.p_evento);
+        return Response.json({ estado: "reservado", lease: reserva });
+      case "/rest/v1/rpc/canal_v2_leer":
+        return Response.json({ revision: 0, contexto: {}, pendientes: [] });
+      case "/rest/v1/rpc/canal_v2_finalizar":
+        assert.equal(datos.p_lease, reserva);
+        assert.equal(datos.p_revision, 0);
+        assert.equal(datos.p_memoria.contexto.voz, "texto");
+        finalizadas++;
+        ultimaSalida = datos.p_salidas[0];
+        return Response.json("ok");
+      case "/rest/v1/rpc/canal_v2_reservar_salida":
+        if (!ultimaSalida) return Response.json(null);
+        return Response.json({ id: "outbox-1", lease: reserva, contenido: ultimaSalida, telefono: A });
+      case "/rest/v1/rpc/canal_v2_resultado_salida":
+        resultado = datos;
+        ultimaSalida = null;
+        return Response.json(true);
+      case "/rest/v1/rpc/comercial_wa_activar":
+        assert.equal(datos.p_telefono, nuevo);
+        altas++;
+        return Response.json({ estado: "v2", sujeto });
+      case "/rest/v1/rpc/comercial_wa_retirar":
+        descartadas++;
+        if (datos.p_telefono === B) {
+          legadoRetirado = true;
+          ficha(B).consentimiento_at = null;
+          db.tabla("bot_conversaciones").find(f => f.telefono === B).estado = { telefono: B, estado: "consentir", ofertas: [], historial: [] };
+        }
+        return Response.json(true);
+      case "/rest/v1/rpc/comercial_wa_reaceptar_legacy":
+        assert.equal(datos.p_telefono, B);
+        legadoRetirado = false;
+        legadoReactivado = true;
+        ficha(B).consentimiento_at = "2026-12-06T10:00:00Z";
+        return Response.json(true);
+      default:
+        return undefined;
+    }
+  };
+  const inicial = descargas.length;
+  const audios = stt.llamadas;
+  assert.match(dicho(await decir(audio(revocado, "v2-revocado")), revocado), /ACEPTO USAR ACORDAO/);
+  assert.match(dicho(await decir(audio(nuevo, "v2-nuevo-audio")), nuevo), /ACEPTO USAR ACORDAO/);
+  assert.equal(descargas.length, inicial);
+  assert.equal(stt.llamadas, audios);
+  await decir(texto(nuevo, "v2-ambiguo", "sí"));
+  assert.equal(altas, 0, "un sí genérico no activa un titular nuevo");
+  assert.match(dicho(await decir(texto(nuevo, "v2-alta", "ACEPTO USAR ACORDAO")), nuevo), /Quedó anotado tu permiso/);
+  assert.equal(altas, 1);
+
+  stt.siguiente = async () => "solo texto por favor";
+  const audioV2 = audio(A, "v2-audio-firmado");
+  assert.match(dicho(await decir(audioV2), A), /solo por escrito/);
+  assert.equal(descargas.length, inicial + 1);
+  assert.equal(finalizadas, 1);
+  assert.equal(resultado.p_estado, "aceptado");
+  assert.equal(resultado.p_id, "outbox-1");
+  assert.equal(conversacion(A), undefined, "un V2 no escribe la memoria V1");
+  await decir(audioV2);
+  assert.equal(descargas.length, inicial + 1, "la reserva del turno evita descargar un duplicado");
+
+  assert.match(dicho(await decir(texto(B, "v2-sigue-v1", "respóndeme por escrito")), B), /solo por escrito/);
+  assert.equal(conversacion(B).canal.preferencia, "texto");
+  process.env.AGENTE_V2 = "0";
+  assert.match(dicho(await decir(audio(A, "v2-pausa")), A), /no puedo acceder a tus tratos/);
+  assert.equal(descargas.length, inicial + 1);
+  assert.equal(conversacion(A), undefined);
+  await decir(texto(A, "v2-retiro-pausa", "retirar mi consentimiento"));
+  assert.equal(descartadas, 1);
+  assert.equal(finalizadas, 1);
+  delete process.env.COMERCIAL_V2;
+  assert.match(dicho(await decir(texto(B, "v1-retiro-real", "retirar mi consentimiento")), B), /quité tu autorización/);
+  assert.equal(legadoRetirado, true);
+  assert.equal(conversacion(B).consentimiento, undefined);
+  assert.match(dicho(await decir(audio(B, "v1-retiro-real-audio")), B), /ACEPTO USAR ACORDAO/);
+  assert.equal(descargas.length, inicial + 1);
+  await decir(texto(B, "v1-no-renovado", "sí"));
+  assert.equal(legadoReactivado, false);
+  assert.match(dicho(await decir(texto(B, "v1-reacepta-por-canal", "ACEPTO USAR ACORDAO")), B), /Quedó anotado tu permiso/);
+  assert.equal(legadoReactivado, true);
 });

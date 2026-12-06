@@ -332,7 +332,7 @@ test("corregir una venta sin casoId conserva el total y las demás ventas iguale
       await procesarMensaje({ telefono: TELEFONO, texto: "nada" });
 
       const resumen = await procesarMensaje({ telefono: TELEFONO, texto: "cuánto me pagaron" });
-      assert.ok(dicho(resumen).includes(`pagaron $${total} en ${registros} venta(s)`), dicho(resumen));
+      assert.ok(dicho(resumen).includes(`liquidaciones que revisé suman $${total} en ${registros} venta(s)`), dicho(resumen));
       assert.equal(conv().historial.filter((fila) => !fila.casoId).length, registros - 1);
     }
   }

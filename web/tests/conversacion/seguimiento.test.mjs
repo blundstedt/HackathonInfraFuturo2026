@@ -117,14 +117,14 @@ test("confianza: con la autorización, el hallazgo de la liquidación también l
   assert.equal(enviar.copias[1].telefono, "56987654321");
 });
 
-test("confianza: si la liquidación cuadra, la copia dice que cuadra", TIEMPO, async () => {
+test("confianza: una revisión incompleta no se reenvía como conciliada", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   await cierraCebolla(enviar);
   await autorizaConfianza(enviar);
   await enviar(await foto());
   await enviar({ boton: "Sí" });
-  assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato/);
-  assert.match(enviar.copias.at(-1).texto, /La liquidación de Valle Sur cuadra con el trato: indica \$2\.851\.200\./);
+  assert.match(await enviar({ boton: "Sí" }), /Todavía no puedo decirte que está todo revisado/);
+  assert.equal(enviar.copias.length, 1, "solo se copió el trato, no la auditoría parcial");
 });
 
 test("confianza: «quitar persona de confianza» la retira y ya no se manda nada ni se vuelve a ofrecer", TIEMPO, async () => {
@@ -293,7 +293,7 @@ test("cierre: al terminar la revisión ya no se pregunta qué piensa sembrar", T
   await enviar(await foto());
   await enviar({ boton: "Sí" });
   const cuadra = await enviar({ boton: "Sí" });
-  assert.match(cuadra, /Todo cuadra con el trato/);
+  assert.match(cuadra, /No encontré cobros de más/);
   assert.doesNotMatch(cuadra, /sembrar/);
   assert.deepEqual((await obtenerConversacion(enviar.telefono)).seguimiento.pasos, []);
 });
