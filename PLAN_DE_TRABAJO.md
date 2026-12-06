@@ -1,4 +1,4 @@
-# Plan de trabajo: Trato Justo
+# Plan de trabajo: Acordao
 
 Qué construimos: `docs/PROPUESTA.md` (el MVP son las etapas 2 "vender" y 3 "cobrar"; la etapa 1 "sembrar" es visión y **no se construye**, ver sección 2b). Riesgos: `docs/FALENCIAS.md`. Stack: `docs/STACK_Y_SPONSORS.md`. Reglas: `AGENTS.md`.
 

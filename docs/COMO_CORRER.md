@@ -1,4 +1,4 @@
-# Cómo correr Trato Justo (rama integracion/mvp-final)
+# Cómo correr Acordao (rama integracion/mvp-final)
 
 ## En local (3 comandos)
 

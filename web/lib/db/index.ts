@@ -48,7 +48,7 @@ export interface Conversacion {
 
 export const conversacionNueva = (telefono: string): Conversacion => ({ telefono, estado: "consentir", rechazoSupuesto: 0.04, ofertas: [], historial: [] });
 
-const ARCHIVO = process.env.VERCEL ? "/tmp/trato-justo-db.json" : path.join(process.cwd(), ".data", "db.json");
+const ARCHIVO = process.env.VERCEL ? "/tmp/acordao-db.json" : path.join(process.cwd(), ".data", "db.json");
 
 async function leerTodo(): Promise<Record<string, Conversacion>> {
   try {

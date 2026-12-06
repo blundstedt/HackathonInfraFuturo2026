@@ -67,7 +67,7 @@ export default function Simulador() {
       <div className="w-full max-w-md flex flex-col h-screen bg-[#efeae2]">
         <header className="bg-[#075e54] text-white px-4 py-3 flex items-center justify-between">
           <div>
-            <div className="font-semibold">Trato Justo</div>
+            <div className="font-semibold">Acordao</div>
             <div className="text-xs opacity-80">simulador de WhatsApp · don Luis</div>
           </div>
           <label className="text-xs flex items-center gap-1">

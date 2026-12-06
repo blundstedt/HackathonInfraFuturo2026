@@ -33,8 +33,8 @@ async function plantilla(nombre, types) {
   if (!r.ok) throw new Error(`Plantilla ${nombre}: ${r.status} ${await r.text()}`);
   return (await r.json()).sid;
 }
-const PLANTILLA_TEXTO = await plantilla("trato_justo_texto", { "twilio/text": { body: "{{1}}" } });
-const PLANTILLA_MEDIA = await plantilla("trato_justo_media", { "twilio/media": { body: "{{1}}", media: [`${PUBLICO.replace(/\/$/, "")}/{{2}}`] } });
+const PLANTILLA_TEXTO = await plantilla("acordao_texto", { "twilio/text": { body: "{{1}}" } });
+const PLANTILLA_MEDIA = await plantilla("acordao_media", { "twilio/media": { body: "{{1}}", media: [`${PUBLICO.replace(/\/$/, "")}/{{2}}`] } });
 
 async function enviar(to, body, media) {
   const form = new URLSearchParams({ From: SANDBOX, To: to });

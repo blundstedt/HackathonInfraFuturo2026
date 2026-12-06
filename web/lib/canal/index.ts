@@ -36,7 +36,7 @@ async function revisarComprador(nombre: string): Promise<string | null> {
 }
 
 const AVISO_CONSENTIMIENTO =
-  "Hola, soy Trato Justo. Te ayudo a elegir la mejor oferta por tu cosecha y a revisar que te paguen lo acordado. Para eso guardo los datos del trato y leo las fotos que me mandes. ¿Aceptas?";
+  "Hola, soy Acordao. Te ayudo a elegir la mejor oferta por tu cosecha y a revisar que te paguen lo acordado. Para eso guardo los datos del trato y leo las fotos que me mandes. ¿Aceptas?";
 
 // Una sola respuesta: primero la recomendación, cantidades en kilos y pesos, al final la pregunta.
 async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
