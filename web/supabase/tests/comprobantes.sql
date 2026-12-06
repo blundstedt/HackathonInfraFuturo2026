@@ -47,6 +47,13 @@ begin
   insert into public.agricultores (telefono, consentimiento_at)
   values (telefono_b, statement_timestamp()) returning id into id_agricultor_b;
 
+  insert into public.bot_conversaciones (telefono, estado)
+  select 'demo-acordao-prueba', estado from public.bot_conversaciones where telefono = telefono_a;
+  if public.expediente_resolver('demo-acordao-prueba', clave) is null
+    or public.comprobante_emitir('demo-acordao-prueba', clave, desconocido) is not null then
+    raise exception 'Las sesiones de demostración no pueden emitir comprobantes';
+  end if;
+
   id_caso := public.expediente_resolver(telefono_a, clave);
   if id_caso is null then
     raise exception 'El caso ficticio debe proyectarse desde el estado del bot';
@@ -89,9 +96,18 @@ begin
     raise exception 'Sin consentimiento no se puede emitir ni leer';
   end if;
 
-  update public.agricultores set consentimiento_at = statement_timestamp() where telefono = telefono_a;
-  update public.casos set agricultor_id = id_agricultor_b where id = id_caso;
+  update public.agricultores set consentimiento_at = statement_timestamp() + interval '1 second'
+    where telefono = telefono_a;
   if public.comprobante_leer(vigente) is not null then
+    raise exception 'Un consentimiento nuevo no reactiva comprobantes anteriores';
+  end if;
+  update public.agricultores set telefono = ltrim(telefono_a, '+') where telefono = telefono_a;
+  if public.comprobante_emitir(ltrim(telefono_a, '+'), clave, desconocido) is null then
+    raise exception 'Un número internacional sin + puede emitir para su propio caso';
+  end if;
+
+  update public.casos set agricultor_id = id_agricultor_b where id = id_caso;
+  if public.comprobante_leer(desconocido) is not null then
     raise exception 'Un comprobante emitido para otro dueño no se puede leer';
   end if;
 end;

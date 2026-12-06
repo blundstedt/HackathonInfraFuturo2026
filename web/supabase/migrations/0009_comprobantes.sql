@@ -3,6 +3,7 @@ create table public.comprobantes (
   digest bytea primary key check (octet_length(digest) = 32),
   caso_id uuid not null references public.casos(id) on delete cascade,
   agricultor_id uuid not null references public.agricultores(id) on delete cascade,
+  consentimiento_at timestamptz not null,
   expira_en timestamptz not null default (statement_timestamp() + interval '168 hours'),
   revocado_en timestamptz
 );
@@ -17,12 +18,13 @@ security definer
 set search_path = ''
 as $$
   with creado as (
-    insert into public.comprobantes (digest, caso_id, agricultor_id)
-    select decode(p_digest, 'hex'), c.id, a.id
+    insert into public.comprobantes (digest, caso_id, agricultor_id, consentimiento_at)
+    select decode(p_digest, 'hex'), c.id, a.id, a.consentimiento_at
     from public.casos c
     join public.agricultores a on a.id = c.agricultor_id
     where c.id = public.expediente_resolver(p_telefono, p_clave)
       and a.consentimiento_at is not null
+      and a.telefono ~ '^[+]?[1-9][0-9]{7,14}$'
     returning caso_id, expira_en
   )
   select jsonb_build_object('caso_id', caso_id, 'expira_en', expira_en)
@@ -43,7 +45,7 @@ as $$
   where t.digest = decode(p_digest, 'hex')
     and t.revocado_en is null
     and t.expira_en > statement_timestamp()
-    and a.consentimiento_at is not null;
+    and a.consentimiento_at = t.consentimiento_at;
 $$;
 
 create function public.comprobante_revocar(p_digest text)
