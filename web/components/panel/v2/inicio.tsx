@@ -187,7 +187,7 @@ function Lista({ filas, vacio }: { filas: Fila[]; vacio: string }) {
 
 
 function Registro({ filas, seccion }: { filas: Fila[]; seccion: Seccion }) {
-  const vacio = "No hay registros de esta sección en esta página.";
+  const vacio = "No hay registros de esta sección en esta página. Si hay una página siguiente, puedes continuar allí.";
   if (!filas.length) return <p className="comercial-sutil">{vacio}</p>;
   const conEstado = filas.some(({ etiqueta }) => !!etiqueta);
   return <>
@@ -208,38 +208,47 @@ function Registro({ filas, seccion }: { filas: Fila[]; seccion: Seccion }) {
   </>;
 }
 
-type ResumenPagina = { datos: Dict; tratos: number };
+type ResumenPagina = { datos: Dict };
 
-function Metricas({ resumen: { datos, tratos }, periodo, simple }: { resumen: ResumenPagina; periodo?: string; simple?: boolean }) {
+function Metricas({ resumen: { datos }, periodo, simple }: { resumen: ResumenPagina; periodo?: string; simple?: boolean }) {
   const inciertos = datos.casosConSaldoIncierto;
-  const saldoIncierto = typeof inciertos === "number" && inciertos > 0 && inciertos >= tratos;
+  const estimados = datos.saldosEstimados;
+  const haySaldoIncierto = typeof inciertos === "number" && inciertos > 0;
+  const haySaldoEstimado = typeof estimados === "number" && estimados > 0;
   const tituloId = periodo ? "totales-comparacion" : "totales-comerciales";
   return <section className="comercial-resumen" aria-labelledby={tituloId}>
     <h2 id={tituloId}>{periodo ? "Comparación con " + periodo : "Plata por recibir"}</h2>
     {(datos.alcance === "página") && <p className="comercial-sutil">
-      Subtotales de la primera página del resumen para los filtros elegidos.
+      Subtotales de esta página del resumen; puedes avanzar para revisar las siguientes.
+    </p>}
+    {(datos.alcance === "período") && <p className="comercial-sutil">
+      Totales de las ventas incluidas en el período y los filtros elegidos.
     </p>}
     <dl className="comercial-metricas">
       {([
         ["Pendiente según lo registrado", datos.saldoConocido],
-        ["Saldo según comprobantes", datos.saldoDocumentado],
-        ["Vendido", datos.vendidoConocido],
-        ["Liquidado", datos.liquidadoConocido],
+        ["Saldo calculado con pagos documentados", datos.saldoDocumentado],
+        ["Valor vendido conocido", datos.vendidoConocido],
+        ["Monto de ventas liquidadas", datos.liquidadoConocido],
         ["Dinero recuperado y acreditado", datos.recuperado],
         ["Diferencias desfavorables identificadas", datos.hallazgosConFecha === false ? undefined : datos.perjuicioIdentificado],
         ["Pagos informados", datos.pagosInformados],
         ["Pagos documentados", datos.pagosDocumentados],
       ] as const).filter(([, monto], i) => (i === 0 || monto !== undefined) && (!simple || i === 0)).map(([titulo, monto]) => <div className="comercial-ficha" key={titulo}>
         <dt>{titulo}</dt>
-        <dd>{titulo === "Pendiente según lo registrado" && saldoIncierto && monto === 0 ? "Por confirmar" : dinero(monto)}</dd>
-        {titulo === "Pendiente según lo registrado" && typeof inciertos === "number" && inciertos > 0 && <p className="comercial-aviso">
+        <dd>{monto === 0 && ((titulo === "Pendiente según lo registrado" && haySaldoIncierto)
+          || (titulo === "Saldo calculado con pagos documentados" && (haySaldoIncierto || haySaldoEstimado)))
+          ? "Saldo por confirmar" : dinero(monto)}</dd>
+        {titulo === "Pendiente según lo registrado" && haySaldoIncierto && <p className="comercial-aviso">
           {inciertos === 1 ? "Falta confirmar el saldo de una venta." : `Falta confirmar el saldo de ${numero.format(inciertos)} ventas.`}
+        </p>}
+        {titulo === "Pendiente según lo registrado" && haySaldoEstimado && <p className="comercial-sutil">
+          {estimados === 1 ? "Incluye un saldo estimado de una venta sin liquidar." : `Incluye saldos estimados de ${numero.format(estimados)} ventas sin liquidar.`}
         </p>}
       </div>)}
     </dl>
     {typeof datos.pagosInformados === "number" && typeof datos.pagosDocumentados === "number" && datos.pagosInformados > datos.pagosDocumentados &&
-      <p>Hay pagos anotados que todavía necesitan comprobante.</p>}
-    {typeof datos.saldosEstimados === "number" && datos.saldosEstimados > 0 && <p>El pendiente incluye {datos.saldosEstimados} {datos.saldosEstimados === 1 ? "venta estimada" : "ventas estimadas"} según lo pactado, antes de liquidar.</p>}
+      <p>Hay pagos informados que todavía no tienen comprobante suficiente.</p>}
     {!simple && periodo && <p>Ventas por fecha del primer acuerdo, pagos y liquidaciones por sus propias fechas. El saldo refleja las operaciones del período a su cierre.</p>}
     {!simple && typeof datos.totalVentas === "number" && <p>{datos.totalVentas} ventas {datos.hallazgosConFecha !== false && <> · {numero.format(Number(datos.diferenciasPendientes ?? 0))} diferencias pendientes{typeof datos.diferenciasInciertas === "number" && " · " + datos.diferenciasInciertas + " por aclarar"}</>}</p>}
   </section>;
@@ -250,7 +259,7 @@ type Lectura = { clave: string; principal: Pagina; pendientes?: Pagina; resumen?
 
 function leerResumen(resultado?: Resultado): ResumenPagina | undefined {
   if (resultado?.ok && resultado.datos && resultado.casos) {
-    return { datos: resultado.datos, tratos: typeof resultado.datos.totalVentas === "number" ? resultado.datos.totalVentas : resultado.casos.length };
+    return { datos: resultado.datos };
   }
 }
 
@@ -549,7 +558,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
         {accion && <><p>Elige la venta.</p><ul className="comercial-lista">{actual?.principal.casos.filter(c => c.estado !== "cerrado" && c.estado !== "archivado").map(c => <li key={c.id}>
           <Link prefetch={false} className="comercial-fila" href={detalle(c.id) + "#" + accion}>{tituloCaso(c)} · {acuerdoVigente(c)?.oferta.comprador ?? estados[c.estado]}</Link>
         </li>)}</ul>
-        {!actual?.principal.casos.some(c => c.estado !== "cerrado" && c.estado !== "archivado") && <p>Sin ventas disponibles en esta página.</p>}
+        {!actual?.principal.casos.some(c => c.estado !== "cerrado" && c.estado !== "archivado") && <p>Sin ventas disponibles en esta página. Si hay una página siguiente, puedes continuar allí.</p>}
         <Paginacion actual={cursores} siguiente={actual?.principal.siguiente} ocupado={cargando} etiqueta="Elegir página de ventas" cambiar={setCursores} /></>}
       </section>}
       {avanzado && seccion === "Compradores" && actual?.principal.historial && <section className="comercial-ficha">
@@ -604,10 +613,10 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
             <div className="comercial-acciones">
               <button type="submit">Aplicar filtros</button>
               <button type="button" onClick={limpiarFiltros}>Quitar filtros</button>
-              {filtros.estado && <p className="comercial-sutil">El estado se filtra en cada página de registros.</p>}
+              {filtros.estado && <p className="comercial-sutil">El estado se aplica a la página de registros que estás viendo; una página sin coincidencias no significa que no haya más ventas.</p>}
             </div>
           </form>
-          <p className="comercial-sutil">Carpeta de temporada con los filtros aplicados: ventas, pagos informados y documentados, compradores, respaldos, costos y diferencias.</p>
+          <p className="comercial-sutil">El resumen y su comparación aplican mes o rango de fechas, producto y comprador. El estado filtra solo los registros visibles de cada página. El PDF y el CSV aplican fechas, producto y comprador; no aplican el estado.</p>
           <div className="comercial-acciones">
             <Descarga destino={{ tipo: "temporada-pdf", filtros: consultaFiltros(filtros) }}>Descargar carpeta en PDF</Descarga>
             <Descarga destino={{ tipo: "temporada-csv", filtros: consultaFiltros(filtros) }}>Descargar carpeta en CSV (Excel)</Descarga>
@@ -619,7 +628,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
           {seccion === "Resumen" && <h3>{avanzado ? "Tratos registrados" : "Ventas activas"}</h3>}
           {avanzado ? <Registro filas={filas} seccion={seccion} /> : <Lista
             filas={actual.principal.casos.filter(c => c.estado === "acordado" || c.estado === "entregado").flatMap(c => convertir(c, "Ventas"))}
-            vacio="Sin ventas activas en esta página." />}
+            vacio="Sin ventas activas en esta página. Si hay una página siguiente, puedes continuar allí." />}
           {!avanzado && actual.principal.casos.some(c => c.estado === "borrador") && <details>
             <summary>Ventas en preparación</summary><Lista filas={actual.principal.casos.filter(c => c.estado === "borrador").flatMap(c => convertir(c, "Ventas"))} vacio="" />
           </details>}

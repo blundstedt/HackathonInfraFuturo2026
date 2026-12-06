@@ -208,7 +208,7 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
 
   paginar = true;
   await pagina.goto(new URL("/panel/comercial", origen).href);
-  await pagina.getByText("Subtotales de la primera página del resumen para los filtros elegidos.").waitFor();
+  await pagina.getByText(/Subtotales de esta página del resumen/).waitFor();
   const paginas = pagina.getByRole("navigation", { name: "Páginas del registro comercial" });
   await paginas.getByRole("button", { name: "Siguiente" }).click();
   await pagina.getByText("No hay registros de esta sección en esta página.").waitFor();
