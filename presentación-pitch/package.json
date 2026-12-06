@@ -1,0 +1,13 @@
+{
+  "name": "acordao-ai-pitch",
+  "private": true,
+  "scripts": {
+    "build:liquidacion": "node generar-liquidacion.cjs",
+    "build:pptx": "node generar-pptx.cjs"
+  },
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pptxgenjs": "4.0.1",
+    "sharp": "0.35.5"
+  }
+}

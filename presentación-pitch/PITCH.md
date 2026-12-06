@@ -4,7 +4,7 @@
 
 ### 0:00–0:20 · El descuento
 
-«Imaginen que vendieron un camión de cebollas. Semanas después les llega la liquidación, el papel que explica cuánto les pagaron. Hay un descuento por embalaje. ¿Quién se acuerda de lo que se conversó por teléfono? Ese es el problema que queremos resolver con Acordao AI.»
+«Imaginen que vendieron un camión de cebollas. Semanas después les llega la liquidación, el papel que explica cuánto les pagaron. Hay un descuento por embalaje. ¿Cuándo acordaron eso? INDAP recoge que faltan herramientas para comercializar la cosecha. Con Acordao AI queremos que puedan volver a escuchar el trato.»
 
 ### 0:20–0:45 · La temporada
 
@@ -12,9 +12,9 @@
 
 ### 0:45–1:20 · Demo, dos ofertas
 
-«Veamos el recorrido con un ejemplo simulado. Hay nueve mil kilos de cebolla y dos audios en WhatsApp. Uno ofrece cinco mil cuatrocientos pesos por malla y pasa a buscarla. El otro ofrece trescientos cuarenta por kilo, pero el agricultor paga el flete y el comprador puede rechazar parte de la carga. ¿Cuál conviene? Con ese flete, la segunda deja más mientras el rechazo esté por debajo de este límite, casi un seis por ciento. El agricultor elige esa y guarda el trato con un audio.»
+«Veamos el recorrido con un ejemplo simulado. Hay nueve mil kilos de cebolla y dos audios en WhatsApp. Uno ofrece cinco mil cuatrocientos pesos por malla y pasa a buscarla. El otro ofrece trescientos cuarenta por kilo, pero el agricultor paga el flete y el comprador puede rechazar parte de la carga. ¿Cuál conviene? Con ese flete, la segunda deja más mientras el rechazo esté por debajo del límite que ven ahí, cerca del cinco coma nueve por ciento. El agricultor elige esa y guarda el trato con un audio.»
 
-*Apuntar a la pantalla al decir «ese flete». El valor exacto del umbral, 5,88%, queda a la vista y la voz indica que está un poco por debajo del 6%.*
+*Apuntar a la pantalla al decir «ese flete». La pantalla muestra 5,88%, redondeado a dos decimales. La voz usa «cerca de 5,9%».*
 
 ### 1:20–2:07 · Demo, la foto de la liquidación
 
@@ -38,7 +38,7 @@
 
 La versión de ensayo usa la demo ilustrada del deck. Si el equipo comprueba el flujo de punta a punta antes de salir a escena, puede sustituir los 82 segundos de las láminas 3 y 4 por el mismo recorrido en WhatsApp, ensayado y cronometrado. Decir «WhatsApp en vivo con un caso simulado» y conservar la identificación de los documentos de ejemplo. Si se usa una grabación verificada, decir «grabación del flujo con el mismo caso». Si falla el envío, continuar con la lámina en el mismo punto. [Estado observado y respaldo](CONTEXTO.md)
 
-**Variante fuera de los tres minutos.** Si el jurado pregunta por un flete de $250.000, volver a la comparación previa al embalaje. A queda en $2.700.000. Con 4% de rechazo, B queda en $2.687.600 después de flete. Ahora conviene A incluso antes del cobro de embalaje. El nuevo umbral de rechazo es 3,59%. [Caso y variante](../data/casos/caso_cebolla.json)
+**Variante fuera de los tres minutos.** En la mesa, invitar a un juez a dictar «Supongamos que el flete sube a $250.000». Volver a la comparación previa al embalaje. Con la ilustración, el presentador explica el cambio usando los valores del caso. Solo enviar ese audio al bot si el equipo verificó que esa variante funciona en vivo. A queda en $2.700.000. Con 4% de rechazo, B queda en $2.687.600 después de flete. Ahora conviene A incluso antes del cobro de embalaje. El nuevo umbral de rechazo es 3,59%. [Caso y variante](../data/casos/caso_cebolla.json)
 
 ## Corte de dos minutos con el mismo deck
 
@@ -48,7 +48,7 @@ Usarlo si la organización asigna 2:00. Avanzar en las marcas siguientes. Manten
 |---|---|
 | 0:00–0:13 | «Imaginen que vendieron un camión de cebollas. Llega el pago y les descuentan embalaje. ¿Cuándo acordamos eso? Acordao AI nació para que puedan volver al trato.» |
 | 0:13–0:29 | «El papá de Benja, agrónomo en la muni, quería saber qué se estaba sembrando en su zona. Esa es nuestra visión. Hoy estamos construyendo el apoyo para vender la cosecha y revisar el pago.» |
-| 0:29–0:55 | «Este caso es simulado. Por nueve mil kilos de cebolla, un comprador ofrece pagar por malla y retira en el campo. El otro paga por kilo aceptado y el agricultor paga el flete. El límite está justo por debajo del seis por ciento de rechazo. Con menos que eso, la segunda conviene. El agricultor guarda ese acuerdo por WhatsApp.» |
+| 0:29–0:55 | «Este caso es simulado. Por nueve mil kilos de cebolla, un comprador ofrece pagar por malla y retira en el campo. El otro paga por kilo aceptado y el agricultor paga el flete. El límite de rechazo está cerca del cinco coma nueve por ciento. Por debajo del límite conviene la segunda. El agricultor guarda ese acuerdo por WhatsApp.» |
 | 0:55–1:28 | «Rechazaron cuatro por ciento. En principio, eligió bien. Ahora manda la foto de la liquidación. Miren la línea de embalaje.» **Pausa de dos segundos.** «El chat le lee el descuento y él confirma el monto con un botón. Son ochenta y seis mil cuatrocientos pesos que no estaban en el acuerdo. Con ese cobro le habría convenido la primera oferta. Ya sabe qué pedirle al comprador que revise.» |
 | 1:28–1:43 | «El agricultor recibe un audio y la cifra. La IA lee, un programa calcula. Proponemos este panel para el asesor y queremos probar si a una cooperativa le sirve financiarlo.» |
 | 1:43–2:00 | «Con suficientes productores dispuestos a compartir qué piensan sembrar, podríamos darles una señal local para la próxima temporada. Buscamos una cooperativa para empezar con liquidaciones reales y medir cuánta plata se corrige después de una revisión.» |

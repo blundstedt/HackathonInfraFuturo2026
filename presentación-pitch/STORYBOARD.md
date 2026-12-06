@@ -16,4 +16,3 @@ Un solo deck, seis láminas y un recorrido de tres minutos. La demostración ilu
 Una historia de campo chileno con una sola familia tipográfica legible, papel claro, tinta oscura y un acento para la línea de embalaje. Mantener las fotos como ilustraciones editoriales. Representar los intercambios con dibujos de interfaz identificados como tales. El panel es un concepto para el asesor. En el caso de prueba el agricultor detecta $86.400 y puede pedir una revisión. El comprador tendría que corregir el pago para contar esa suma como recuperada. [Caso de cebolla](../data/casos/caso_cebolla.json)
 
 La variante del jurado con flete de $250.000 se reserva para preguntas. El reloj de tres minutos es una decisión de ensayo. El equipo puede usar exactamente este deck para la versión abreviada de `PITCH.md` si producción da dos minutos. [Fuentes y estado de las bases](FUENTES.md)
-
