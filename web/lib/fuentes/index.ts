@@ -19,8 +19,29 @@ export const referenciaLegal = {
   consultadoEn: "2026-12-05",
 };
 
-export async function precioMayoristaHoy(producto: string): Promise<PrecioReferencia | null> {
-  return producto.trim().toLocaleLowerCase("es-CL") === "cebolla" ? { ...referenciaCebolla } : null;
+const formatoFechaChile = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Santiago",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function ultimoDiaSemana(fecha: string): string {
+  const dia = new Date(fecha);
+  dia.setUTCDate(dia.getUTCDate() + (7 - dia.getUTCDay()) % 7);
+  return dia.toISOString().slice(0, 10);
+}
+
+export async function precioMayoristaHoy(producto: string, ahora = new Date()): Promise<PrecioReferencia | null> {
+  if (producto.trim().toLocaleLowerCase("es-CL") !== referenciaCebolla.producto || !Number.isFinite(ahora.getTime())) {
+    return null;
+  }
+
+  const partes = Object.fromEntries(formatoFechaChile.formatToParts(ahora).map(({ type, value }) => [type, value]));
+  const fechaChile = [partes.year, partes.month, partes.day].join("-");
+  if (fechaChile < referenciaCebolla.fecha || fechaChile > ultimoDiaSemana(referenciaCebolla.fecha)) return null;
+
+  return { ...referenciaCebolla };
 }
 
 const endpointCroma = "https://api.croma.run/cl/pjud/civil-court-rulings-search/v1";
