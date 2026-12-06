@@ -73,6 +73,13 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
       const datos = await cuerpo(req);
       rpc.push(datos);
       if (caida) return json(503, {});
+      if (url.pathname.endsWith("/comercial_actor_panel")) {
+        return json(200, sesiones.get(datos.p_digest)?.id ?? null);
+      }
+      if (url.pathname.endsWith("/comercial_corte_panel")) {
+        const vigente = [...sesiones.values()].some(titular => titular.id === datos.p_sujeto);
+        return json(200, vigente ? "legacy" : null);
+      }
       if (url.pathname.endsWith("/panel_wa_resolver")) {
         return json(200, sesiones.get(datos.p_sesion_digest)?.id ?? null);
       }
@@ -119,7 +126,7 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
   const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", host, "-p", String(puerto)], {
     cwd: web, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
     env: {
-      ...process.env, PANEL_MODO: "", PANEL_API_ORIGIN: origenApi, SUPABASE_URL: origenApi,
+      ...process.env, PANEL_MODO: "", COMERCIAL_V2: "1", PANEL_API_ORIGIN: origenApi, SUPABASE_URL: origenApi,
       SUPABASE_SERVICE_ROLE_KEY: "servicio-local", VONAGE_WHATSAPP_FROM: "+56912345678",
     },
   });
