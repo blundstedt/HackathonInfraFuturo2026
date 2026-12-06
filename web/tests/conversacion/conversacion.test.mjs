@@ -112,7 +112,7 @@ test("cebolla: si el embalaje estaba acordado, todo cuadra", TIEMPO, async () =>
   await hastaTrato(enviar);
   await enviar(await foto());
   await enviar({ boton: "Sí" });
-  assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato\. Te pagaron \$2\.851\.200/);
+  assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato\. La liquidación indica \$2\.851\.200/);
 });
 
 test("foto antes de tener trato: pide primero las ofertas", TIEMPO, async () => {

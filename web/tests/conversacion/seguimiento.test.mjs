@@ -116,7 +116,7 @@ test("confianza: si la liquidación cuadra, la copia dice que cuadra", TIEMPO, a
   await enviar(await foto());
   await enviar({ boton: "Sí" });
   assert.match(await enviar({ boton: "Sí" }), /Todo cuadra con el trato/);
-  assert.match(enviar.copias.at(-1).texto, /La liquidación de Valle Sur cuadra con el trato: pagaron \$2\.851\.200\./);
+  assert.match(enviar.copias.at(-1).texto, /La liquidación de Valle Sur cuadra con el trato: indica \$2\.851\.200\./);
 });
 
 test("confianza: «quitar persona de confianza» la retira y ya no se manda nada ni se vuelve a ofrecer", TIEMPO, async () => {
@@ -235,13 +235,16 @@ test("reclamo: los conceptos salen de la liquidación del agricultor, sin lista 
     await enviar({ boton: "No" });
     await enviar(await foto());
     const duda = await enviar({ boton: "Sí" });
-    assert.match(duda, /"Mantención cámara de frío" por \$40\.000 y "Cuota gremio" por \$15\.000/);
+    // Cada cargo se pregunta por separado.
+    assert.match(duda, /"Mantención cámara de frío" por \$40\.000/);
+    assert.doesNotMatch(duda, /Cuota gremio/);
+    assert.match(await enviar({ boton: "No" }), /"Cuota gremio" por \$15\.000/);
     const revision = await enviar({ boton: "No" });
     assert.match(revision, /Mantención cámara de frío.*Cuota gremio/s);
     const reclamo = await enviar({ boton: "Sí" });
-    assert.match(reclamo, /• "Mantención cámara de frío": \$40\.000, que no estaba en el trato/);
-    assert.match(reclamo, /• "Cuota gremio": \$15\.000, que no estaba en el trato/);
-    assert.match(reclamo, /Le pido devolver \$55\.000\./);
+    assert.match(reclamo, /• "Mantención cámara de frío": \$40\.000, que no tengo registrado en el trato/);
+    assert.match(reclamo, /• "Cuota gremio": \$15\.000, que no tengo registrado en el trato/);
+    assert.match(reclamo, /¿Me puede revisar y aclarar estas diferencias\? Suman \$55\.000\./);
     assert.doesNotMatch(reclamo, /Embalaje/);
     assert.match(reclamo, /Ley 20\.656/);
   } finally {
@@ -267,7 +270,7 @@ test("reclamo: con un solo cobro cita ese concepto tal como aparece en la liquid
     await enviar({ boton: "Sí" });
     await enviar({ boton: "No" });
     const reclamo = await enviar({ boton: "Sí" });
-    assert.match(reclamo, /descuento de \$32\.000 por "Arriendo de jaulas" que no estaba en el trato/);
+    assert.match(reclamo, /descuento de \$32\.000 por "Arriendo de jaulas" que no tengo registrado en el trato/);
   } finally {
     delete lectura.liquidacion;
   }
