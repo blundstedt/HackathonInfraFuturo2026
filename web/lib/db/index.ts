@@ -16,7 +16,8 @@ export type Estado =
   | "acordado"
   | "confirmando_liquidacion"
   | "confirmando_cargo"
-  | "ofreciendo_reclamo";
+  | "ofreciendo_reclamo"
+  | "confirmando_borrado";
 
 export interface CasoCerrado {
   fecha: string;

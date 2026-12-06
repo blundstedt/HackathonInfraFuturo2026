@@ -3,6 +3,7 @@
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { esMensajeNuevo } from "@/lib/db";
+import { registrarTurno } from "@/lib/db/mensajes";
 import { sintetizarVoz } from "@/lib/ia";
 import { subirNotaDeVoz, subirTarjeta, usarStorage } from "@/lib/media";
 import { GET as tarjeta } from "../tarjeta/route";
@@ -124,6 +125,16 @@ export async function POST(request: Request) {
     } catch (e) {
       respuestas = [{ tipo: "texto", texto: `Tuve un problema: ${e instanceof Error ? e.message : String(e)}` }];
     }
+    // Historial para el panel: lo que mandó el agricultor y lo que respondió el bot (también "Repetir").
+    // El ID del mensaje de Vonage evita duplicados si Vonage reintenta.
+    const entrada = { direccion: "entrante" as const, tipo: String(m.message_type), contenido: cuerpo || null, detalle: m.message_type === "text" ? null : { url: m.image?.url ?? m.audio?.url ?? null } };
+    const salidas = respuestas.map((r) => ({
+      direccion: "saliente" as const,
+      tipo: r.tipo,
+      contenido: r.tipo === "imagen" ? r.pie : r.texto,
+      detalle: r.tipo === "botones" ? { botones: r.botones } : r.tipo === "imagen" ? { url: r.url } : null,
+    }));
+    await registrarTurno(m.from, entrada, salidas, `vonage:${m.message_uuid ?? Date.now()}`).catch((e) => console.error(`[vonage] registrarTurno: ${String(e).slice(0, 200)}`));
     for (const r of respuestas) {
       if (r.tipo === "aviso" && r.texto.startsWith("[SIMULADO]")) continue; // la copia a la persona de confianza sigue simulada
       await enviar(m.from, m.to, r, origen);

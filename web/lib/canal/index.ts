@@ -178,7 +178,8 @@ const nuevoFlete = (s: string) => {
 
 const SI = /^(s[ií]+|ya( po)?|dale( nom[aá]s)?|ok(ey)?|bueno( ya)?|claro|de acuerdo|acepto|obvio|s[ií],? po)[.!]*$/i;
 const NO = /^(no+( po)?|nada|para nada|todav[ií]a no)[.!]*$/i;
-const ESPERA_BOTON = ["consentir", "esperando_trato", "confirmando_cargo", "ofreciendo_reclamo", "confirmando_liquidacion"];
+const ESPERA_BOTON = ["consentir", "esperando_trato", "confirmando_cargo", "ofreciendo_reclamo", "confirmando_liquidacion", "confirmando_borrado"];
+const EMPEZAR_DE_NUEVO = { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined } as const;
 
 // Busca la oferta por el nombre que dijo la persona ("Don Pato", "don pato", "Pato").
 function buscarOferta(c: Conversacion, nombre?: string) {
@@ -231,11 +232,20 @@ async function responderIntencion(c: Conversacion, i: Interpretacion): Promise<R
     const out: Respuesta[] = [{ tipo: "texto", texto, voz: texto }];
     // Si estaba esperando un sí o no, se vuelve a dejar la pregunta.
     const pendiente = ESPERA_BOTON.includes(c.estado) ? (c.ultimaRespuesta as Respuesta[] | undefined)?.findLast((r) => r.tipo === "botones") : undefined;
-    if (pendiente) out.push(pendiente);
+    if (pendiente?.tipo === "botones") {
+      const pregunta = pendiente.texto.split("\n\n").at(-1)!;
+      out.push({ tipo: "botones", texto: pregunta, botones: pendiente.botones, voz: pregunta });
+    }
     return out;
   }
   if (i.intencion === "empezar_de_nuevo" && i.confianza >= 0.6) {
-    Object.assign(c, { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined });
+    if (c.acuerdo) {
+      // Un trato anotado no se borra sin preguntar.
+      c.estado = "confirmando_borrado";
+      const texto = `¿Borro también el trato con ${c.acuerdo.oferta.comprador.nombre}?`;
+      return [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+    }
+    Object.assign(c, EMPEZAR_DE_NUEVO);
     return [{ tipo: "texto", texto: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes.", voz: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes." }];
   }
   if (i.intencion === "hablar_con_persona" && i.confianza >= 0.6) {
@@ -303,7 +313,7 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     return especial;
   }
   // Duda en un paso que espera sí o no: se pregunta de nuevo, sin avanzar.
-  if (interp && esperaBoton && c.estado !== "consentir" && !boton && ["aceptar", "rechazar", "elegir_comprador", "no_entendi"].includes(interp.intencion)) {
+  if (interp && esperaBoton && c.estado !== "consentir" && !boton && nuevoFlete(texto) === null && ["aceptar", "rechazar", "elegir_comprador", "no_entendi"].includes(interp.intencion)) {
     const ultima = (c.ultimaRespuesta as Respuesta[] | undefined)?.findLast((r) => r.tipo === "botones");
     return [{ tipo: "botones", texto: "Para estar seguro, ¿me dices sí o no?", botones: ultima?.tipo === "botones" ? ultima.botones : ["Sí", "No"], voz: "Para estar seguro, ¿me dices sí o no?" }];
   }
@@ -342,6 +352,12 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
       const id = c.ofertas.find((o) => o.id === elegido)?.id ?? buscarOferta(c, elegido)?.id;
       out = id ? cerrarTrato(c, id) : [{ tipo: "botones", texto: "¿Con quién cierras?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
     }
+  } else if (boton && c.estado === "confirmando_borrado") {
+    if (boton === "Sí") Object.assign(c, EMPEZAR_DE_NUEVO, { acuerdo: undefined });
+    else c.estado = "acordado";
+    out = boton === "Sí"
+      ? [{ tipo: "texto", texto: "Listo, borré el trato. Cuéntame las ofertas que tienes.", voz: "Listo, borré el trato. Cuéntame las ofertas que tienes." }]
+      : [{ tipo: "texto", texto: "Bueno, dejo el trato como estaba.", voz: "Bueno, dejo el trato como estaba." }];
   } else if (boton && c.estado === "confirmando_cargo") {
     if (boton === "Sí") {
       // Estaba acordado: se suma al trato y se vuelve a revisar.

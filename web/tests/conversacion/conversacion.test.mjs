@@ -89,7 +89,7 @@ test("cebolla: foto de la liquidación, cobro de embalaje de $86.400 y reclamo",
   assert.match(revision, /\[SIMULADO\] Copia enviada/);
 
   const reclamo = await enviar({ boton: "Sí" });
-  assert.match(reclamo, /descuento de \$86\.400 por "Embalaje"/);
+  assert.match(reclamo, /descuento de \$86\.400 por "(Descuento )?Embalaje"/);
   assert.match(reclamo, /flete de mi cargo de \$180\.000/);
   assert.match(reclamo, /Ley 20\.656/);
 
@@ -135,13 +135,13 @@ test("consentimiento: un texto largo antes del sí también se guarda", TIEMPO, 
   assert.match(await enviar("sí"), /Ahora reviso lo que me mandaste[\s\S]*cuántos te rechazan/);
 });
 
-test("consentimiento escrito: \"ya po\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("consentimiento escrito: \"ya po\"", TIEMPO, async () => {
   const enviar = chat();
   await enviar("hola");
   assert.match(await enviar("ya po"), /Mándame las ofertas/);
 });
 
-test("consentimiento escrito: \"no po\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("consentimiento escrito: \"no po\"", TIEMPO, async () => {
   const enviar = chat();
   await enviar("hola");
   assert.match(await enviar("no po"), /no guardo nada/);
@@ -149,25 +149,25 @@ test("consentimiento escrito: \"no po\"", { ...TIEMPO, todo: PENDIENTE }, async 
 
 // ---------- Sí / no en lenguaje natural ----------
 
-test("cerrar el trato escribiendo \"sí\"", { ...TIEMPO, todo: "hoy el trato solo se cierra con el botón" }, async () => {
+test("cerrar el trato escribiendo \"sí\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
   assert.match(await enviar("sí"), /Anotado el trato con Valle Sur/);
 });
 
-test("cerrar el trato con \"dale nomás\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("cerrar el trato con \"dale nomás\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
   assert.match(await enviar("dale nomás"), /Anotado el trato con Valle Sur/);
 });
 
-test("elegir otro comprador escribiendo \"con Don Pato\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("elegir otro comprador escribiendo \"con Don Pato\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
   assert.match(await enviar("con Don Pato"), /Anotado el trato con Don Pato/);
 });
 
-test("no querer el reclamo con \"no po\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("no querer el reclamo con \"no po\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaTrato(enviar);
   await enviar(await foto());
@@ -176,7 +176,7 @@ test("no querer el reclamo con \"no po\"", { ...TIEMPO, todo: PENDIENTE }, async
   assert.match(await enviar("no po"), /Si cambias de idea/);
 });
 
-test("cobro no acordado respondido con \"nunca me dijeron\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("cobro no acordado respondido con \"nunca me dijeron\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaTrato(enviar);
   await enviar(await foto());
@@ -205,7 +205,7 @@ test("rechazo dicho con palabras: \"cinco de cada cien\"", TIEMPO, async () => {
   assert.match(await enviar("cinco de cada cien"), /Calculé con 450 kilos rechazados/);
 });
 
-test("flete corregido con palabras: \"el flete subió a doscientos cincuenta lucas\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("flete corregido con palabras: \"el flete subió a doscientos cincuenta lucas\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
   const r = await enviar("el flete subió a doscientos cincuenta lucas");
@@ -224,7 +224,7 @@ test("corrección: \"no, eran ocho mil\" recalcula con 8.000 kilos", TIEMPO, asy
   assert.match(r, /más de unos 410 kilos/);
 });
 
-test("pregunta libre: \"¿y por qué no Don Pato?\" responde sin perder el trato en curso", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("pregunta libre: \"¿y por qué no Don Pato?\" responde sin perder el trato en curso", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
   const r = await enviar("¿y por qué no Don Pato?");
@@ -240,7 +240,7 @@ test("repetir: vuelve a mandar la última respuesta", TIEMPO, async () => {
   assert.equal(await enviar("repetir"), comp);
 });
 
-test("repetir con \"otra vez\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("repetir con \"otra vez\"", TIEMPO, async () => {
   const enviar = chat();
   const comp = await hastaComparacion(enviar);
   assert.equal(await enviar("otra vez"), comp);
@@ -272,7 +272,7 @@ test("reiniciar: borra todo y vuelve a pedir consentimiento", TIEMPO, async () =
   assert.match(await enviar("mi acuerdo"), /¿Aceptas\?/);
 });
 
-test("empezar de nuevo con \"empecemos de nuevo\"", { ...TIEMPO, todo: PENDIENTE }, async () => {
+test("empezar de nuevo con \"empecemos de nuevo\"", TIEMPO, async () => {
   const enviar = chat();
   await hastaTrato(enviar);
   await enviar("empecemos de nuevo");

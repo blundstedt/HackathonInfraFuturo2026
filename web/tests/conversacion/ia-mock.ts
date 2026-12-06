@@ -7,7 +7,8 @@ export const llamadas: { funcion: string; texto: string }[] = [];
 export async function extraerOfertas(texto: string) {
   llamadas.push({ funcion: "extraerOfertas", texto });
   // En "esperando_datos" el canal antepone una línea JSON con las ofertas previas: se mira el último renglón.
-  const r = structuredClone(EXTRACCIONES[normalizar(texto.split("\n").at(-1) ?? "")] ?? { ofertas: [], faltantes: [] });
+  type Fila = { producto?: string; volumenKg?: number; rechazoPorcentaje?: number; ofertas: { comprador: string }[]; faltantes: string[] };
+  const r: Fila = structuredClone((EXTRACCIONES as Record<string, Fila>)[normalizar(texto.split("\n").at(-1) ?? "")] ?? { ofertas: [], faltantes: [] });
   const ofertas = r.ofertas.map((o: { comprador: string }, i: number) => ({
     ...o,
     id: String.fromCharCode(65 + i),
@@ -27,7 +28,7 @@ export async function extraerLiquidacion(_imagenBase64: string, _mimeType: strin
 
 export async function interpretarMensaje(texto: string, _contexto: object) {
   llamadas.push({ funcion: "interpretarMensaje", texto });
-  return structuredClone(INTERPRETACIONES[normalizar(texto)] ?? { intencion: "no_entendi", confianza: 0 });
+  return structuredClone((INTERPRETACIONES as Record<string, object>)[normalizar(texto)] ?? { intencion: "no_entendi", confianza: 0 });
 }
 
 export const hayVoz = () => true;
