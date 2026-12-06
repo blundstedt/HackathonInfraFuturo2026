@@ -24,7 +24,7 @@ const okSegunComando = (comando) => {
     : { ok: true, casos: [] };
   if (comando.tipo === 'analizar') return { ok: true, motor: { estado: 'faltan_datos', datos: {}, faltantes: [], advertencias: [] } };
   if (comando.tipo === 'preparar_confirmacion') return { ok: true, confirmacion: { token: 'token-fixture', resumen: 'Archivar el caso', expiraEn: '2026-12-06T13:00:00.000Z' } };
-  return { ok: true };
+  return { ok: true, caso: { ...casoFixture, id: comando.casoId ?? casoFixture.id } };
 };
 
 test('envía comandos de consulta, edición, oferta, pago, simulación y confirmación sin actor', async () => {
@@ -66,7 +66,7 @@ test('combina la señal del usuario con su timeout y permite abortar el transpor
     signalRecibida = init.signal;
     return new Promise((resolve, reject) => {
       init.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-      init.signal.aborted && reject(new DOMException('Aborted', 'AbortError'));
+      if (init.signal.aborted) reject(new DOMException('Aborted', 'AbortError'));
     });
   });
   const pendiente = cliente(comandoConsultar, controller.signal);
@@ -79,6 +79,8 @@ test('combina la señal del usuario con su timeout y permite abortar el transpor
 test('rechaza cuerpos 200 que no cumplen el contrato en runtime, incluso dentro de un caso', async (t) => {
   const casos = [
     { comando: comandoConsultar, cuerpo: { ok: true, casos: { id: 'no-es-una-lista' } } },
+    { comando: comandoEditar, cuerpo: { ok: true } },
+    { comando: comandoConfirmar, cuerpo: { ok: true } },
     { comando: comandoDetalle, cuerpo: { ok: true, caso: { ...casoFixture, pagos: { monto: 1 } } } },
   ];
   for (const { comando, cuerpo } of casos) await t.test('respuesta inválida', async () => {
@@ -106,4 +108,15 @@ test('rechaza un sobre de error con campos anidados de tipo incorrecto', async (
   const resultado = await cliente(comandoConsultar);
   assert.equal(resultado.ok, false);
   assert.equal(resultado.codigo, 'unavailable');
+});
+
+
+test('conserva el cursor aunque el servidor devuelva una página sin filas visibles', async () => {
+  const comando = { tipo: 'consultar', consulta: { tipo: 'pendientes', cursor: 'primera-página', limite: 12 } };
+  const cliente = crearClienteComercial(async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), comando);
+    return respuesta(200, { ok: true, casos: [], cursor: 'página-siguiente', datos: { parcial: true, alcance: 'página' } });
+  });
+  const datos = await cliente(comando);
+  assert.deepEqual(datos, { ok: true, casos: [], cursor: 'página-siguiente', datos: { parcial: true, alcance: 'página' } });
 });

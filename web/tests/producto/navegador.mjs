@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { test } from "node:test";
@@ -7,10 +6,12 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULO || "playwright");
 const origen = new URL(process.env.PANEL_URL_PRUEBA || "http://127.0.0.1:43876");
-assert.equal(origen.hostname, "127.0.0.1");
+assert.ok(["127.0.0.1", "localhost"].includes(origen.hostname));
+const token = process.env.PANEL_SESION_PRUEBA;
+if (token) assert.match(token, /^wa_[a-f0-9]{64}$/);
 const fixture = JSON.parse(await readFile(new URL("../../../data/casos/panel_v2_dos_tratos.json", import.meta.url), "utf8"));
 
-test("el panel carga, edita, reintenta y confirma a través de su interfaz", async t => {
+test("el panel carga, edita, reintenta y confirma a través de su interfaz", { skip: !token }, async t => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_NAVEGADOR, headless: true });
   t.after(() => browser.close());
   const context = await browser.newContext();
@@ -18,7 +19,7 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
   pagina.setDefaultTimeout(10000);
   const errores = [];
   pagina.on("pageerror", error => errores.push(error.message));
-  await context.addCookies([{ name: "acordao_historial", value: "wa_" + randomBytes(32).toString("hex"), url: origen.href }]);
+  await context.addCookies([{ name: "acordao_historial", value: token, url: origen.href }]);
   const casos = structuredClone(fixture.casos);
   const borrador = casos.find(c => c.estado === "borrador");
   assert.ok(borrador);
@@ -28,6 +29,8 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
   let conflicto = false;
   let interrumpirPago = false;
   let pagoPersistido;
+  let cambioPreparado;
+  let paginar = false;
   await pagina.route("**/api/comercial", async ruta => {
     const c = ruta.request().postDataJSON();
     comandos.push(c);
@@ -35,7 +38,9 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
     if (estadoHTTP !== 200) return responder({}, estadoHTTP);
     if (c.tipo === "consultar") {
       if (c.consulta.tipo === "detalle") return responder({ ok: true, caso: casos.find(x => x.id === c.consulta.casoId) });
-      return responder({ ok: true, casos: vacio ? [] : casos, datos: { saldoConocido: 0, casosConSaldoIncierto: 1 } });
+      if (paginar && c.consulta.tipo === "listar") return c.consulta.cursor ? responder({ ok: true, casos: [] })
+        : responder({ ok: true, casos: [borrador], cursor: "cursor-servidor" });
+      return responder({ ok: true, casos: vacio ? [] : casos, datos: { saldoConocido: 0, casosConSaldoIncierto: 1, alcance: "página", parcial: true } });
     }
     if (c.tipo === "crear") {
       const nuevo = { ...borrador, producto: c.producto, id: "nuevo-ensayo", revision: 0, estado: "borrador", pagos: [], ofertas: [] };
@@ -45,12 +50,31 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
     if (c.tipo === "analizar") return responder({
       ok: true, motor: { estado: "provisional", datos: {}, faltantes: ["Flete de ensayo"], advertencias: [] },
     });
-    if (c.tipo === "preparar_confirmacion") return responder({
-      ok: true, confirmacion: { token: "solo-ensayo", resumen: "Archivar esta venta de ensayo", expiraEn: new Date(Date.now() + 60000).toISOString() },
-    });
+    if (c.tipo === "preparar_confirmacion") {
+      cambioPreparado = c.cambio;
+      const pago = c.cambio.tipo === "guardar_pago";
+      return responder({
+        ok: true, confirmacion: { token: pago ? "pago-ensayo" : "solo-ensayo",
+          resumen: pago ? "Registrar pago informado de ensayo" : "Archivar esta venta de ensayo",
+          expiraEn: new Date(Date.now() + 60000).toISOString() },
+      });
+    }
     if (c.tipo === "confirmar") {
-      borrador.estado = "archivado";
-      borrador.revision++;
+      if (c.token === "pago-ensayo") {
+        if (pagoPersistido?.idempotencia !== c.idempotencia) {
+          assert.equal(cambioPreparado.tipo, "guardar_pago");
+          borrador.pagos.push(cambioPreparado.pago);
+          borrador.revision++;
+          pagoPersistido = { ...c, cambio: cambioPreparado };
+        }
+        if (interrumpirPago) {
+          interrumpirPago = false;
+          return ruta.abort("connectionfailed");
+        }
+      } else {
+        borrador.estado = "archivado";
+        borrador.revision++;
+      }
       return responder({ ok: true, caso: borrador });
     }
     if (c.tipo === "cambiar") {
@@ -60,17 +84,7 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
         borrador.revision++;
         return responder({}, 409);
       }
-      if (c.cambio.tipo === "guardar_pago") {
-        if (pagoPersistido?.idempotencia !== c.idempotencia) {
-          borrador.pagos.push(c.cambio.pago);
-          borrador.revision++;
-          pagoPersistido = c;
-        }
-        if (interrumpirPago) {
-          interrumpirPago = false;
-          return ruta.abort("connectionfailed");
-        }
-      } else if (c.cambio.tipo === "guardar_oferta") {
+      if (c.cambio.tipo === "guardar_oferta") {
         const oferta = borrador.ofertas.find(o => o.id === c.cambio.oferta.id);
         if (oferta) Object.assign(oferta, c.cambio.oferta);
         else borrador.ofertas.push(c.cambio.oferta);
@@ -131,12 +145,14 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
   await boton("Registrar pago informado").click();
   await pagina.getByLabel("Monto recibido ($)", { exact: true }).fill("1700");
   await pagina.getByLabel("Fecha en que recibiste el pago").fill("2026-01-03");
+  await boton("Revisar confirmación").click();
+  await pagina.getByText("Registrar pago informado de ensayo").waitFor();
   interrumpirPago = true;
-  await boton("Guardar").click();
+  await boton("Confirmar").click();
   await pagina.getByRole("alert").first().waitFor();
   await boton("Reintentar el mismo cambio").click();
   await pagina.getByText("Cambios guardados.", { exact: true }).waitFor();
-  const pagos = comandos.filter(c => c.cambio?.tipo === "guardar_pago");
+  const pagos = comandos.filter(c => c.tipo === "confirmar" && c.token === "pago-ensayo");
   assert.equal(pagos.length, 2);
   assert.deepEqual(pagos[0], pagos[1]);
   assert.equal(pagoPersistido.cambio.pago.estado, "informado");
@@ -144,10 +160,10 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
   await boton("Archivar venta").click();
   await boton("Revisar confirmación").click();
   await pagina.getByText("Archivar esta venta de ensayo").waitFor();
-  assert.equal(comandos.filter(c => c.tipo === "confirmar").length, 0);
+  assert.equal(comandos.filter(c => c.tipo === "confirmar" && c.token === "solo-ensayo").length, 0);
   await boton("Confirmar").click();
   await pagina.getByText("Cambios guardados.", { exact: true }).waitFor();
-  assert.equal(comandos.find(c => c.tipo === "confirmar").token, "solo-ensayo");
+  assert.equal(comandos.find(c => c.tipo === "confirmar" && c.token === "solo-ensayo").token, "solo-ensayo");
 
   const conAcuerdo = casos.find(c => c.acuerdos.length > 0);
   await pagina.goto(new URL("/panel/comercial/" + conAcuerdo.id, origen).href);
@@ -169,6 +185,16 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", asy
   await boton("Descargar CSV de la versión " + version).click();
   assert.equal((await descarga).suggestedFilename(), "comprobante-v" + version + ".csv");
 
+  paginar = true;
+  await pagina.goto(new URL("/panel/comercial", origen).href);
+  await pagina.getByText("Subtotales de la primera página del resumen para los filtros elegidos.").waitFor();
+  const paginas = pagina.getByRole("navigation", { name: "Páginas del registro comercial" });
+  await paginas.getByRole("button", { name: "Siguiente" }).click();
+  await pagina.getByText("No hay registros de esta sección en esta página.").waitFor();
+  assert.ok(comandos.some(c => c.consulta?.cursor === "cursor-servidor"));
+  await paginas.getByRole("button", { name: "Anterior" }).click();
+  await paginas.getByRole("button", { name: "Siguiente" }).waitFor();
+  paginar = false;
   vacio = true;
   await pagina.goto(new URL("/panel/comercial", origen).href);
   await pagina.getByText("No hay pendientes en esta página.", { exact: true }).waitFor();

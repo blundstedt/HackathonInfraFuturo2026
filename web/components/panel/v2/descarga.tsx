@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 const extensiones: Record<string, string> = {
   "application/pdf": "pdf", "text/csv": "csv", "text/plain": "txt",
-  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic",
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "audio/aac": "aac", "audio/amr": "amr", "audio/wav": "wav",
   "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/webm": "webm",
 };
 
@@ -30,13 +31,13 @@ export function Descarga({ casoId, destino, children }: { casoId: string; destin
         credentials: "same-origin", cache: "no-store", redirect: "error",
         signal: AbortSignal.any([control.signal, AbortSignal.timeout(30000)]),
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         window.location.replace("/panel/acceso?aviso=sesion");
         return;
       }
       if (!res.ok) throw new Error();
       const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
-      const ext = extensiones[mime] ?? (mime === "application/octet-stream" ? "bin" : null);
+      const ext = Object.hasOwn(extensiones, mime) ? extensiones[mime] : null;
       if (!ext || (destino.tipo !== "evidencia" && destino.tipo !== ext)) throw new Error();
       const blob = await res.blob();
       if (control.signal.aborted) return;

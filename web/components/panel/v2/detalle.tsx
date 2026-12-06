@@ -228,7 +228,11 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
         setPendiente({ ...resultado.confirmacion, revision, idempotencia: crypto.randomUUID() });
         return;
       }
-      if (resultado.caso?.id === id) setCaso(resultado.caso);
+      if (resultado.caso?.id !== id) {
+        setError("No pudimos comprobar el cambio en esta venta. Actualiza antes de continuar.");
+        return;
+      }
+      setCaso(resultado.caso);
       setAviso("Cambios guardados.");
       setEdicion(null);
       setPendiente(null);
@@ -444,7 +448,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
         </>, (form) => ({
           tipo: "guardar_entrega",
           entrega: { id: entregaId, fecha: texto(form, "fecha"), kg: numero(form, "kilos"), folio: texto(form, "folio") || undefined, evidenciaIds: [] },
-        }));
+        }), true);
       }}>Registrar entrega</button>}
     </section>
 
@@ -473,7 +477,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
               </select>
             </Campo>, (form) => ({
               tipo: "aclarar_cargo", liquidacionId: liq.id, lineaId: linea.id, respuesta: texto(form, "respuesta") as keyof typeof respuestas,
-            }))}>Aclarar línea</button>}
+            }), true)}>Aclarar línea</button>}
         </li>)}</ul>
         {vinculosEvidencia(liq.evidenciaIds)}
       </details>)}
@@ -508,7 +512,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
             referencia: texto(form, "referencia") || undefined, liquidacionId: texto(form, "liquidacion") || undefined,
             diferenciaId: texto(form, "diferencia") || undefined,
           },
-        }));
+        }), true);
       }}>Registrar pago informado</button>}
     </section>
 
@@ -539,7 +543,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
         </>, (form) => ({
           tipo: "resolver_diferencia", diferenciaId: diferencia.id, estado: texto(form, "estado") as Diferencia["estado"],
           pagoId: texto(form, "pago") || undefined, nota: texto(form, "nota") || undefined,
-        }))}>Actualizar diferencia</button>}
+        }), true)}>Actualizar diferencia</button>}
       </li>)}</ul>
     </section>
 

@@ -90,8 +90,8 @@ export function esExito(v: unknown, comando: Comando): v is Extract<Resultado, {
     case "analizar": return !!v.motor;
     case "preparar_confirmacion": return !!v.confirmacion;
     case "crear": return !!recibido;
-    case "cambiar": return !recibido || recibido.id === comando.casoId;
-    case "confirmar": return true;
+    case "cambiar": return recibido?.id === comando.casoId;
+    case "confirmar": return !!recibido;
   }
 }
 

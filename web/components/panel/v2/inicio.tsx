@@ -195,11 +195,17 @@ function Registro({ filas, seccion }: { filas: Fila[]; seccion: Seccion }) {
   </>;
 }
 
-function Metricas({ datos, periodo }: { datos: Dict; periodo?: string }) {
+type ResumenPagina = { datos: Dict; tratos: number };
+
+function Metricas({ resumen: { datos, tratos }, periodo }: { resumen: ResumenPagina; periodo?: string }) {
   const inciertos = datos.casosConSaldoIncierto;
+  const saldoIncierto = typeof inciertos === "number" && inciertos > 0 && inciertos >= tratos;
   const tituloId = periodo ? "totales-comparacion" : "totales-comerciales";
   return <section className="comercial-resumen" aria-labelledby={tituloId}>
     <h2 id={tituloId}>{periodo ? "Comparación con " + periodo : "Plata por recibir"}</h2>
+    {(datos.alcance === "página" || datos.parcial === true) && <p className="comercial-sutil">
+      Subtotales de la primera página del resumen para los filtros elegidos.
+    </p>}
     <dl className="comercial-metricas">
       {([
         ["Saldo conocido", datos.saldoConocido],
@@ -208,7 +214,7 @@ function Metricas({ datos, periodo }: { datos: Dict; periodo?: string }) {
         ["Pagos documentados", datos.pagosDocumentados],
       ] as const).map(([titulo, monto]) => <div className="comercial-ficha" key={titulo}>
         <dt>{titulo}</dt>
-        <dd>{dinero(monto)}</dd>
+        <dd>{titulo === "Saldo conocido" && saldoIncierto && monto === 0 ? "Por confirmar" : dinero(monto)}</dd>
         {titulo === "Saldo conocido" && typeof inciertos === "number" && inciertos > 0 && <p className="comercial-aviso">
           {inciertos === 1 ? "Falta confirmar el saldo de una venta." : `Falta confirmar el saldo de ${numero.format(inciertos)} ventas.`}
         </p>}
@@ -218,7 +224,13 @@ function Metricas({ datos, periodo }: { datos: Dict; periodo?: string }) {
 }
 
 type Pagina = { casos: Caso[]; siguiente?: string; error?: string };
-type Lectura = { clave: string; principal: Pagina; pendientes?: Pagina; resumen?: Dict; comparativo?: Dict; errorResumen?: string };
+type Lectura = { clave: string; principal: Pagina; pendientes?: Pagina; resumen?: ResumenPagina; comparativo?: ResumenPagina; errorResumen?: string };
+
+function leerResumen(resultado?: Resultado): ResumenPagina | undefined {
+  if (resultado?.ok && resultado.datos && resultado.casos) {
+    return { datos: resultado.datos, tratos: resultado.casos.length };
+  }
+}
 
 function leerPagina(resultado: Resultado): Pagina {
   if (!resultado.ok) return { casos: [], error: resultado.mensaje };
@@ -312,8 +324,8 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
         clave,
         principal: leerPagina(lista),
         pendientes: pendientes && leerPagina(pendientes),
-        resumen: resumen?.ok ? resumen.datos : undefined,
-        comparativo: comparativo?.ok ? comparativo.datos : undefined,
+        resumen: leerResumen(resumen),
+        comparativo: leerResumen(comparativo),
         errorResumen: resumen && !resumen.ok ? resumen.mensaje : comparativo && !comparativo.ok ? comparativo.mensaje : undefined,
       });
     } catch {
@@ -452,8 +464,8 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
       </div>
       <p className={cargando ? "comercial-sutil" : "comercial-oculto"} role="status">{cargando ? "Cargando registros…" : ""}</p>
       {error && <p className="comercial-aviso comercial-error" role="alert">{error}</p>}
-      {seccion === "Resumen" && actual?.resumen && <Metricas datos={actual.resumen} />}
-      {seccion === "Resumen" && actual?.comparativo && <Metricas datos={actual.comparativo} periodo={filtros.mesComparacion} />}
+      {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} />}
+      {seccion === "Resumen" && actual?.comparativo && <Metricas resumen={actual.comparativo} periodo={filtros.mesComparacion} />}
       {seccion === "Resumen" && actual?.pendientes && !actual.pendientes.error && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
         <h3 id="comercial-pendientes">Lo que falta revisar</h3>
           {cobros.length > 0 && <details>
