@@ -14,7 +14,7 @@ Copia `web/.env.example` a `web/.env.local`. El inicio está en [localhost:3000]
 
 | Variable | Uso |
 | --- | --- |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase, sesión y lecturas privadas del mismo proyecto. La clave de servicio vive en el servidor. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase, sesión y lecturas privadas del mismo proyecto. La clave de servicio vive en el servidor. |
 | `VELUM_API_KEY` o `GEMINI_API_KEY` | Extracción de ofertas y liquidaciones. Ajusta el modelo y la URL en `web/.env.example` según el proveedor. |
 | `VONAGE_API_KEY`, `VONAGE_API_SECRET` | Canal de WhatsApp con Vonage Messages. |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Transcripción de audios y síntesis de voz. |
@@ -31,9 +31,9 @@ Usa el gestor de secretos del entorno o `web/.env.local`. La IA extrae y redacta
 
 ## Base y acceso privado
 
-1. Aplica las migraciones de `web/supabase/migrations/` en orden hasta `0013_proteger_clave_personal.sql`. Revisa cuáles existen si el proyecto ya tiene datos. [Datos de Acordao](DATOS.md)
-2. Habilita el alta por teléfono en Supabase Auth, exige confirmación del número y configura el proveedor SMS del proyecto. Prueba un primer ingreso en HTTPS con un código de seis dígitos. El canal de WhatsApp procesa la conversación comercial. [Recuperación asistida](../web/supabase/EXPEDIENTE.md#recuperación-asistida-de-contraseña)
-3. Entra por `/panel/acceso`. Usa el mismo número que habla con el bot. En **Crear contraseña**, verifica el código y elige una contraseña de ocho caracteres o más. La aplicación valida la contraseña para iniciar la primera sesión del historial. En los siguientes ingresos usa número y contraseña.
+1. Aplica las migraciones pendientes de `web/supabase/migrations/` hasta la versión 0014 en el entorno elegido. [Datos de Acordao](DATOS.md)
+2. Configura el número emisor, las credenciales y la firma de Vonage en el servidor. El webhook firmado debe llegar al mismo ámbito de datos que el panel.
+3. Abre **Mi historial** desde la portada, envía el mensaje preparado al bot y toca el enlace privado que responde en ese chat. Debe abrirse el panel directamente.
 4. Comprueba que una cuenta sin actividad vea el historial vacío. Luego registra un trato desde el WhatsApp de ese número, con consentimiento, y revisa que aparezca solo en su cuenta.
 
 ## Desplegar en Vercel

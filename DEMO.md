@@ -29,6 +29,6 @@ Abre [las seis láminas](docs/pitch-acordao.pdf) y prepara [el video de respaldo
 
 ## Comprobante e historial en el ensayo
 
-Crea un trato sintético nuevo en el entorno aislado. Abre el enlace de WhatsApp (`/trato/ver#…`). Desde **Mi historial**, confirma el mismo número con el código SMS si es el primer ingreso, elige una contraseña y abre ese trato. Compara comprador, kilos y líneas. En el estado pendiente se ve el acuerdo. Tras confirmar el cobro fuera de lo pactado, abre el PDF disponible. Repite con otra cuenta y verifica que la URL, el JSON y el PDF del primer agricultor devuelvan 404.
+Crea un trato sintético nuevo en el entorno aislado. Abre el enlace de WhatsApp (`/trato/ver#…`). Desde el mismo chat, pide **Mi historial**, abre el enlace privado y selecciona ese trato. Compara comprador, kilos y líneas. En el estado pendiente se ve el acuerdo. Tras confirmar el cobro fuera de lo pactado, abre el PDF disponible. Repite con otra cuenta y verifica que la URL, el JSON y el PDF del primer agricultor devuelvan 404.
 
 En `PANEL_MODO=demo`, los ejemplos de cebolla pendiente y confirmada quedan disponibles para el ensayo. Usa el caso de trigo para verificar que comprador, kilos e importes cambian según los datos. Para probar revocación, retira el token de WhatsApp de la cuenta de pruebas y repite su descarga. El enlace revocado devuelve 404 y el titular conserva su acceso al trato desde el panel mientras el consentimiento siga vigente.

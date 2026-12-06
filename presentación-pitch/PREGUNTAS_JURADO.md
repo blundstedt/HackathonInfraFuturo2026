@@ -20,7 +20,7 @@ Respuestas para la mesa o el escenario. El caso de cebolla es sintético. Las vi
 
 **¿Qué hace la IA? ¿Y si lee mal la foto?** «La IA está prevista para leer el documento y trabajar con la voz. El agricultor escucha lo leído y confirma, corrige o pide repetir. Si algo sigue ilegible, hacen falta otra foto o el dato confirmado. Recién entonces el programa calcula y coteja la línea con el acuerdo». [Diseño del flujo](CONTEXTO.md)
 
-**¿Qué puedo usar hoy?** «Este material muestra el recorrido con una liquidación sintética y cálculos reproducibles. En Mi historial, el agricultor entra con su número de WhatsApp y su contraseña para volver a sus tratos y mensajes guardados». Si se validó WhatsApp antes de la ronda, nombrar los pasos ejecutados y ofrecer repetirlos. [Criterios para demo en vivo](DEMO_GUION.md)
+**¿Qué puedo usar hoy?** «Este material muestra el recorrido con una liquidación sintética y cálculos reproducibles. En Mi historial, el agricultor abre el enlace privado que pide a Acordao por WhatsApp para volver a sus tratos y mensajes guardados». Si se validó WhatsApp antes de la ronda, nombrar los pasos ejecutados y ofrecer repetirlos. [Criterios para demo en vivo](DEMO_GUION.md)
 
 **¿Qué aporta frente a un precio de ODEPA o una consulta a la IA?** «ODEPA da una referencia de mercado. Aquí importan dos ofertas que recibió esa persona, cuánto le cuesta entregar y qué condiciones guardó. Al llegar el pago podemos señalar la línea del papel que explica la diferencia con su trato». [Fuentes y diferenciación](FUENTES.md)
 

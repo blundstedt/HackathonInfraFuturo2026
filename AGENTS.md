@@ -41,7 +41,7 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 ## Para quién diseñamos
 El agricultor es el único usuario del producto y el bot es su asesor. Diseñamos para agricultores mayores. Los usuarios de INDAP tienen 56 años en promedio y el 47% no terminó la educación básica. Entre las personas de 60 años o más, el 86,6% usa smartphone y el 20,5% usó un computador en la última semana. [Fuentes en la propuesta](docs/PROPUESTA.md#4-usuario-y-comprador)
 
-El flujo diario vive en WhatsApp, con audio corto, una línea con la cifra clave y confirmaciones simples como **Sí**, **No** y **Repetir**. **Mi historial** es una consulta web opcional de las ventas y los mensajes registrados para su propio número de WhatsApp. El acceso habitual usa ese número y una contraseña. El alta confirma el número por SMS. Para recuperar una contraseña, el equipo verifica la identidad por una vía independiente del número. Los casos ficticios se usan en pruebas aisladas.
+El flujo diario vive en WhatsApp, con audio corto, una línea con la cifra clave y confirmaciones simples como **Sí**, **No** y **Repetir**. **Mi historial** es una consulta web opcional de las ventas y los mensajes registrados para su propio número de WhatsApp. El único ingreso es el enlace de un solo uso que el bot entrega en ese chat al pedir **Mi historial**. La web conserva la sesión del agricultor durante 24 horas o hasta que la cierre. Los casos ficticios se usan en pruebas aisladas.
 
 ## Prioridades de la hackathon
 1. Un flujo de punta a punta que funcione (caso dorado de `data/casos/caso_cebolla.json`).

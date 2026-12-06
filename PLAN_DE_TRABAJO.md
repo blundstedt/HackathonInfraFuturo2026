@@ -13,7 +13,7 @@ Simulador de pruebas ─►   │
                                    │
                          web/lib/tarjetas (Maxi: tarjetas que llegan al chat)
 
-Agricultor ──► Mi historial ──► Supabase Auth ──► sus tratos y mensajes guardados
+Agricultor ──► Mi historial ──► enlace privado por WhatsApp ──► sus tratos y mensajes guardados
 ```
 El contrato entre módulos son los tipos de `web/lib/tipos.ts` y las funciones ya declaradas (stubs con `TODO`) en cada `index.ts`. **Cada uno puede avanzar sin esperar a los demás:** mientras otro módulo no esté listo, usa los datos de `data/casos/caso_cebolla.json` como mock.
 
@@ -39,13 +39,13 @@ Carpetas: `web/lib/motor/`, `web/lib/fuentes/`
 
 ### Maxi: Supabase, chat e historial del agricultor
 Carpetas: `web/supabase/`, `web/lib/db/`, `web/lib/tarjetas/`, `web/app/api/resumen/`, `web/app/simulador/`, `web/app/panel/`
-1. Configurar Supabase y aplicar las migraciones en orden hasta `0013_proteger_clave_personal.sql`. Usar el gestor de secretos del entorno.
+1. Configurar Supabase y aplicar las migraciones en orden hasta la versión 0014 cuando se integre el ingreso desde WhatsApp. Usar el gestor de secretos del entorno.
 2. Probar la proyección comercial y la deduplicación de mensajes por `wa_message_id`.
 3. Crear el proyecto en Vercel (Root Directory = `web`) y cargar las variables. **Listo cuando** `main` se despliega solo.
 4. **Tarjetas en imagen** (`web/lib/tarjetas/`, con `ImageResponse` de Next): "Tarjeta del trato" (lo acordado, en letra grande y con pocos números) y "Tarjeta del reclamo" (el cobro no acordado y lo que corresponde). Se envían al chat como imagen para guardarlas o reenviarlas al comprador. **Listo cuando** la tarjeta del caso dorado se lee bien en un teléfono.
 5. Mantener las consultas y mensajes de seguimiento en WhatsApp. Registrar el consentimiento específico de los recordatorios de pago antes de habilitarlos. Los resúmenes semanales quedan como trabajo futuro.
 6. Simulador `/simulador`. Usa `procesarMensaje()` en el entorno de ensayo con datos de prueba.
-7. **Historial personal** en `/panel`. Ingresar con el mismo número de WhatsApp y contraseña, con un código SMS al crear la primera contraseña. La recuperación de una contraseña existente requiere asistencia y evidencia de identidad independiente del teléfono. Mostrar al titular sus tratos, liquidaciones, reclamos y mensajes registrados. Verificar con dos cuentas que el panel, el JSON y el PDF rechacen lecturas cruzadas. Una cuenta sin actividad ve un historial vacío.
+7. **Historial personal** en `/panel`. Escribir **Mi historial** en el chat del bot y abrir el enlace privado de un solo uso. Mostrar al titular sus tratos, liquidaciones, reclamos y mensajes registrados. Verificar con dos cuentas que el panel, el JSON y el PDF rechacen lecturas cruzadas. Una cuenta sin actividad ve un historial vacío.
 
 ### Benjamín: producto, datos y demo
 Carpetas: `docs/`, `data/casos/`, `DEMO.md`, `README.md`

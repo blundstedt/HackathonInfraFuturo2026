@@ -8,9 +8,11 @@ Tras verificar el origen del mensaje y guardar el turno, el canal puede llamar a
 
 ## Lectura del panel
 
-El agricultor abre **Mi historial** desde la portada o entra por `/panel/acceso`. Usa el mismo número que conversa con el bot y su contraseña. Para crear la primera contraseña, Supabase Auth envía un código de seis dígitos por SMS. El código permite confirmar el número y el panel se abre después de verificar la nueva contraseña. Los tratos y mensajes aparecen cuando existen datos del mismo número guardados con consentimiento en WhatsApp.
+El acceso de un toque descrito aquí es el contrato objetivo. Su publicación requiere integrar la migración 0014 y probar el canje desde el webhook firmado en el despliegue.
 
-Next mantiene la sesión en cookies del proyecto y la renueva cuando corresponde. El servidor valida el bearer con Supabase Auth y comprueba que la sesión se inició con contraseña (`amr` incluye `password`). Pasa el UUID verificado a `panel_personal_consultar` o al lector del adjunto privado. La misma regla protege el JSON y el PDF desde el panel. La base exige un teléfono confirmado, una única coincidencia del agricultor y consentimiento vigente. Las formas con y sin `+` se entienden como el mismo número. El vínculo vigente se comprueba dentro de la lectura. Un número duplicado, un teléfono nuevo o un UUID de reemplazo requieren resolver el vínculo antes de mostrar un historial existente.
+Escribe **Mi historial** al bot o usa el botón de la portada que prepara ese mensaje. El webhook autentica el remitente y envía a su chat un enlace de cinco minutos, válido una sola vez. Al abrir `/panel/abrir#<ticket>`, el navegador canjea el ticket y obtiene una cookie HttpOnly de 24 horas. Cerrar sesión invalida esa credencial en la base. Para volver a entrar basta con pedir otro enlace al bot.
+
+Las RPC `panel_wa_emitir`, `panel_wa_canjear`, `panel_wa_resolver` y `panel_wa_salir` están reservadas al servidor. La base guarda únicamente resúmenes SHA-256. En cada lectura comprueba la sesión, el agricultor vinculado y su consentimiento. Un enlace de comprobante autoriza únicamente su trato; abrirlo no inicia una sesión en el historial.
 
 `GET /api/panel/*` admite la cookie del portal o, para clientes autorizados, `Authorization: Bearer <access_token>`. Las listas y la cronología admiten `limit` (1–250, 100 por defecto) y `offset` (desde cero). `agricultores` contiene un máximo de un titular. Las métricas se calculan con sus tratos. Con un teléfono confirmado que aún carece de actividad, las listas comerciales quedan vacías y las métricas en cero. `precios` ofrece la referencia ODEPA que comparten las sesiones autenticadas.
 
@@ -18,8 +20,8 @@ Next mantiene la sesión en cookies del proyecto y la renueva cuando corresponde
 
 ### Habilitar en un preview
 
-1. Conecta el preview a un proyecto Supabase de desarrollo y configura `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` y `SUPABASE_SERVICE_ROLE_KEY` de ese proyecto. Aplica las migraciones pendientes en orden hasta `0013_proteger_clave_personal.sql`.
-2. Habilita el alta por teléfono con confirmación obligatoria en Supabase Auth. Configura el proveedor de SMS y usa números de prueba habilitados para recibir su código. Verifica el alta inicial y que una sesión iniciada solamente por SMS no lea el historial ni cambie una contraseña existente.
+1. Conecta el preview a un proyecto Supabase de desarrollo y configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` de ese proyecto. Aplica las migraciones pendientes en orden hasta la versión 0014.
+2. Configura el webhook firmado de Vonage y el origen HTTPS del panel. Verifica desde el teléfono autorizado que el enlace abre el historial una vez y que caduca tras cinco minutos.
 3. Configura `PANEL_MODO=real` para probar el historial privado. Deja `PANEL_API_ORIGIN` sin definir cuando el panel y su API están en el mismo despliegue. Los ejemplos y el simulador se usan en un entorno de ensayo aislado con `PANEL_MODO=demo`.
 4. Usa dos cuentas de prueba en perfiles de navegador distintos. Confirma que cada sesión abra su propio trato y que las URLs de la otra devuelvan HTTP 404. Cierra sesión y vuelve a consultar el expediente para verificar que requiere acceso.
 
@@ -31,7 +33,7 @@ El expediente devuelve la última versión del acuerdo y la última liquidación
 
 | Situación | HTTP |
 | --- | --- |
-| Sesión de contraseña ausente o inválida en la API del panel, el JSON o los medios privados | 401 |
+| Sesión de WhatsApp ausente o inválida en la API del panel, el JSON o los medios privados | 401 |
 | Descarga privada de PDF sin permiso | 404 |
 | Detalle ajeno, inexistente o expediente sin acuerdo | 404 |
 | Comprobante sin token válido, vencido o revocado | 404 |
@@ -167,44 +169,4 @@ La retirada del consentimiento cierra las lecturas del historial y del comproban
 
 ## Identidad del agricultor
 
-La migración 0011 conserva un vínculo por número canónico para la cuenta de Auth y el agricultor. Una cuenta existente sin teléfono confirmado queda sin historial. Si cambia el teléfono, expira la autorización de ese vínculo hasta comprobar de nuevo el número original. Una nueva cuenta creada con un número ya vinculado queda sin acceso al historial anterior. Los duplicados históricos quedan pendientes de revisión aun si más tarde desaparece una de las filas. Una reasignación requiere comprobar la identidad del titular y resolver el vínculo operativamente. El consentimiento para recordatorios se registra por separado.
-
-## Recuperación asistida de contraseña
-
-El código SMS acredita el control actual del número. La recuperación de una contraseña existente requiere comprobar la identidad por una vía independiente. Por ejemplo, verifica al titular en persona o contacta a un canal alternativo acordado antes de la pérdida y coteja datos del expediente que el equipo ya conoce. Mantén cerrado el acceso cuando falte esa evidencia. Antes de exponer el historial de una base anterior al vínculo con Auth, revisa la continuidad de esos números con el titular. El alta ordinaria sigue disponible para quien empieza a usar el bot.
-
-La migración 0013 descarta el hash provisional de GoTrue al confirmar por primera vez un teléfono de una cuenta sin identidad confirmada previa. Una vez establecida la contraseña, las APIs de GoTrue quedan sujetas a la misma protección. Después de actualizar GoTrue, prueba en staging tanto el alta como el ingreso con una contraseña existente antes de desplegar.
-
-Un operador con acceso SQL directo autoriza solo el reemplazo del UUID verificado y del hash exacto dentro de una transacción. Usa un hash bcrypt compatible con GoTrue generado en una herramienta de confianza. La persona establece la contraseña por el canal de asistencia comprobado. Guarda únicamente el resultado de la verificación en el registro de soporte y mantén la contraseña y su hash fuera de tickets y logs. En el siguiente ejemplo `titular` y `nueva_huella_bcrypt` son parámetros privados de `psql`.
-
-```sql
-begin;
-
-select id from auth.users where id = :'titular'::uuid for update;
-
-insert into panel_identidad.cambios_asistidos(id, huella)
-values (:'titular'::uuid, sha256(convert_to(:'nueva_huella_bcrypt', 'UTF8')))
-on conflict (id) do update set huella = excluded.huella, transaccion = excluded.transaccion;
-
-update auth.users
-set encrypted_password = :'nueva_huella_bcrypt', updated_at = now()
-where id = :'titular'::uuid
-returning id;
-
-update auth.refresh_tokens set revoked = true where user_id = :'titular';
-delete from auth.sessions where user_id = :'titular'::uuid;
-
-commit;
-```
-
-Confirma que se actualizó exactamente el usuario verificado. El trigger consume el permiso con ese cambio y la vigencia termina con la transacción. Verifica que el titular entre con la nueva contraseña y que las sesiones anteriores queden cerradas. Si se perdió el control de un teléfono, revisa además los enlaces de WhatsApp activos de ese agricultor.
-
-## Habilitación del canal
-
-El webhook verifica el origen del mensaje antes de identificar al agricultor o descargar medios. Emite el comprobante después de que `guardarConversacion` complete la proyección y agrega el enlace a la entrega de WhatsApp después de registrar el turno. Cada enlace nuevo es una credencial independiente para el mismo trato. Para retirar un enlace conocido, usa `revocarComprobante(token)`. Si el agricultor perdió el teléfono, el responsable del servicio puede revocar los enlaces del trato en Supabase tras verificar al titular.
-
-```sql
-update public.comprobantes
-set revocado_en = now()
-where caso_id = :uuid_del_trato and revocado_en is null;
-```
+En el modelo anterior, la migración 0011 conserva un vínculo por número canónico para la cuenta de Auth y el agricultor. Una cuenta existente sin teléfono confirmado queda sin historial. Si cambia el teléfono, expira la autorización de ese vínculo hasta comprobar de nuevo el número original. Una nueva cuenta creada con un número ya vinculado queda sin acceso al historial anterior. Los duplicados históricos quedan pendientes de revisión aun si más tarde desaparece una de las filas. Una reasignación requiere comprobar la identidad del titular y resolver el vínculo operativamente. El consentimiento para recordatorios se registra por separado.
