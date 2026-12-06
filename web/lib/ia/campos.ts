@@ -1,3 +1,4 @@
+import { normalizarNumeros } from "./numeros.ts";
 import type { CargoDeclarado, Liquidacion, Oferta } from "@/lib/tipos";
 
 export function simple(texto: string) {
@@ -39,7 +40,7 @@ function separar(texto: string) {
 const duda = /[¿?]|\b(?:no se|no estoy segur[oa]|no recuerdo|quiza[s]?|tal vez|creo que|podria|depende|por confirmar|no tengo claro|aun no)\b/;
 const cierre = /^(?:sin (?:otros? |mas )?(?:cargos|descuentos)(?: adicionales)?|no (?:hay|acordamos|se acordaron) (?:otros? |mas |ningun )?(?:cargos?|descuentos?)(?: adicionales)?|(?:estos|esos) son todos los (?:cargos|descuentos))$/;
 function validaCierre(texto: string) {
-  const frases = separar(simple(texto));
+  const frases = frasesOferta(simple(texto));
   return !duda.test(simple(texto)) && frases.some(frase => cierre.test(frase));
 }
 
@@ -61,14 +62,22 @@ export function validarOferta(datos: unknown, texto = ""): DatosOferta {
     volumenKg: cantidad(d.volumenKg, true) ? d.volumenKg : undefined, rechazoPct: cantidad(d.rechazoPct) && d.rechazoPct <= 100 ? d.rechazoPct : undefined };
 }
 
+function frasesOferta(texto: string) {
+  return separar(texto).flatMap(frase => {
+    if (duda.test(simple(frase)) || /\bno\b/i.test(frase)) return [frase];
+    // Los motores de dictado pueden devolver un párrafo sin signos de puntuación.
+    return frase.split(/\s+(?:y\s+)?(?=(?:mi flete|sin flete|flete a cargo|retira en|entrego en|paga(?:n)? (?:solo|todo)|sin (?:otros )?(?:descuentos|cargos)|rechazo (?:de |del )?\d|volumen |tengo |vendo )\b)/i);
+  });
+}
+
 export function leerOfertaLocal(texto: string): DatosOferta {
   const oferta: Partial<Oferta> = {};
   let volumenKg: number | undefined, rechazoPct: number | undefined;
   const cargos: CargoDeclarado[] = [];
   let mencionaCargosSinDetalle = false;
-  for (const original of separar(texto)) {
-    const t = simple(original);
-    if (duda.test(t)) continue;
+  for (const original of frasesOferta(texto)) {
+    const t = normalizarNumeros(simple(original));
+    if (duda.test(t) || /\d\s+(?:o|a)\s+\d/.test(t)) continue;
     const comprador = original.match(/^comprador\s*[:=]\s*(.+)$/i)
       ?? original.match(/^([a-záéíóúüñ][\p{L}\d -]{1,79}?)\s+(?:me\s+)?ofrece\b/iu);
     if (comprador && !/^(?:no|el flete|no se|me)\b/.test(simple(comprador[1]))) oferta.comprador = { nombre: comprador[1].trim() };
@@ -108,7 +117,7 @@ export function leerOfertaLocal(texto: string): DatosOferta {
       const pagaComprador = /\b(?:paga (?:el )?comprador|comprador (?:lo )?paga|a cargo del comprador|por cuenta del comprador)\b/.test(t);
       if (pagaComprador || /\bsin flete\b/.test(t)) oferta.fleteCargoAgricultor = 0;
       else {
-        const flete = t.match(/(?:^|\bmi )flete(?: a mi cargo)?(?: es| de|:)?\s*\$?\s*(\d[\d.,]*)/);
+        const flete = t.match(/(?:^|\bmi )flete(?: a mi cargo)?(?: es| son| de|:)?\s*\$?\s*(\d[\d.,]*)/);
         if (flete) oferta.fleteCargoAgricultor = numeroCL(flete[1]);
       }
     }

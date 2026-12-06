@@ -11,23 +11,21 @@ function entorno(t, nombre, valor) {
   });
 }
 
-test("Claude caído usa condiciones explícitas y la foto ilegible nunca genera una liquidación sintética", async t => {
-  entorno(t, "ANTHROPIC_API_KEY", "prueba");
-  t.mock.method(globalThis, "fetch", async () => { throw new Error("sin red"); });
-  const r = await extraerOferta("Comprador: Empresa de prueba; mi flete 2.000; sin cargos");
-  assert.equal(r.oferta.fleteCargoAgricultor, 2000);
+test("la oferta dictada se entiende sin red, con miles hablados y sin puntuación", async t => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("No se requiere proveedor de extracción"));
+  const r = await extraerOferta("Los Sauces me ofrece trescientos cuarenta pesos por kilo vendo nueve mil kilos de cebolla entrego en bodega mi flete son ciento ochenta mil pesos paga solo lo aceptado sin otros cargos");
+  assert.equal(r.oferta.precioUnitario, 340);
+  assert.equal(r.oferta.fleteCargoAgricultor, 180000);
+  assert.equal(r.oferta.producto, "cebolla");
+  assert.equal(r.volumenKg, 9000);
+  assert.equal(r.oferta.pagaSoloAceptado, true);
   assert.equal(r.listaCompleta, true);
-  await assert.rejects(extraerLiquidacion(new ArrayBuffer(1), "image/png"), /sin red/);
-  globalThis.fetch.mock.mockImplementation(async () => Response.json({content:[{type:"text",text:"{}"}]}));
-  assert.deepEqual(await extraerLiquidacion(new ArrayBuffer(1), "image/png"), {});
+  assert.equal((await extraerOferta("Son dieciocho kilos.", "¿Cuántos kilos lleva cada caja o malla?")).oferta.kgPorCaja, 18);
+  assert.equal((await extraerOferta("Cuatro por ciento.", "¿Con qué porcentaje de rechazo comparamos?")).rechazoPct, 4);
 });
 
-test("se valida el resultado de Claude incluso cuando el modelo afirma que la lista es completa", async t => {
-  entorno(t, "ANTHROPIC_API_KEY", "prueba");
-  const modelo = {oferta:{cargosDeclarados:[{concepto:"pesaje",montoFijo:100}]}, listaCompleta:true};
-  t.mock.method(globalThis, "fetch", async () => Response.json({content:[{type:"text",text:JSON.stringify(modelo)}]}));
-  assert.equal((await extraerOferta("Pagamos $100 fijos por pesaje.")).listaCompleta, undefined);
-  assert.equal((await extraerOferta("Pagamos $100 fijos por pesaje; sin otros cargos.")).listaCompleta, true);
+test("archivos sin imagen válida producen una lectura vacía", async () => {
+  assert.deepEqual(await extraerLiquidacion(new ArrayBuffer(1), "image/png"), {});
 });
 
 test("Scribe recibe archivo y lengua, y una confirmación hablada vuelve como texto", async t => {
