@@ -1,6 +1,5 @@
 // Ofertas que dice el agricultor, de cualquier cultivo y unidad. La IA solo copia lo que se dijo (unidad y precio);
 // la conversión a precio por kilo y los datos que faltan se resuelven aquí, sin IA.
-import { precioPorKgDesdeUnidad } from "../motor/index.ts";
 import type { Oferta } from "@/lib/tipos";
 
 // tipos.ts no tiene un campo para el nombre de la unidad: viaja dentro de la oferta (el JSON guardado lo conserva).
@@ -15,6 +14,7 @@ export interface OfertaCruda {
   retiraEnPredio: boolean;
   fleteCargoAgricultor: number;
   pagaSoloAceptado: boolean;
+  plazoPagoDias?: number; // días que tiene el comprador para pagar, solo si lo dijo
 }
 
 export interface CrudoExtraccion {
@@ -56,19 +56,21 @@ export function conArticulo(unidad?: string): string {
   return `${MASCULINAS.has(u) ? "el" : "la"} ${u}`;
 }
 
-// Convierte lo dicho a una oferta del contrato. Tonelada y quintal pasan a precio por kilo; saco, caja, malla,
-// bandeja y similares quedan "por caja" con los kilos de cada una. Si falta un dato, se pregunta en "faltantes".
+// Convierte lo dicho a una oferta del contrato. El precio y la unidad se conservan tal como se dijeron: tonelada y quintal
+// quedan "por caja" con 1.000 y 100 kg, igual que saco, caja, malla y bandeja con los kilos de cada una.
+// La conversión a kilos y el redondeo del importe los hace el motor. Si falta un dato, se pregunta en "faltantes".
 export function normalizarOferta(o: OfertaCruda, i: number, producto: string, faltantes: string[]): OfertaConUnidad {
   const unidad = normalizarUnidad(o.unidad);
   let modalidad = o.modalidad ?? "por_kilo";
-  let precio = o.precioUnitario;
+  const precio = o.precioUnitario;
   let kgPorCaja = o.kgPorCaja;
   let nombreUnidad = unidad;
   if (unidad) {
     if (KILO.test(unidad)) modalidad = "por_kilo";
     else if (TONELADA.test(unidad) || QUINTAL.test(unidad)) {
-      precio = precioPorKgDesdeUnidad(precio, TONELADA.test(unidad) ? KG_POR_TONELADA : KG_POR_QUINTAL);
-      modalidad = "por_kilo";
+      modalidad = "por_caja";
+      kgPorCaja = TONELADA.test(unidad) ? KG_POR_TONELADA : KG_POR_QUINTAL;
+      nombreUnidad = TONELADA.test(unidad) ? "tonelada" : "quintal";
     } else modalidad = "por_caja";
   }
   if (modalidad === "por_kilo") {
@@ -78,7 +80,7 @@ export function normalizarOferta(o: OfertaCruda, i: number, producto: string, fa
     nombreUnidad = nombreUnidad && !KILO.test(nombreUnidad) ? nombreUnidad : "caja";
     if (!(kgPorCaja && kgPorCaja > 0)) faltantes.push(`¿Cuántos kilos trae cada ${nombreUnidad} que te ofrece ${o.comprador}?`);
   }
-  const { comprador, unidad: _u, modalidad: _m, precioUnitario: _p, kgPorCaja: _k, ...resto } = o;
+  const { comprador, unidad: _u, modalidad: _m, precioUnitario: _p, kgPorCaja: _k, plazoPagoDias, ...resto } = o;
   return {
     ...resto,
     id: String.fromCharCode(65 + i),
@@ -89,6 +91,8 @@ export function normalizarOferta(o: OfertaCruda, i: number, producto: string, fa
     ...(kgPorCaja ? { kgPorCaja } : {}),
     ...(nombreUnidad ? { unidad: nombreUnidad } : {}),
     cargosDeclarados: [],
+    // El cron de pagos lo lee como entero: solo se conserva un plazo de 1 a 365 días.
+    ...(plazoPagoDias && Number.isInteger(plazoPagoDias) && plazoPagoDias > 0 && plazoPagoDias <= 365 ? { plazoPagoDias } : {}),
   };
 }
 

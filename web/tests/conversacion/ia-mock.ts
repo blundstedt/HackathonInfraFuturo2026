@@ -4,6 +4,8 @@ import { EXTRACCIONES, INTERPRETACIONES, caso, normalizar } from "./fixtures.mjs
 import { normalizarExtraccion, type CrudoExtraccion } from "../../lib/ia/ofertas.ts";
 
 export const llamadas: { funcion: string; texto: string }[] = [];
+// Una prueba puede poner aquí la liquidación que "leyó" la foto (por ejemplo con otros conceptos de cobro).
+export const lectura: { liquidacion?: object } = {};
 
 export async function extraerOfertas(texto: string) {
   llamadas.push({ funcion: "extraerOfertas", texto });
@@ -15,7 +17,7 @@ export async function extraerOfertas(texto: string) {
 
 export async function extraerLiquidacion(_imagenBase64: string, _mimeType: string) {
   llamadas.push({ funcion: "extraerLiquidacion", texto: "" });
-  return { comprador: "Valle Sur", ...structuredClone(caso.liquidacionB) };
+  return { comprador: "Valle Sur", ...structuredClone(lectura.liquidacion ?? caso.liquidacionB) };
 }
 
 export async function interpretarMensaje(texto: string, _contexto: object) {

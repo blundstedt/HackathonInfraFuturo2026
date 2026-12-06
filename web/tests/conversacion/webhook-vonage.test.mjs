@@ -497,3 +497,80 @@ test("los respaldos locales sólo sirven claves existentes y en Vercel responden
     globalThis.__tarjetas.delete(id);
   }
 });
+
+// ---------- Persona de confianza y recordatorio de pago por Vonage ----------
+
+function conversacionEnCierre(telefono, extra = {}, oferta = {}) {
+  const ofertas = structuredClone(caso.ofertas).map((o, i) => (i === 0 ? { ...o, ...oferta } : o));
+  db.tabla("agricultores").push({ id: crypto.randomUUID(), telefono, consentimiento_at: "2026-12-06T00:00:00Z" });
+  db.tabla("bot_conversaciones").push({
+    telefono,
+    estado: { telefono, estado: "esperando_trato", consentimiento: true, rechazoSupuesto: 0.04, volumenKg: 9000, ofertas, comparacion: { mejorOfertaId: ofertas[0].id }, historial: [], ...extra },
+  });
+}
+const de = (telefono) => (uuid, texto) => ({ ...evento(uuid, texto), from: telefono });
+
+test("la copia a la persona de confianza autorizada se envía de verdad, una sola vez y sin avisos simulados", { timeout: 30_000 }, async () => {
+  const telefono = "56900000003";
+  conversacionEnCierre(telefono, { seguimiento: { confianza: { nombre: "Ana", telefono: "56911112222", autorizadaAt: "2026-12-06T00:00:00Z" } } });
+  const mio = de(telefono);
+  const desde = enviados.length;
+  const cierre = mio("copia-real-cierre", "sí");
+  await postear(cierre);
+  await esperarTareas();
+
+  const copias = enviados.slice(desde).filter((m) => m.to === "56911112222");
+  assert.equal(copias.length, 1, "la persona de confianza recibe una copia");
+  assert.equal(copias[0].from, "14157386102");
+  assert.equal(copias[0].message_type, "text");
+  assert.match(copias[0].text, /^Hola Ana, soy Acordao\. Quien te tiene de confianza anotó un trato de cebolla con /);
+  assert.match(copias[0].text, /«quitar persona de confianza»/);
+  const alAgricultor = enviados.slice(desde).filter((m) => m.to === telefono);
+  assert.ok(alAgricultor.some((m) => /Le mandé una copia corta de este trato a Ana/.test(m.text ?? m.image?.caption ?? "")));
+  assert.doesNotMatch(JSON.stringify(enviados.slice(desde)), /\[SIMULADO\]|contacto ficticio/);
+
+  const guardada = db.tabla("mensajes").find((f) => f.detalle?.copia_confianza && f.wa_message_id.startsWith("vonage:copia-real-cierre:"));
+  assert.equal(guardada?.detalle.estado, "aceptada");
+  assert.ok(guardada.detalle.message_uuid);
+  assert.ok(!guardada.contenido.includes("56911112222"), "el número de la otra persona no se guarda en el historial");
+
+  await postear(cierre); // reintento de Vonage: no vuelve a copiar
+  await esperarTareas();
+  assert.equal(enviados.slice(desde).filter((m) => m.to === "56911112222").length, 1);
+});
+
+test("autorizar por WhatsApp guarda la persona de confianza y el recordatorio en la ficha, y se pueden quitar", { timeout: 60_000 }, async () => {
+  const telefono = "56900000004";
+  conversacionEnCierre(telefono, {}, { plazoPagoDias: 7 });
+  const mio = de(telefono);
+  const ficha = () => db.tabla("agricultores").find((a) => a.telefono === telefono);
+  const decir = async (uuid, texto) => {
+    const desde = enviados.length;
+    await postear(mio(uuid, texto));
+    await esperarTareas();
+    return enviados.slice(desde);
+  };
+  const dicho = (envios) => envios.filter((m) => m.to === telefono).map((m) => m.text ?? m.image?.caption ?? "").join("\n");
+
+  assert.match(dicho(await decir("aut-1", "sí")), /¿Quieres que le avise a alguien de confianza/);
+  assert.equal(ficha().confianza_telefono, undefined);
+  assert.match(dicho(await decir("aut-2", "sí")), /¿Cómo se llama esa persona\?/);
+  assert.match(dicho(await decir("aut-3", "Ana")), /WhatsApp de Ana/);
+  const numero = await decir("aut-4", "9 1111 2222");
+  assert.match(dicho(numero), /Anotado: le aviso a Ana \(\+56 9 1111 2222\)/);
+  assert.match(dicho(numero), /Este trato se paga a 7 días/);
+  assert.equal(numero.filter((m) => m.to === "56911112222").length, 1, "la copia del trato sale al confirmar el número");
+  assert.equal(ficha().confianza_nombre, "Ana");
+  assert.equal(ficha().confianza_telefono, "56911112222");
+  assert.ok(ficha().confianza_autorizada_at);
+
+  assert.match(dicho(await decir("aut-5", "sí")), /Listo, te aviso el \d{1,2} de \p{L}+ para revisar el pago/u);
+  assert.ok(ficha().recordatorios_autorizados_at, "el cron de pagos solo avisa a quien lo autorizó");
+
+  assert.match(dicho(await decir("aut-6", "quitar persona de confianza")), /ya no le aviso a Ana/);
+  assert.equal(ficha().confianza_nombre, null);
+  assert.equal(ficha().confianza_telefono, null);
+  assert.equal(ficha().confianza_autorizada_at, null);
+  assert.match(dicho(await decir("aut-7", "quitar recordatorio de pago")), /no te voy a recordar el pago/);
+  assert.equal(ficha().recordatorios_autorizados_at, null);
+});

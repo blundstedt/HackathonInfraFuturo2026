@@ -16,6 +16,7 @@ const AMBAS = { producto: "cebolla", volumenKg: 9000, ofertas: [DON_PATO, VALLE_
 
 // ---- Otros cultivos y unidades
 export const PAPAS_SACO = "Tengo seis mil kilos de papas. Frutas del Sur me paga cuarenta y dos mil el saco y las retira en el campo.";
+export const PAPAS_PLAZO = "Tengo seis mil kilos de papas. Frutas del Sur me paga cuarenta y dos mil el saco de veinticinco kilos a treinta días y las retira en el campo.";
 export const NUECES_TRES =
   "Tengo dos mil kilos de nueces. Nogales del Sur paga ochenta mil el quintal puesto en su bodega y solo paga lo que acepta, Agro Maule da tres millones la tonelada con retiro, y Frutos Secos Ltda paga cuatro mil la bandeja de dos kilos.";
 export const NUECES_CUATRO = NUECES_TRES + " Otra oferta paga 1200 por kilo.";
@@ -34,6 +35,7 @@ export const EXTRACCIONES = {
   [normalizar(OFERTAS)]: AMBAS,
   [normalizar(OFERTAS_HABLADAS)]: AMBAS,
   [normalizar(PAPAS_SACO)]: { producto: "papas", volumenKg: 6000, ofertas: [SACO], faltantes: [] },
+  [normalizar(PAPAS_PLAZO)]: { producto: "papas", volumenKg: 6000, ofertas: [{ ...SACO, kgPorCaja: 25, plazoPagoDias: 30 }], faltantes: [] },
   [normalizar("25 kilos")]: { producto: "papas", volumenKg: 6000, ofertas: [{ ...SACO, kgPorCaja: 25 }], faltantes: [] },
   [normalizar(NUECES_TRES)]: {
     producto: "nueces", volumenKg: 2000, faltantes: [],
