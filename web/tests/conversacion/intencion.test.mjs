@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { createHash, createHmac } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,40 +15,17 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = "clave-de-prueba";
 process.env.VONAGE_API_KEY = "key-de-prueba";
 process.env.VONAGE_API_SECRET = "secret-de-prueba";
 process.env.ACORDAO_URL = "https://comprobantes.test";
-const SECRETO = (process.env.VONAGE_SIGNATURE_SECRET = "firma-de-prueba");
 process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-intencion-")));
 
 const db = crearSupabaseFalso();
-const enviados = [];
-const accesos = [];
-const comprobantes = [];
-let transcripcion = "";
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
-  if (u.origin === SUPABASE_URL) {
-    if (u.pathname === "/rest/v1/rpc/panel_wa_emitir") {
-      const pedido = JSON.parse(init.body);
-      accesos.push(pedido);
-      return Response.json(db.tabla("agricultores").some((a) => a.telefono === pedido.p_telefono && a.consentimiento_at));
-    }
-    if (u.pathname === "/rest/v1/rpc/comprobante_emitir") {
-      comprobantes.push(JSON.parse(init.body));
-      return Response.json({ caso_id: "86d00000-0000-4000-8000-000000000001", expira_en: "2026-12-13T00:00:00Z" });
-    }
-    if (u.pathname === "/rest/v1/rpc/expediente_resolver") return Response.json(null);
-    return db.atender(u, init);
-  }
-  if (u.hostname === "api-us.nexmo.com" && u.pathname === "/v3/media/audio") return new Response(transcripcion, { headers: { "content-type": "audio/ogg" } });
-  if (/nexmo\.com|vonage\.com/.test(u.hostname) && u.pathname.endsWith("/messages")) {
-    enviados.push(JSON.parse(init.body));
-    return Response.json({ message_uuid: `salida-${enviados.length}` }, { status: 202 });
-  }
-  return new Response("", { status: 404 });
+  if (u.origin !== SUPABASE_URL) return new Response(null, { status: 404 });
+  if (u.pathname === "/rest/v1/rpc/expediente_resolver") return Response.json(null);
+  return db.atender(u, init);
 };
 
 register("./cargador.mjs", import.meta.url);
-register("./cargador-rutas.mjs", import.meta.url);
-const { POST } = await import("../../app/api/vonage/route.ts");
 const { procesarMensaje } = await import("../../lib/canal/index.ts");
 const { decidirHistorial, pideComprobante, comandoTrato, elegirPorFecha } = await import("../../lib/canal/intencion.ts");
 
@@ -84,28 +60,6 @@ db.tabla("reclamos").push({ liquidacion_id: "55555555-aaaa-4000-8000-00000000000
 
 const ref = (id) => id.replace(/-/g, "").slice(0, 8);
 
-// ---------- Webhook de Vonage ----------
-
-const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-function firmar(cuerpo) {
-  const cabeza = b64({ alg: "HS256", typ: "JWT" });
-  const datos = b64({ iat: Math.floor(Date.now() / 1000), jti: crypto.randomUUID(), payload_hash: createHash("sha256").update(cuerpo).digest("hex") });
-  return `Bearer ${cabeza}.${datos}.${createHmac("sha256", SECRETO).update(`${cabeza}.${datos}`).digest("base64url")}`;
-}
-let n = 0;
-async function vonage(from, mensaje) {
-  const e = { channel: "whatsapp", message_uuid: `intencion-${++n}`, from, to: "14157386102", timestamp: new Date().toISOString(), ...mensaje };
-  const cuerpo = JSON.stringify(e);
-  const res = await POST(new Request("https://acordao.test/api/vonage", { method: "POST", body: cuerpo, headers: { "content-type": "application/json", host: "acordao.test", authorization: firmar(cuerpo) } }));
-  assert.equal(res.status, 200);
-  const tareas = (globalThis.__tareasAfter ??= []);
-  while (tareas.length) await Promise.all(tareas.splice(0));
-}
-const texto = (from, t) => vonage(from, { message_type: "text", text: t });
-const audio = (from, t) => { transcripcion = t; return vonage(from, { message_type: "audio", audio: { url: "https://api-us.nexmo.com/v3/media/audio?x=1" } }); };
-const cuerpos = (desde = 0) => enviados.slice(desde).map((m) => m.text ?? m.custom?.text?.body ?? m.image?.caption ?? "");
-const enlacesHistorial = (desde) => cuerpos(desde).filter((t) => /\/panel\/abrir#[a-f0-9]{64}/.test(t));
-
 test("reglas del historial: tolera tildes, errores de tipeo y frases distintas", () => {
   for (const frase of ["Mi historial", "  MÍ HISTORIÁL  ", "dame el link para ver mi plataforma", "qioero iniciar el panel", "¿dónde puedo ver mis ventas?", "mandame el enlace de mi istorial", "quiero ver mi pannel"]) {
     assert.equal(decidirHistorial(frase), "alta", frase);
@@ -124,77 +78,6 @@ test("reglas del comprobante y de los mensajes del frontend", () => {
   assert.deepEqual(comandoTrato("Comprobante trato 1a2b3c4d"), { tipo: "comprobante", ref: "1a2b3c4d" });
   assert.equal(comandoTrato("Corregir trato 1a2b3c"), null);
   assert.equal(elegirPorFecha("la del jueves", ["2026-12-03T15:00:00Z", "2026-11-30T15:00:00Z"]), 0);
-});
-
-test("texto: tres formas de pedir el enlace entregan el mismo enlace de un solo uso", { timeout: 20_000 }, async () => {
-  for (const frase of ["dame el link para ver mi plataforma", "qioero iniciar el panel", "¿dónde puedo ver mis ventas?"]) {
-    const desde = enviados.length;
-    const antes = accesos.length;
-    await texto(TELEFONO, frase);
-    assert.equal(accesos.length, antes + 1, frase);
-    const [msg] = enviados.slice(desde);
-    assert.equal(msg.to, TELEFONO);
-    assert.equal(msg.message_type, "custom");
-    assert.match(msg.custom.text.body, /https:\/\/comprobantes\.test\/panel\/abrir#[a-f0-9]{64}/);
-    assert.equal(accesos.at(-1).p_telefono, TELEFONO);
-  }
-});
-
-test("audio transcrito: pide el enlace igual que por texto, sin guardarlo en el chat", { timeout: 20_000 }, async () => {
-  const desde = enviados.length;
-  const antes = accesos.length;
-  await audio(TELEFONO, "oye dame el link pa ver mi plataforma");
-  assert.equal(accesos.length, antes + 1);
-  assert.equal(accesos.at(-1).p_telefono, TELEFONO);
-  assert.equal(enlacesHistorial(desde).length, 1);
-  const token = /#([a-f0-9]{64})/.exec(enlacesHistorial(desde)[0])[1];
-  assert.ok(!JSON.stringify(db.tabla("mensajes")).includes(token), "el enlace no queda en los mensajes guardados");
-  assert.ok(!JSON.stringify(db.tabla("bot_conversaciones")).includes(token));
-});
-
-test("sin consentimiento ni el texto ni el audio entregan el enlace", { timeout: 20_000 }, async () => {
-  const desde = enviados.length;
-  const antes = accesos.length;
-  await audio(OTRO.replace("12", "13"), "dame el link para ver mi historial");
-  await texto(OTRO.replace("12", "14"), "quiero iniciar el panel");
-  assert.equal(accesos.length, antes);
-  assert.equal(enlacesHistorial(desde).length, 0);
-  assert.match(cuerpos(desde).join("\n"), /¿Aceptas\?/);
-});
-
-test("confianza baja: pregunta antes de mandar el enlace y respeta el no", { timeout: 20_000 }, async () => {
-  let desde = enviados.length;
-  let antes = accesos.length;
-  await texto(TELEFONO, "historial");
-  assert.match(cuerpos(desde).join("\n"), /¿Quieres que te mande el enlace a tu historial\?/);
-  assert.equal(accesos.length, antes);
-  await texto(TELEFONO, "sí");
-  assert.equal(accesos.length, antes + 1);
-  assert.equal(enlacesHistorial(desde).length, 1);
-
-  desde = enviados.length;
-  antes = accesos.length;
-  await texto(TELEFONO, "mis ventas");
-  await texto(TELEFONO, "no");
-  assert.equal(accesos.length, antes);
-  assert.match(cuerpos(desde).at(-1), /no te mando el enlace/);
-});
-
-test("comprobante en lenguaje natural por WhatsApp: un solo trato lo entrega, dos obligan a elegir", { timeout: 30_000 }, async () => {
-  let desde = enviados.length;
-  await texto(TELEFONO, "mándame el comprobante de la cebolla");
-  assert.equal(comprobantes.at(-1).p_clave, "clave-cebolla");
-  assert.equal(comprobantes.at(-1).p_telefono, TELEFONO);
-  assert.match(cuerpos(desde).join("\n"), /Tu comprobante: https:\/\/comprobantes\.test\/trato\/ver#[a-f0-9]{64}/);
-
-  desde = enviados.length;
-  const antes = comprobantes.length;
-  await texto(TELEFONO, "mándame el comprobante de las papas");
-  assert.equal(comprobantes.length, antes, "con dos posibles no se manda ninguno");
-  assert.match(cuerpos(desde).join("\n"), /¿La del lunes o la del jueves\?/);
-  await texto(TELEFONO, "la del jueves");
-  assert.equal(comprobantes.at(-1).p_clave, "clave-papas-jueves");
-  assert.equal(comprobantes.length, antes + 1);
 });
 
 // ---------- procesarMensaje directo ----------

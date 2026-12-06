@@ -9,7 +9,6 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { crearSupabaseFalso, SUPABASE_URL } from "./dobles/supabase.mjs";
-import { caso } from "./fixtures.mjs";
 
 for (const k of ["CROMA_API_KEY", "VERCEL", "MEDIA_STORAGE", "ELEVENLABS_API_KEY", "VONAGE_MESSAGES_URL"]) delete process.env[k];
 process.env.SUPABASE_URL = SUPABASE_URL;
@@ -31,6 +30,7 @@ for (const nivel of ["error", "warn", "log", "info"]) console[nivel] = (...a) =>
 
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
+  if (u.hostname === "redactor.test") return Response.json({ choices: [{ message: { content: JSON.stringify({texto:"Te responderé solo por escrito."}) } }] });
   if (u.origin === SUPABASE_URL) {
     const respuestaV2 = rpcV2?.(u.pathname, init.body ? JSON.parse(init.body) : Object.fromEntries(u.searchParams));
     if (respuestaV2) return respuestaV2;
@@ -71,8 +71,6 @@ const { dependenciasAudio, transcribirConConsentimiento } = await import("../../
 const { configEventos } = await import("../../lib/canal/eventos-webhook.ts");
 const { copiaAutorizada, usarPuertoConfianza } = await import("../../lib/canal/confianza-canal.ts");
 const { textoDeVoz, conVozCompleta } = await import("../../lib/canal/voz-respuesta.ts");
-const { interpretarComandoCanal } = await import("../../lib/canal/consentimiento.ts");
-const { redactar } = await import("../../lib/canal/log-seguro.ts");
 configEventos.esperaReintentoMs = 0;
 
 // Doble de la transcripción: cuenta las llamadas y se programa por prueba.
@@ -111,151 +109,10 @@ function sembrar(telefono, estado = {}) {
   db.tabla("agricultores").push({ id: crypto.randomUUID(), telefono, consentimiento_at: "2026-12-06T00:00:00Z" });
   db.tabla("bot_conversaciones").push({ telefono, estado: { telefono, estado: "inicio", consentimiento: true, rechazoSupuesto: 0.04, ofertas: [], historial: [], ...estado } });
 }
-// Persona que todavía no aceptó nada.
-const sembrarNueva = (telefono) => db.tabla("agricultores").push({ id: crypto.randomUUID(), telefono, consentimiento_at: "2026-12-06T00:00:00Z" });
-const mensajesDe = (telefono) => {
-  const id = ficha(telefono)?.id;
-  return db.tabla("mensajes").filter((f) => f.agricultor_id === id);
-};
-
 test("el trabajador de salidas rechaza solicitudes sin credencial", async () => {
   const respuesta = await GET(new Request("https://acordao.test/api/vonage?tarea=salidas-v2"));
   assert.equal(respuesta.status, 401);
   assert.equal(respuesta.headers.get("cache-control"), "no-store");
-});
-
-test("un audio sin consentimiento no se descarga, no se transcribe ni se guarda, y se pide el permiso y el reenvío", { timeout: 30_000 }, async () => {
-  const T = "56900000101";
-  sembrarNueva(T);
-  const respuesta = await decir(audio(T, "sc-audio-1"));
-
-  assert.equal(stt.llamadas, 0, "la transcripción no puede llamarse antes del consentimiento");
-  assert.equal(descargas.length, 0, "ni siquiera se descarga el audio");
-  assert.equal(objetos.size, 0, "no queda ningún archivo guardado");
-  assert.equal(mensajesDe(T).length, 0, "no se registra el turno");
-  const dice = dicho(respuesta, T);
-  assert.match(dice, /Antes de escuchar tu audio necesito tu permiso/);
-  assert.match(dice, /Todavía no lo escuché ni lo guardé/);
-  assert.match(dice, /mándamelo de nuevo/);
-  assert.equal(conversacion(T).estado, "consentir");
-  assert.equal(conversacion(T).canal.mediaPendiente, "audio");
-  assert.equal(conversacion(T).mensajePendiente, undefined, "no se conserva nada del audio");
-
-  // Acepta el aviso: se le pide reenviar el audio, y recién ahora se transcribe.
-  const acepta = dicho(await decir(texto(T, "sc-si-1", "sí")), T);
-  assert.match(acepta, /Ahora sí puedes mandarme de nuevo tu audio/);
-  assert.equal(conversacion(T).consentimiento, true);
-  assert.equal(conversacion(T).canal.mediaPendiente, undefined);
-  assert.equal(stt.llamadas, 0);
-  stt.siguiente = async () => "hola";
-  await decir(audio(T, "sc-audio-2"));
-  assert.equal(stt.llamadas, 1, "con consentimiento sí se transcribe, una sola vez");
-  assert.ok(mensajesDe(T).some((f) => f.direccion === "entrante" && f.tipo === "audio" && f.contenido === "hola"));
-});
-
-test("una foto sin consentimiento tampoco se descarga ni se lee", { timeout: 30_000 }, async () => {
-  const T = "56900000102";
-  sembrarNueva(T);
-  const antes = descargas.length;
-  const respuesta = await decir({ ...texto(T, "sc-foto-1", ""), message_type: "image", image: { url: "https://api-us.nexmo.com/v3/media/image?x=1" } });
-  assert.equal(descargas.length, antes);
-  assert.match(dicho(respuesta, T), /Antes de ver tu foto necesito tu permiso/);
-  assert.equal(mensajesDe(T).length, 0);
-});
-
-test("un fallo pasajero al transcribir se reintenta una vez y el evento se procesa", { timeout: 30_000 }, async () => {
-  const T = "56900000103";
-  sembrar(T);
-  stt.llamadas = 0;
-  stt.siguiente = async (n) => { if (n === 1) throw new Error("proveedor caído"); return "hola"; };
-  const e = audio(T, "rt-1");
-  const respuesta = await decir(e);
-  assert.equal(stt.llamadas, 2, "un intento fallido y uno que resulta");
-  assert.ok(respuesta.some((m) => m.to === T), "la persona recibe respuesta");
-  assert.doesNotMatch(dicho(respuesta, T), /No pude escuchar|Ahora no pude/);
-  await decir(e); // reentrega del mismo evento
-  assert.equal(stt.llamadas, 2, "un evento ya procesado no se repite");
-  assert.equal(mensajesDe(T).filter((f) => f.direccion === "entrante").length, 1);
-});
-
-test("si sigue fallando se avisa con un texto corto, y una nueva entrega del mismo evento sí se reintenta; después, duplicado", { timeout: 30_000 }, async () => {
-  const T = "56900000104";
-  sembrar(T);
-  stt.llamadas = 0;
-  stt.siguiente = async () => { throw new Error("proveedor caído"); };
-  const e = audio(T, "rt-2");
-  const falla = await decir(e);
-  assert.equal(stt.llamadas, 2);
-  const aviso = dicho(falla, T);
-  assert.match(aviso, /Ahora no pude escuchar el audio\. Mándamelo de nuevo en un ratito o escríbeme/);
-  assert.ok(aviso.length < 160, "respuesta corta");
-  assert.doesNotMatch(aviso, /panel|historial|enlace/i, "no manda a la persona a entrar a ningún panel");
-  assert.equal(mensajesDe(T).length, 0, "un evento fallido no deja turnos a medias");
-
-  stt.siguiente = async () => "hola";
-  const reintento = await decir(e); // el evento quedó en error: se puede volver a procesar
-  assert.equal(stt.llamadas, 3);
-  assert.ok(reintento.some((m) => m.to === T));
-  const otraVez = await decir(e); // ya procesado: duplicado
-  assert.equal(otraVez.length, 0);
-  assert.equal(stt.llamadas, 3);
-  assert.equal(db.tabla("bot_mensajes").filter((f) => f.id === "vonage:rt-2").length, 1);
-});
-
-test("un audio sin voz clara pide repetirlo en texto corto, sin reintentos, y conserva el audio como respaldo", { timeout: 30_000 }, async () => {
-  const T = "56900000105";
-  sembrar(T);
-  stt.llamadas = 0;
-  stt.siguiente = async () => "(ruido)";
-  const respuesta = await decir(audio(T, "il-1"));
-  assert.equal(stt.llamadas, 1, "un audio ilegible no se reintenta");
-  assert.match(dicho(respuesta, T), /No alcancé a escuchar bien ese audio/);
-  const filas = mensajesDe(T).filter((f) => f.direccion === "entrante");
-  assert.equal(filas.length, 1);
-  assert.match(filas[0].media_path, /\.ogg$/, "el audio original queda guardado");
-  assert.equal(conversacion(T).estado, "inicio", "la conversación no avanza con un audio vacío");
-
-  stt.siguiente = async () => { throw new Error("Audio ilegible"); };
-  assert.match(dicho(await decir(audio(T, "il-2")), T), /No alcancé a escuchar bien ese audio/);
-});
-
-test("revocar el consentimiento apaga recordatorios y persona de confianza, y no borra nada de lo guardado", { timeout: 30_000 }, async () => {
-  const T = "56900000106";
-  sembrar(T, { seguimiento: { confianza: { nombre: "Ana", telefono: "56911112222", autorizadaAt: "2026-12-06T00:00:00Z" }, recordatorios: true } });
-  Object.assign(ficha(T), { confianza_nombre: "Ana", confianza_telefono: "56911112222", confianza_autorizada_at: "2026-12-06T00:00:00Z", recordatorios_autorizados_at: "2026-12-06T00:00:00Z" });
-  await decir(texto(T, "rev-0", "hola")); // un turno anterior, que debe seguir guardado
-  const antes = mensajesDe(T).length;
-  assert.ok(antes > 0);
-
-  const r = dicho(await decir(texto(T, "rev-1", "revocar mi consentimiento")), T);
-  assert.match(r, /quité tu autorización/);
-  assert.match(r, /Tus tratos anteriores siguen guardados/);
-  assert.equal(conversacion(T).consentimiento, false);
-  assert.equal(conversacion(T).seguimiento.confianza, undefined);
-  assert.equal(conversacion(T).seguimiento.recordatorios, false);
-  assert.equal(ficha(T).confianza_telefono, null);
-  assert.equal(ficha(T).recordatorios_autorizados_at, null);
-  assert.ok(mensajesDe(T).length >= antes, "la evidencia anterior sigue ahí");
-
-  stt.llamadas = 0;
-  const despues = await decir(audio(T, "rev-2"));
-  assert.equal(stt.llamadas, 0, "sin consentimiento no se transcribe");
-  assert.match(dicho(despues, T), /necesito tu permiso/);
-  const total = mensajesDe(T).length;
-  await decir(texto(T, "rev-3", "hola"));
-  assert.equal(mensajesDe(T).length, total, "sin consentimiento no se registran turnos");
-});
-
-test("la preferencia de voz o texto se guarda en la conversación y no se confunde con una consulta", { timeout: 30_000 }, async () => {
-  const T = "56900000107";
-  sembrar(T);
-  assert.match(dicho(await decir(texto(T, "pref-1", "respóndeme por escrito")), T), /te respondo solo por escrito/);
-  assert.equal(conversacion(T).canal.preferencia, "texto");
-  assert.match(dicho(await decir(texto(T, "pref-2", "respóndeme con audio")), T), /con audio y con texto/);
-  assert.equal(conversacion(T).canal.preferencia, "voz");
-  assert.equal(interpretarComandoCanal("¿cuánto vendí este mes?"), null);
-  assert.equal(interpretarComandoCanal("quiero escribirle al comprador por escrito"), null);
-  assert.deepEqual(interpretarComandoCanal("No me mandes audios"), { tipo: "preferencia", valor: "texto" });
 });
 
 test("la voz incluye la cifra, la condición que cambia el resultado y la siguiente pregunta, y respeta la preferencia", () => {
@@ -285,41 +142,6 @@ test("transcribirConConsentimiento exige el consentimiento y no llama al proveed
   assert.equal(stt.llamadas, 0);
 });
 
-test("los logs no llevan teléfonos, URLs de medios ni claves, ni en los fallos", { timeout: 30_000 }, async () => {
-  const T = "56900000108";
-  sembrar(T);
-  logs.length = 0;
-  stt.llamadas = 0;
-  stt.siguiente = async () => { throw new Error(`falló ${T} en https://api-us.nexmo.com/v3/media/audio?token=secreto-del-medio Bearer abcdefghijklmnopqrstuvwxyz0123456789`); };
-  rechazar.add(T);
-  await decir(audio(T, "log-1"));
-  rechazar.delete(T);
-  await decir(audio(T, "log-2"));
-  const todo = logs.join("\n");
-  assert.ok(logs.length > 0, "el flujo con fallos sí deja registro");
-  assert.doesNotMatch(todo, /5690000\d{4}|\+?56 ?9 ?\d{4}/, "ningún teléfono en los logs");
-  assert.doesNotMatch(todo, /https?:\/\//, "ninguna URL en los logs");
-  assert.doesNotMatch(todo, /secreto-del-medio|abcdefghijklmnop|firma-de-prueba|secret-de-prueba/);
-  assert.equal(redactar("llamó al 56 9 1111 2222 con https://x.test/a?t=1"), "llamó al [numero] con [url]");
-});
-
-test("la copia a la persona de confianza solo sale con autorización vigente; si se perdió, no sale y se le cuenta al agricultor", { timeout: 30_000 }, async () => {
-  const T = "56900000109";
-  const ofertas = structuredClone(caso.ofertas);
-  sembrar(T, { estado: "esperando_trato", volumenKg: 9000, ofertas, comparacion: { mejorOfertaId: ofertas[0].id }, seguimiento: { confianza: { nombre: "Ana", telefono: "56911113333", autorizadaAt: "2026-12-06T00:00:00Z" } } });
-  const restaurar = usarPuertoConfianza({ autorizacionVigente: async () => null }); // la autorización ya no está vigente
-  try {
-    const salidas = await decir(texto(T, "conf-1", "sí"));
-    assert.equal(salidas.filter((m) => m.to === "56911113333").length, 0, "nada sale hacia la otra persona");
-    assert.match(dicho(salidas, T), /No le mandé nada a Ana porque ya no tengo tu autorización vigente/);
-    const guardada = db.tabla("mensajes").find((f) => f.detalle?.copia_confianza && f.wa_message_id.startsWith("vonage:conf-1:"));
-    assert.equal(guardada?.detalle.estado, "omitida");
-    assert.equal(guardada?.detalle.motivo, "sin_autorizacion");
-  } finally {
-    restaurar();
-  }
-});
-
 test("copiaAutorizada solo acepta exactamente a la persona confirmada y nunca al propio agricultor", async () => {
   const vigente = { autorizacionVigente: async () => ({ nombre: "Ana", telefono: "56911112222" }) };
   const restaurar = usarPuertoConfianza(vigente);
@@ -339,7 +161,7 @@ test("copiaAutorizada solo acepta exactamente a la persona confirmada y nunca al
   }
 });
 
-test("Twilio: un audio sin consentimiento no se descarga ni se transcribe y se pide el permiso", async () => {
+test("Twilio retirado no procesa ni siquiera un audio con firma válida", async () => {
   const url = "https://acordao.test/api/twilio";
   const token = "twilio-ficticio";
   const cuenta = "ACprueba";
@@ -356,8 +178,8 @@ test("Twilio: un audio sin consentimiento no se descarga ni se transcribe y se p
   stt.llamadas = 0;
   const antes = descargas.length;
   const res = await postTwilio(new Request(url, { method: "POST", body, headers: { "x-twilio-signature": firma } }));
-  assert.equal(res.status, 200);
-  assert.match(await res.text(), /Antes de escuchar tu audio necesito tu permiso/);
+  assert.equal(res.status, 410);
+  assert.equal(await res.text(), "");
   assert.equal(stt.llamadas, 0);
   assert.equal(descargas.length, antes, "no se pidió el archivo a Twilio");
 });
@@ -372,7 +194,7 @@ test("logCanal redacta la causa y solo identifica con un seudónimo", async () =
   assert.match(linea, /status=502/);
 });
 
-test("corte firmado A/B: V2 usa lease y outbox del titular y V1 solo atiende con V2 apagada", async t => {
+test("Vonage sólo usa V2: con V2 apagada no atiende un número nuevo ni un titular anterior", async t => {
   const A = "56900000901";
   const B = "56900000902";
   const revocado = "56900000903";
@@ -387,6 +209,8 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 solo atiende con
       else process.env[clave] = valor;
     }
   });
+  process.env.VELUM_BASE_URL = "https://redactor.test";
+  process.env.VELUM_API_KEY = "prueba";
   process.env.COMERCIAL_V2 = "1";
   process.env.PRIVACIDAD_V1_REQUERIDA = "1";
   delete process.env.AGENTE_V2;
@@ -519,22 +343,21 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 solo atiende con
   assert.match(dicho(await decir(texto(B, "v2-sin-v1", "respóndeme por escrito")), B), /ACEPTO USAR ACORDAO/);
   assert.equal(conversacion(B).canal?.preferencia, undefined, "el bot antiguo no procesa el mensaje");
   process.env.AGENTE_V2 = "0";
-  assert.match(dicho(await decir(audio(A, "v2-pausa")), A), /no puedo acceder a tus tratos/);
+  assert.equal((await decir(audio(A, "v2-pausa"), 503)).length, 0);
   assert.equal(descargas.length, inicial + 1);
   assert.equal(conversacion(A), undefined);
   await decir(texto(A, "v2-retiro-pausa", "retirar mi consentimiento"));
   assert.equal(descartadas, 1);
   assert.equal(finalizadas, 1);
   delete process.env.COMERCIAL_V2;
-  assert.match(dicho(await decir(texto(B, "v1-retiro-real", "retirar mi consentimiento")), B), /quité tu autorización/);
+  assert.match(dicho(await decir(texto(B, "v1-retiro-real", "retirar mi consentimiento")), B), /Retiré tu permiso/);
   assert.equal(legadoRetirado, true);
   assert.equal(conversacion(B).consentimiento, undefined);
-  assert.match(dicho(await decir(audio(B, "v1-retiro-real-audio")), B), /ACEPTO USAR ACORDAO/);
+  for (const telefono of [B, nuevo]) {
+    assert.deepEqual(await decir(audio(telefono, "apagado-" + telefono), 503), []);
+  }
   assert.equal(descargas.length, inicial + 1);
-  await decir(texto(B, "v1-no-renovado", "sí"));
   assert.equal(legadoReactivado, false);
-  assert.match(dicho(await decir(texto(B, "v1-reacepta-por-canal", "ACEPTO USAR ACORDAO")), B), /Quedó anotado tu permiso/);
-  assert.equal(legadoReactivado, true);
 
   // Durante el despliegue escalonado 0021 conserva la entrega en Vonage.
   process.env.COMERCIAL_V2 = "1";
