@@ -1,7 +1,6 @@
-import type { Acuerdo, Conciliacion, Liquidacion, Observacion } from "@/lib/tipos";
+import type { Acuerdo, Liquidacion, Observacion } from "@/lib/tipos";
 
-// Respuestas sintéticas con la forma de /api/panel en codex/infra-datos.
-// Los tipos de ese contrato todavía no están en integracion/mvp-final.
+// Datos sintéticos exclusivos del modo demo del panel.
 const uuid = (grupo: number, id: number) =>
   `a000000${grupo}-0000-4000-8000-${String(id).padStart(12, "0")}`;
 const fotoCebolla = "demo/liquidacion-cebolla.png";
@@ -62,7 +61,7 @@ const fechaTomate = "2026-12-02T11:00:00-03:00";
 const fechaZapallo = "2026-12-01T15:00:00-03:00";
 const auditoriaCebolla = "2026-12-05T12:12:00-03:00";
 
-export const medioCebolla = fotoCebolla;
+
 
 export const metricasDemo = { tratos_registrados: 4, cobros_detectados: 3, total_recuperado: 78000 };
 
@@ -71,17 +70,6 @@ export const cargosDemo = [
   registrarCargo(3, uuid(7, 3), fechaTomate, "Selección", 46000, "El cobro por selección no estaba acordado."),
   registrarCargo(4, uuid(7, 4), fechaZapallo, "Comisión", 32000, "La comisión no estaba acordada."),
 ];
-
-// La API no entrega los netos de la conciliación. Estos resultados
-// precomputados completan la demo. El de la cebolla viene del caso dorado.
-export const conciliacionesDemo: Partial<Record<string, Pick<Conciliacion, "netoEsperado" | "netoPagado" | "impactoEnDecision">>> = {
-  [uuid(4, 1)]: {
-    netoEsperado: 2937600, netoPagado: 2851200,
-    impactoEnDecision: "Con el cobro de embalaje, la oferta A habría convenido más.",
-  },
-  [uuid(4, 3)]: { netoEsperado: 966000, netoPagado: 920000 },
-  [uuid(4, 4)]: { netoEsperado: 640000, netoPagado: 608000 },
-};
 
 export const detallesDemo = [
   {
@@ -187,3 +175,21 @@ export const detallesDemo = [
     ],
   },
 ];
+
+export function respuestaDemo(recurso: string, offset: number, limit: number) {
+  const fin = offset + limit;
+  const eventos = detallesDemo.flatMap(detalle => detalle.eventos);
+  switch (recurso) {
+    case "metricas": return metricasDemo;
+    case "agricultores": return detallesDemo.map(d => d.agricultor).slice(offset, fin);
+    case "cargos": return cargosDemo.slice(offset, fin);
+    case "reclamos": return eventos.filter(e => e.tipo === "reclamo").map(e => e.datos).slice(offset, fin);
+    case "tratos": return eventos.filter(e => e.tipo === "trato").map(e => ({
+      id: e.id, caso_id: e.datos.casoId, datos: e.datos, volumen_kg: e.datos.volumenKg, created_at: e.created_at,
+    })).slice(offset, fin);
+    default: {
+      const detalle = detallesDemo.find(d => recurso === `agricultores/${d.agricultor.id}`);
+      return detalle && { agricultor: detalle.agricultor, eventos: detalle.eventos.slice(offset, fin) };
+    }
+  }
+}
