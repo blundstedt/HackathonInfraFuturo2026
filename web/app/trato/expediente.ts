@@ -1,4 +1,5 @@
 import "server-only";
+import { tokenSesionWhatsApp } from "@/lib/auth/bearer";
 import { modoDemo } from "@/lib/modo";
 import { datosComprobante } from "@/components/panel/lecturas";
 import { leerComprobante } from "@/lib/db/comprobantes";
@@ -14,9 +15,10 @@ export async function leerParaDescarga(id: string, request: Request): Promise<{
 
   const caso = new URL(request.url).searchParams.get("caso");
   const bearer = request.headers.get("authorization");
-  const token = bearer?.match(/^Bearer ([\w-]+)$/)?.[1] ?? "";
+  const sesion = tokenSesionWhatsApp(bearer);
+  const token = !caso && !sesion ? bearer?.match(/^Bearer ([\w-]+)$/i)?.[1] ?? "" : "";
   const acceso = accesoTrato(token, caso);
-  if (!acceso || (bearer && acceso.tipo === "sesion")) return 404;
+  if (!acceso || (acceso.tipo === "sesion" && bearer !== null && !sesion)) return 404;
 
   try {
     if (acceso.tipo === "enlace") {

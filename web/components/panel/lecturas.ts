@@ -1,6 +1,6 @@
 import { modoDemo } from "@/lib/modo";
 import "server-only";
-import { tokenCookieAsesor } from "@/lib/auth/asesor";
+import { cookieSesionWhatsApp, tokenSesionWhatsApp } from "@/lib/auth/bearer";
 import type { Acuerdo, Conciliacion, Liquidacion } from "@/lib/tipos";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -13,10 +13,8 @@ const TAMANO = 25;
 export { modoDemo };
 
 async function bearerPanel(): Promise<string | null> {
-  const entrante = (await headers()).get("authorization");
-  if (entrante) return /^Bearer ([\w.-]+)$/i.exec(entrante)?.[1] ?? null;
-  const jar = await cookies();
-  return tokenCookieAsesor(nombre => jar.get(nombre)?.value);
+  const autorizacion = (await headers()).get("authorization");
+  return tokenSesionWhatsApp(autorizacion, (await cookies()).get(cookieSesionWhatsApp)?.value);
 }
 
 export function numeroPagina(valor: string | string[] | undefined) {
@@ -28,7 +26,7 @@ export function numeroPagina(valor: string | string[] | undefined) {
 async function solicitarApi(recurso: string, offset = 0, limit = 250) {
   // La API valida la sesión y su identidad. Nunca reenviar el token global de la API anterior.
   const token = await bearerPanel();
-  if (!token || token === process.env.PANEL_API_TOKEN) return new Response(null, { status: 401 });
+  if (!token) return new Response(null, { status: 401 });
   return consultarPanelConToken(token, recurso, offset, limit);
 }
 

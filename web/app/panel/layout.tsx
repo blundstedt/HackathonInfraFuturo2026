@@ -4,12 +4,13 @@ import { Suspense, type ReactNode } from "react";
 import { Icono } from "@/components/panel/icono";
 import { connection } from "next/server";
 import { cookies, headers } from "next/headers";
-import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, esUsuarioAsesor } from "@/lib/auth/asesor";
+import { cookieSesionWhatsApp, tokenSesionWhatsApp } from "@/lib/auth/bearer";
 import { modoDemo } from "@/components/panel/lecturas";
 import "./panel.css";
 
 export const metadata: Metadata = {
   title: { default: "Mi historial · Acordao AI", template: "%s · Acordao AI" },
+  referrer: "no-referrer",
   robots: { index: false, follow: false },
   description: "Tus mensajes y tratos de WhatsApp con Acordao AI.",
 };
@@ -22,18 +23,8 @@ async function ModoPanel() {
 async function CerrarSesion() {
   await connection();
   if (modoDemo() || (await headers()).has("authorization")) return null;
-  const config = configAuthAsesor();
-  if (!config) return null;
-  const jar = await cookies();
-  if (!jar.getAll().some(({ name }) => esCookieAsesor(name, config))) return null;
-
-  try {
-    const supabase = clienteAuthAsesor(config, { getAll: () => jar.getAll(), setAll: () => {} });
-    const { data } = await supabase.auth.getUser();
-    if (!esUsuarioAsesor(data.user)) return null;
-  } catch {
-    return null;
-  }
+  const cookie = (await cookies()).get(cookieSesionWhatsApp)?.value;
+  if (!tokenSesionWhatsApp(null, cookie)) return null;
 
   return <form method="post" action="/panel/acceso/salir">
     <button className="panel-boton panel-boton-contorno" type="submit">Cerrar sesión</button>

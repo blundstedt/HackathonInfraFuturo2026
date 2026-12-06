@@ -1,23 +1,23 @@
-import type { NextRequest } from "next/server";
-import { esCookieAsesor } from "@/lib/auth/asesor";
-import { bloquearAcceso, clienteAcceso, fijarTelefonoAcceso, redirigirAcceso } from "../sesion";
+import { NextRequest, NextResponse } from "next/server";
+import { cookieSesionWhatsApp, digestSesionWhatsApp } from "@/lib/auth/bearer";
+import { rpc } from "@/lib/db/supabase";
+import { bloquearAcceso, cabecerasSesion, fijarSesion } from "../sesion";
 
 export async function POST(request: NextRequest) {
-  const bloqueada = bloquearAcceso(request);
-  if (bloqueada) return bloqueada;
+  const bloqueo = bloquearAcceso(request);
+  if (bloqueo) return bloqueo;
 
-  const respuesta = redirigirAcceso("/");
-  const auth = clienteAcceso(request, respuesta);
-  if (!auth) return redirigirAcceso("/panel/acceso?aviso=servicio");
-  fijarTelefonoAcceso(request, respuesta, null);
+  const digest = digestSesionWhatsApp(request.cookies.get(cookieSesionWhatsApp)?.value ?? "");
+  let destino = "/panel/acceso";
+  if (digest) {
+    try {
+      await rpc<unknown>("panel_wa_salir", { p_sesion_digest: digest });
+    } catch {
+      destino += "?aviso=cierre";
+    }
+  }
 
-  // La revocación corresponde a este navegador. También borramos cookies antiguas o incompletas.
-  const resultado = await auth.cliente.auth.signOut({ scope: "local" }).catch(() => null);
-  for (const { name } of request.cookies.getAll()) {
-    if (esCookieAsesor(name, auth.config)) respuesta.cookies.set(name, "", { ...auth.opciones, maxAge: 0 });
-  }
-  if (!resultado || (resultado.error && ![400, 401, 403, 404].includes(resultado.error.status ?? 0))) {
-    respuesta.headers.set("Location", "/panel/acceso?aviso=cierre");
-  }
+  const respuesta = new NextResponse(null, { status: 303, headers: { ...cabecerasSesion, Location: destino } });
+  fijarSesion(respuesta, null);
   return respuesta;
 }
