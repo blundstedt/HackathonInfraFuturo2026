@@ -199,7 +199,8 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.equal(inicial.status, 200);
   assert.match(inicial.headers.get("cache-control"), /private.*no-store/);
   const htmlInicial = contenidoHtml(await inicial.text());
-  assert.match(htmlInicial, /Tu historial de WhatsApp/);
+  assert.match(htmlInicial, /Mis ventas/);
+  assert.match(htmlInicial, /Cargo detectado en tu última venta.*\$86\.400.*Última venta.*Pago según el trato.*\$2\.937\.600.*Pago registrado.*\$2\.851\.200/s);
   assert.match(htmlInicial, /href="\/panel\?pagina=2">Siguiente/);
   assert.match(htmlInicial, /data-direccion="entrante"[\s\S]+?<strong>Tú<\/strong>[\s\S]+?Mensaje anterior a cualquier trato/);
   assert.match(htmlInicial, /data-direccion="saliente"[\s\S]+?<strong>Acordao AI<\/strong>[\s\S]+?Respuesta privada de Acordao/);
@@ -220,6 +221,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.match(htmlAuditoria, /\$86\.400/);
   assert.match(htmlAuditoria, /Monto del reclamo/);
   assert.match(htmlAuditoria, /\$5\.000/);
+  assert.match(htmlAuditoria, /Monto del reclamo[\s\S]*?\$86\.400[\s\S]*?Devolución acreditada[\s\S]*?\$5\.000/);
   assert.match(htmlAuditoria, /Solicito revisar el descuento de embalaje/);
 
   for (const ruta of ["/panel/agricultores", "/panel/compradores"]) {
@@ -264,7 +266,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   const expediente = await solicitar(datos.comprobante, undefined, cookiePersonal);
   const htmlDetalle = contenidoHtml(await expediente.text());
   assert.equal(expediente.status, 200);
-  assert.match(htmlDetalle, /Volver a mi historial/);
+  assert.match(htmlDetalle, /Volver a mis ventas/);
   assert.match(htmlDetalle, /Comprobante del trato/);
   assert.doesNotMatch(htmlDetalle, /Respuesta privada de Acordao/);
   const rutaPdf = "/trato/ver/reclamo?caso=" + datos.idCasoDb;
@@ -346,11 +348,27 @@ test("La demostración presenta una sola conversación ficticia", { timeout: 450
   assert.match(historia, /Tengo nueve mil kilos de cebolla/);
   assert.doesNotMatch(historia, /Marta Fuentes|Rosa Morales|Óscar Muñoz|Elena Soto|Cerrar sesión|\/api\/panel\/medios/);
 
-  const enlace = /<a\b[^>]*\bhref="([^"]+)"[^>]*>Abrir comprobante del trato/.exec(historia)?.[1];
+  assert.match(historia, /Mis ventas/);
+  const enlace = /<a\b[^>]*\bhref="([^"]+)"[^>]*>Ver comprobante/.exec(historia)?.[1];
   assert.ok(enlace);
   const comprobante = await fetch(origen + enlace);
   assert.equal(comprobante.status, 200);
   assert.match(contenidoHtml(await comprobante.text()), /Comercializadora Valle Sur/);
+
+  const [cebolla, trigo, desconocido, muestraTrigo] = await Promise.all([
+    fetch(origen + "/api/demo/liquidacion"),
+    fetch(origen + "/api/demo/liquidacion?producto=trigo"),
+    fetch(origen + "/api/demo/liquidacion?producto=desconocido"),
+    fetch(origen + "/trato/demo-trigo"),
+  ]);
+  for (const imagen of [cebolla, trigo]) {
+    assert.equal(imagen.status, 200);
+    assert.equal(imagen.headers.get("content-type"), "image/png");
+  }
+  assert.notDeepEqual(await cebolla.arrayBuffer(), await trigo.arrayBuffer());
+  assert.equal(desconocido.status, 404);
+  assert.equal(muestraTrigo.status, 200);
+  assert.match(contenidoHtml(await muestraTrigo.text()), /Ejemplo de demostración.*Cooperativa Trigal de Prueba/s);
 
   const ajeno = await fetch(origen + "/panel/expedientes/" + randomUUID());
   assert.equal(ajeno.status, 404);

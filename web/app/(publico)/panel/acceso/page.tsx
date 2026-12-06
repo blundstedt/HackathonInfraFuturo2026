@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { enlaceWhatsApp } from "@/components/enlace-whatsapp";
 import { CabeceraPublica } from "../../../cabecera-publica";
 import s from "../../../portada.module.css";
 import { modoDemo } from "@/lib/modo";
@@ -24,8 +25,7 @@ async function AbrirWhatsApp({ searchParams }: { searchParams: Busqueda }) {
 
   const { aviso } = await searchParams;
   const mensaje = typeof aviso === "string" && Object.hasOwn(avisos, aviso) ? avisos[aviso] : null;
-  const numero = process.env.VONAGE_WHATSAPP_FROM?.trim().replace(/^\+/, "");
-  const href = numero && /^[1-9]\d{7,14}$/.test(numero) ? "https://wa.me/" + numero + "?text=Mi%20historial" : null;
+  const href = enlaceWhatsApp("Mi historial");
 
   return <div className={s.formulario}>
     {mensaje && <p className={s.aviso} role="status">{mensaje}</p>}

@@ -1,25 +1,8 @@
+import { datosDemo } from "@/components/datos-demo";
 import { clp, conciliarLiquidacion } from "@/lib/motor";
 import type { Reclamo } from "@/lib/db/tipos";
-import type { Acuerdo, Conciliacion, Liquidacion, Observacion, Oferta } from "@/lib/tipos";
+import type { Acuerdo, Conciliacion, Liquidacion, Observacion } from "@/lib/tipos";
 
-// Instantánea de los datos de entrada de data/casos/caso_cebolla.json.
-// Los resultados se obtienen del motor en cada lectura.
-const oferta: Oferta = {
-  id: "B", producto: "cebolla", comprador: { nombre: "Comercializadora Valle Sur" },
-  modalidad: "por_kilo", precioUnitario: 340, retiraEnPredio: false,
-  fleteCargoAgricultor: 180000, pagaSoloAceptado: true, cargosDeclarados: [],
-};
-const acuerdo: Acuerdo = {
-  casoId: "demo-cebolla", oferta, volumenKg: 9000, fecha: "2026-12-05T15:00:00-03:00", version: 1,
-};
-const liquidacion: Liquidacion = {
-  casoId: acuerdo.casoId, kgRecibidos: 9000, kgRechazados: 360,
-  lineas: [
-    { concepto: "Cebolla aceptada", monto: 2937600 },
-    { concepto: "Embalaje", monto: -86400 },
-  ],
-  totalPagado: 2851200, confirmadaPorAgricultor: true,
-};
 export interface Comprobante {
   acuerdo: Omit<Acuerdo, "id" | "casoId" | "transcripcion">;
   liquidacion: Omit<Liquidacion, "id" | "casoId" | "compradorRut"> | null;
@@ -27,8 +10,12 @@ export interface Comprobante {
   reclamo: Pick<Reclamo, "concepto" | "monto" | "texto" | "recuperado"> | null;
 }
 export function ejemploDeComprobante(id: string): Comprobante | undefined {
-  if (id === "demo-cebolla-pendiente") return { acuerdo, liquidacion: null, conciliacion: null, reclamo: null };
-  if (id !== "demo-cebolla") return;
+  if (!id.startsWith("demo-")) return;
+  const pendiente = id.endsWith("-pendiente");
+  const demo = datosDemo(id.slice("demo-".length, pendiente ? -"-pendiente".length : undefined));
+  if (!demo) return;
+  const { acuerdo, liquidacion } = demo;
+  if (pendiente) return { acuerdo, liquidacion: null, conciliacion: null, reclamo: null };
   return { acuerdo, liquidacion, reclamo: null, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
 }
 

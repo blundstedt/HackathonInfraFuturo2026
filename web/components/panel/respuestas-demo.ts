@@ -1,4 +1,5 @@
 import { conciliarLiquidacion } from "@/lib/motor";
+import { datosDemo, productoDemoInicial, type ProductoDemo } from "@/components/datos-demo";
 import type { Acuerdo, Liquidacion, Observacion } from "@/lib/tipos";
 
 // Datos sintéticos exclusivos del modo demo del panel.
@@ -50,17 +51,18 @@ function registrarCargo(indice: number, caso_id: string, created_at: string, con
 }
 
 const luis = agricultor(1, "Luis Rojas", "San Vicente");
-const valleSur = "Comercializadora Valle Sur";
+const cebolla = datosDemo("cebolla");
+const trigo = datosDemo("trigo");
 export const agricultorDemo = luis.id;
 export const casoDemo = uuid(7, 1);
 const fechaCebolla = "2026-12-05T12:08:00-03:00";
 const auditoriaCebolla = "2026-12-05T12:12:00-03:00";
 
-const cargosDemo = [
-  registrarCargo(1, uuid(7, 1), auditoriaCebolla, "Embalaje", 86400, "El embalaje no figura entre los cargos acordados."),
+const cargosCebolla = [
+  registrarCargo(1, casoDemo, auditoriaCebolla, "Embalaje", 86400, "El embalaje no figura entre los cargos acordados."),
 ];
 
-const detallesDemo = [
+const detallesCebolla = [
   {
     agricultor: luis,
     eventos: [
@@ -72,23 +74,15 @@ const detallesDemo = [
         "Valle Sur te conviene si te rechazan menos del 5,88 % de la carga."),
       mensaje(luis.id, 4, "2026-12-02T09:24:00-03:00", "entrante", "texto", "Sí, anota el trato con Valle Sur."),
       guardarTrato(luis.id, 1, {
-        casoId: uuid(7, 1), fecha: "2026-12-02T09:25:00-03:00", version: 1, volumenKg: 9000,
-        oferta: {
-          comprador: { nombre: valleSur }, producto: "cebolla", modalidad: "por_kilo",
-          precioUnitario: 340, fleteCargoAgricultor: 180000, retiraEnPredio: false,
-          pagaSoloAceptado: true, cargosDeclarados: [],
-        },
+        ...cebolla.acuerdo,
+        casoId: casoDemo, fecha: "2026-12-02T09:25:00-03:00",
       }),
       mensaje(luis.id, 5, fechaCebolla, "entrante", "imagen", "Liquidación de la venta de cebolla", fotoCebolla),
       mensaje(luis.id, 6, "2026-12-05T12:11:00-03:00", "entrante", "audio",
         "Sí, esos son los kilos y el pago. Nunca acordamos ese descuento por embalaje."),
       guardarLiquidacion(luis.id, 1, auditoriaCebolla, {
-        casoId: uuid(7, 1), fecha: fechaCebolla, kgRecibidos: 9000, kgRechazados: 360,
-        lineas: [
-          { concepto: "Cebolla aceptada", cantidad: 8640, unidad: "kg", precioUnitario: 340, monto: 2937600 },
-          { concepto: "Embalaje", cantidad: 8640, unidad: "kg", precioUnitario: -10, monto: -86400 },
-        ],
-        totalPagado: 2851200, confirmadaPorAgricultor: true,
+        ...cebolla.liquidacion,
+        casoId: casoDemo, fecha: fechaCebolla,
       }),
       guardarReclamo(luis.id, 1, auditoriaCebolla, "Embalaje", 86400, 0,
         "Hola, equipo de Comercializadora Valle Sur. En la liquidación de mi venta de cebolla vi un descuento de $86.400 por embalaje que no acordamos. El abono por los kilos aceptados era de $2.937.600 y recibí $2.851.200. Les pido revisar la liquidación y pagar la diferencia de $86.400. Gracias, Luis Rojas."),
@@ -98,7 +92,33 @@ const detallesDemo = [
   },
 ];
 
-export function respuestaDemo(recurso: string, offset: number, limit: number) {
+const casoTrigo = uuid(7, 2);
+const tratoTrigo = { ...trigo.acuerdo, casoId: casoTrigo };
+const fechaTrigo = "2026-12-06T10:00:00-03:00";
+const liquidacionTrigo = { ...trigo.liquidacion, casoId: casoTrigo, fecha: fechaTrigo };
+const detallesTrigo = [{
+  agricultor: luis,
+  eventos: [
+    mensaje(luis.id, 8, "2026-12-05T11:55:00Z", "entrante", "texto", trigo.ofertas),
+    guardarTrato(luis.id, 2, tratoTrigo),
+    mensaje(luis.id, 9, fechaTrigo, "entrante", "imagen", "Liquidación de la venta de trigo"),
+    guardarLiquidacion(luis.id, 2, fechaTrigo, liquidacionTrigo),
+  ],
+}];
+const cargosTrigo = conciliarLiquidacion(tratoTrigo, liquidacionTrigo, [], { cargosConfirmados: true }).observaciones
+  .filter(dato => dato.tipo === "cargo_no_acordado")
+  .map((dato, indice) => ({
+    observacion_id: uuid(6, indice + 2),
+    liquidacion_id: uuid(4, 2),
+    caso_id: casoTrigo,
+    created_at: fechaTrigo,
+    dato,
+  }));
+
+export function respuestaDemo(recurso: string, offset: number, limit: number, producto: ProductoDemo = productoDemoInicial) {
+  if (!datosDemo(producto)) return null;
+  const detallesDemo = producto === "trigo" ? detallesTrigo : detallesCebolla;
+  const cargosDemo = producto === "trigo" ? cargosTrigo : cargosCebolla;
   const fin = offset + limit;
   const eventos = detallesDemo.flatMap(detalle => detalle.eventos);
   if (recurso.startsWith("expedientes/")) {

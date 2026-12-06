@@ -35,14 +35,17 @@ export default function LayoutPanel({ children }: { children: ReactNode }) {
   return (
     <div className="panel-app">
       <a className="panel-saltar" href="#contenido-panel">Saltar al contenido</a>
-      <aside className="panel-sidebar">
+      <header className="panel-sidebar">
         <Link className="panel-marca" href="/" aria-label="Acordao AI, inicio">
           <span className="panel-marca-icono" aria-hidden="true"><span className="brote" /></span>
           <span>Acordao <span className="panel-marca-ai">AI</span></span>
         </Link>
-        <nav className="panel-nav" aria-label="Mi historial"><Link href="/panel" prefetch={false}><Icono nombre="texto" size={18} /> Mi historial</Link></nav>
+        <nav className="panel-nav" aria-label="Mi historial">
+          <Link href="/panel#ventas" prefetch={false}>Mis ventas</Link>
+          <Link href="/panel#conversacion" prefetch={false}>Conversación</Link>
+        </nav>
         <Link className="panel-inicio" href="/"><Icono nombre="volver" size={16} /> Inicio de Acordao</Link>
-      </aside>
+      </header>
       <div className="panel-area">
         <header className="panel-topbar">
           <span>Área personal</span>

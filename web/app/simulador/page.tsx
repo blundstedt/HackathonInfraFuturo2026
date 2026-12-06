@@ -1,17 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
-type Respuesta =
-  | { tipo: "texto"; texto: string; voz?: string }
-  | { tipo: "botones"; texto: string; botones: string[]; voz?: string }
-  | { tipo: "imagen"; url: string; pie: string }
-  | { tipo: "aviso"; texto: string };
+import { datosDemo, productoDemoInicial, productosDemo, type ProductoDemo } from "@/components/datos-demo";
+import type { Respuesta } from "@/lib/canal";
 
 type Mensaje = { de: "yo"; texto?: string; imagenUrl?: string } | { de: "bot"; r: Respuesta };
 
-const OFERTAS_EJEMPLO =
-  "Tengo 9.000 kilos de cebolla. Don Pato me ofrece 5.400 la malla de 18 kilos y la retira en el campo. Valle Sur me paga 340 el kilo puesto en su bodega, pero el flete de 180 mil lo pago yo y solo me pagan los kilos que aceptan.";
+type Envio = { texto: string } | { boton: string } | { imagen: Blob } | { ejemplo: ProductoDemo };
+const MAX_FOTO = 8 * 1024 * 1024;
 
 function hablar(texto?: string) {
   // MOCK de ElevenLabs: voz del navegador.
@@ -27,56 +23,119 @@ export default function Simulador() {
   const [texto, setTexto] = useState("");
   const [cargando, setCargando] = useState(false);
   const [voz, setVoz] = useState(true);
+  const [producto, setProducto] = useState<ProductoDemo>(productoDemoInicial);
+  const [aviso, setAviso] = useState("");
+  const enviando = useRef(false);
+  const fotos = useRef(new Set<string>());
   const fin = useRef<HTMLDivElement>(null);
   const archivo = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fin.current?.scrollIntoView({ behavior: "smooth" });
-  }, [mensajes, cargando]);
+  }, [mensajes, cargando, aviso]);
+  useEffect(() => {
+    const urls = fotos.current;
+    return () => {
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
 
-  async function enviar(datos: { texto?: string; boton?: string; imagen?: Blob }) {
-    const local: Mensaje = { de: "yo", texto: datos.texto ?? datos.boton, imagenUrl: datos.imagen ? URL.createObjectURL(datos.imagen) : undefined };
-    setMensajes((m) => [...m, local]);
+  async function enviar(datos: Envio) {
+    if (enviando.current) return;
+    enviando.current = true;
     setCargando(true);
-    const form = new FormData();
-    form.set("telefono", "demo");
-    if (datos.texto) form.set("texto", datos.texto);
-    if (datos.boton) form.set("boton", datos.boton);
-    if (datos.imagen) form.set("imagen", datos.imagen, "liquidacion.png");
+    setAviso("");
+
+    const mensaje = "texto" in datos ? datos.texto.trim() : "boton" in datos ? datos.boton : "";
+    const reiniciar = "texto" in datos && /^reiniciar$/i.test(mensaje);
+    const esFoto = "imagen" in datos || "ejemplo" in datos;
+    let preparandoEjemplo = "ejemplo" in datos;
+    if (mensaje && !reiniciar) setMensajes(m => [...m, { de: "yo", texto: mensaje }]);
+
     try {
+      let imagen: Blob | undefined;
+      if ("ejemplo" in datos) {
+        const res = await fetch(`/api/demo/liquidacion?producto=${datos.ejemplo}`, { signal: AbortSignal.timeout(10000) });
+        if (!res.ok || !res.headers.get("Content-Type")?.startsWith("image/")) throw new Error();
+        imagen = await res.blob();
+        if (!imagen.size) throw new Error();
+        preparandoEjemplo = false;
+      } else if ("imagen" in datos) {
+        imagen = datos.imagen;
+      }
+
+      if (imagen && (!imagen.type.startsWith("image/") || !imagen.size)) {
+        setAviso("Elige una foto válida para enviarla.");
+        return;
+      }
+      if (imagen && imagen.size > MAX_FOTO) {
+        setAviso("La foto es muy grande. Elige una que pese hasta 8 MB.");
+        return;
+      }
+
+      const form = new FormData();
+      form.set("telefono", "demo");
+      if ("texto" in datos) form.set("texto", mensaje);
+      if ("boton" in datos) form.set("boton", mensaje);
+      if (imagen) form.set("imagen", imagen, imagen instanceof File ? imagen.name : "liquidacion.png");
+
       const res = await fetch("/api/chat", { method: "POST", body: form, signal: AbortSignal.timeout(70000) });
-      const { respuestas } = (await res.json().catch(() => ({ respuestas: [{ tipo: "aviso", texto: `Error del servidor (${res.status})` }] }))) as { respuestas: Respuesta[] };
-      setMensajes((m) => [...m, ...respuestas.map((r) => ({ de: "bot" as const, r }))]);
-      if (voz) hablar(respuestas.map((r) => ("voz" in r ? r.voz : "")).filter(Boolean).join(" "));
-    } catch (e) {
-      setMensajes((m) => [...m, { de: "bot", r: { tipo: "aviso", texto: `Error de red: ${e}` } }]);
+      if (res.status === 413) {
+        setAviso("La foto es muy grande. Elige una que pese hasta 8 MB.");
+        return;
+      }
+      if (!res.ok) throw new Error();
+
+      const resultado = (await res.json()) as { respuestas?: Respuesta[] } | null;
+      const respuestas = resultado?.respuestas;
+      if (!Array.isArray(respuestas) || respuestas.length === 0 || respuestas.some(r => !r || typeof r !== "object")) throw new Error();
+      if (reiniciar && !respuestas.some(r => r.tipo === "aviso" && r.texto === "Conversación reiniciada.")) throw new Error();
+
+      const recibidos = respuestas.map((r): Mensaje => ({ de: "bot", r }));
+      if (reiniciar) {
+        fotos.current.forEach(url => URL.revokeObjectURL(url));
+        fotos.current.clear();
+        window.speechSynthesis?.cancel();
+        setTexto("");
+        setMensajes(recibidos);
+      } else {
+        const imagenUrl = imagen && URL.createObjectURL(imagen);
+        if (imagenUrl) fotos.current.add(imagenUrl);
+        setMensajes(m => imagenUrl ? [...m, { de: "yo", imagenUrl }, ...recibidos] : [...m, ...recibidos]);
+        if (voz) hablar(respuestas.map(r => ("voz" in r ? r.voz : "")).filter(Boolean).join(" "));
+      }
+    } catch {
+      setAviso(
+        preparandoEjemplo ? "No pudimos cargar la liquidación de ejemplo. Inténtalo de nuevo."
+          : reiniciar ? "No pudimos reiniciar la conversación. Inténtalo de nuevo."
+          : esFoto ? "No pudimos procesar la foto. Inténtalo de nuevo o envía otra."
+          : "No pudimos obtener una respuesta. Inténtalo de nuevo.",
+      );
     } finally {
+      enviando.current = false;
       setCargando(false);
     }
-  }
-
-  async function liquidacionEjemplo() {
-    const blob = await (await fetch("/api/demo/liquidacion")).blob();
-    enviar({ imagen: blob });
   }
 
   const ultimoConBotones = [...mensajes].reverse().find((m) => m.de === "bot" && m.r.tipo === "botones");
 
   return (
     <div className="min-h-screen bg-neutral-200 text-neutral-900 flex justify-center">
-      <div className="w-full max-w-md flex flex-col h-screen bg-[#efeae2]">
+      <div className="w-full max-w-md flex flex-col h-dvh bg-[#efeae2]">
         <header className="bg-[#075e54] text-white px-4 py-3 flex items-center justify-between">
           <div>
             <div className="font-semibold">Acordao</div>
-            <div className="text-xs opacity-80">simulador de WhatsApp · don Luis</div>
+            <div className="text-xs opacity-80">Simulador de WhatsApp · chat de prueba</div>
           </div>
           <label className="text-xs flex items-center gap-1">
-            <input type="checkbox" checked={voz} onChange={(e) => setVoz(e.target.checked)} /> voz
+            <input type="checkbox" disabled={cargando} checked={voz} onChange={(e) => setVoz(e.target.checked)} /> voz
           </label>
         </header>
 
         <main className="flex-1 overflow-y-auto p-3 space-y-2">
-          {mensajes.length === 0 && (
+          {(mensajes.length === 0 || (mensajes.length === 1 && mensajes[0].de === "bot")) && (
             <div className="text-center text-sm text-neutral-600 bg-white/70 rounded p-3">
               Prueba: 1) escribe &quot;hola&quot; y acepta · 2) &quot;Pegar ofertas de ejemplo&quot; y enviar · 3) responde &quot;4&quot; · 4) Sí · 5) &quot;Liquidación de ejemplo&quot; · 6) Sí · 7) No (el cobro no estaba acordado) · 8) Sí al reclamo · 9) &quot;¿cuánto me pagaron este mes?&quot;. Extras: &quot;mi acuerdo&quot;, &quot;repetir&quot;, &quot;el flete subió a 250 mil&quot;.
             </div>
@@ -103,7 +162,7 @@ export default function Simulador() {
                     </>
                   ) : (
                     <>
-                      {"voz" in m.r && m.r.voz && <div className="text-xs text-emerald-700 mb-1">🔊 nota de voz (simulada: ElevenLabs pendiente)</div>}
+                      {"voz" in m.r && m.r.voz && <div className="text-xs text-emerald-700 mb-1">🔊 Nota de voz del simulador</div>}
                       {m.r.texto}
                       {m.r.tipo === "botones" && (
                         <div className="flex gap-2 mt-2">
@@ -120,28 +179,42 @@ export default function Simulador() {
               </div>
             ),
           )}
-          {cargando && <div className="text-xs text-neutral-500">escribiendo…</div>}
+          {aviso && <div role="alert" className="text-sm bg-amber-100 text-amber-950 rounded px-3 py-2">{aviso}</div>}
+          {cargando && <div role="status" className="text-xs text-neutral-500">Un momento…</div>}
           <div ref={fin} />
         </main>
 
-        <div className="flex gap-2 px-2 pt-2 text-xs">
-          <button onClick={() => setTexto(OFERTAS_EJEMPLO)} className="bg-white rounded px-2 py-1">Pegar ofertas de ejemplo</button>
-          <button onClick={liquidacionEjemplo} disabled={cargando} className="bg-white rounded px-2 py-1">Liquidación de ejemplo</button>
-          <button onClick={() => { setMensajes([]); enviar({ texto: "reiniciar" }); }} className="bg-white rounded px-2 py-1">Reiniciar</button>
+        <div className="flex flex-wrap gap-2 px-2 pt-2 text-xs">
+          <label className="bg-white rounded px-2 py-1">
+            Producto de ejemplo{" "}
+            <select
+              value={producto}
+              disabled={cargando}
+              onChange={e => {
+                const siguiente = productosDemo.find(p => p === e.target.value);
+                if (siguiente) setProducto(siguiente);
+              }}
+            >
+              {productosDemo.map(p => <option key={p} value={p}>{datosDemo(p).nombre}</option>)}
+            </select>
+          </label>
+          <button disabled={cargando} onClick={() => setTexto(datosDemo(producto).ofertas)} className="bg-white rounded px-2 py-1 disabled:opacity-40">Pegar ofertas de ejemplo</button>
+          <button disabled={cargando} onClick={() => enviar({ ejemplo: producto })} className="bg-white rounded px-2 py-1 disabled:opacity-40">Liquidación de ejemplo</button>
+          <button disabled={cargando} onClick={() => enviar({ texto: "reiniciar" })} className="bg-white rounded px-2 py-1 disabled:opacity-40">Reiniciar</button>
         </div>
         <form
           className="flex gap-2 p-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!texto.trim() || cargando) return;
+            if (!texto.trim() || enviando.current) return;
             enviar({ texto });
-            setTexto("");
+            if (!/^reiniciar$/i.test(texto.trim())) setTexto("");
           }}
         >
-          <button type="button" onClick={() => archivo.current?.click()} className="bg-white rounded-full w-10 h-10" title="Enviar foto">📎</button>
-          <input ref={archivo} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) enviar({ imagen: f }); e.target.value = ""; }} />
-          <input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Mensaje" className="flex-1 rounded-full px-4 bg-white text-sm" />
-          <button type="submit" disabled={cargando} className="bg-[#075e54] text-white rounded-full w-10 h-10">➤</button>
+          <button type="button" disabled={cargando} onClick={() => archivo.current?.click()} className="bg-white rounded-full w-10 h-10" title="Enviar foto">📎</button>
+          <input ref={archivo} type="file" accept="image/*" disabled={cargando} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) enviar({ imagen: f }); e.target.value = ""; }} />
+          <input aria-label="Mensaje" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Mensaje" className="flex-1 rounded-full px-4 bg-white text-sm" />
+          <button type="submit" aria-label="Enviar mensaje" disabled={cargando} className="bg-[#075e54] text-white rounded-full w-10 h-10">➤</button>
         </form>
       </div>
     </div>

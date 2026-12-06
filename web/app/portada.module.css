@@ -1,22 +1,29 @@
 .sitio{max-width:82rem;margin:auto;padding:0 clamp(1rem,4vw,3.5rem) 2.5rem;color:#17382b}
-.cabecera,.firma,.pie,.pie ul{display:flex;align-items:center}.cabecera{justify-content:space-between;padding:1.5rem 0}
-.firma{font-size:1.2rem;font-weight:750;gap:.55rem}.cabecera a,.recibo a {font-weight:650;text-decoration:underline;text-underline-offset:.23em}
-.portada{padding:clamp(1.5rem,5vw,4.25rem);background:#173e30;color:#fffdf3;border-radius:1.1rem;display:grid;grid-template-columns:1.12fr 1fr;gap:clamp(1.5rem,5vw,5rem);align-items:center}
+.cabecera,.firma{display:flex;align-items:center}.cabecera{justify-content:space-between;padding:1.5rem 0}
+.firma{font-size:1.2rem;font-weight:750;gap:.55rem}.cabecera a{font-weight:650;text-decoration:underline;text-underline-offset:.23em}
+.portada{padding:clamp(1.25rem,5vw,4.25rem);background:#173e30;color:#fffdf3;border-radius:1.1rem;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:clamp(1.5rem,5vw,5rem);align-items:center}
 .portada h1{font:500 clamp(2.6rem,5.4vw,4.9rem)/1.04 Georgia,serif;letter-spacing:-.05em}
-.portada h2{font:500 clamp(1.5rem,3.3vw,2.7rem)/1.1 Georgia,serif;margin:1.4rem 0 1rem}
-.portada p,.flujo li p,.hallazgo span{font-size:1.12rem;line-height:1.55}.portada>div>p{margin-top:1.2rem;color:#e1e8db;max-width:28rem}
+.portada p,.flujo li p{font-size:1.12rem;line-height:1.55}.portada>div>p{margin-top:1.2rem;color:#e1e8db;max-width:28rem}
 .accion{display:inline-flex;align-items:center;gap:1.2rem;margin-top:1.5rem;background:#e3edbe;color:#153c2a;border-radius:.45rem;padding:.9rem 1.15rem;font-weight:700}
 .recibo{background:#fffdf3;color:#233f32;padding:clamp(1.2rem,3vw,2.4rem);border-radius:.22rem;box-shadow:.4rem .5rem 0 #0f3125}
-.recibo p.etiqueta{font-size:.87rem;letter-spacing:.05em;text-transform:uppercase;color:#506644;font-weight:700}.recibo h2{font-size:clamp(1.6rem,2.8vw,2.25rem);margin:.55rem 0 1rem}
-.recibo dl>div{padding:.6rem 0;border-top:1px solid #c8d1bd}.recibo dt{font-size:1rem}.recibo dd{font-weight:720;font-size:1.36rem}.hallazgo{padding:1rem 0;border-top:2px dashed #b9bb9e;display:grid;gap:.15rem}.hallazgo strong{font:600 2.15rem/1.1 Georgia,serif;color:#873e16}
+.recibo p.etiqueta{font-size:.92rem;color:#506644;font-weight:700}.recibo h2{font:600 clamp(1.6rem,2.8vw,2.25rem)/1.1 Georgia,serif;color:#873e16;margin:.55rem 0 .65rem}
+.montosEjemplo{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin-top:.9rem}
+.montosEjemplo dd{font-size:1.13rem;font-weight:750;font-variant-numeric:tabular-nums}
+.tarjeta{display:block;margin-top:1rem;border:1px solid #d6bd9f;border-radius:.5rem}
+.tarjeta img{display:block;width:100%;height:auto;border-radius:.5rem .5rem 0 0}
+.tarjeta>span{display:block;padding:.7rem;font-weight:700;text-decoration:underline;text-underline-offset:.18em}
 .flujo{padding:clamp(2.5rem,5vw,4rem) 0}.flujo h2{font:500 clamp(2rem,4vw,3rem)/1.1 Georgia,serif}.flujo ol{margin:1.6rem 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:1.7rem}.flujo li{border-top:2px solid #699065;padding-top:1rem}.flujo h3{font-size:1.35rem;font-weight:700;margin-bottom:.4rem}
-.pie{flex-wrap:wrap;border-top:1px solid #becbb9;gap:1rem 2rem;padding-top:1.5rem}.pie h2{color:#44604c;font-size:1rem}.pie ul{gap:.75rem 2rem;flex-wrap:wrap;font-size:1.15rem;font-weight:750}
+.pie{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);border-top:1px solid #becbb9;gap:1.5rem 2rem;padding-top:1.5rem}
+.pie h2{color:#44604c;font-size:1rem;font-weight:750;margin-bottom:.8rem}
+.pie ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:1rem}
+.pie li{border-top:1px solid #d6dfd0;padding-top:.55rem}
+.pie p{margin-top:.25rem;line-height:1.5}
 .sitio a:focus-visible{outline:3px solid #d28b20;outline-offset:4px}
-@media(max-width:48rem){.portada,.flujo ol{grid-template-columns:1fr}.flujo ol{gap:1.1rem}}
+@media(max-width:48rem){.portada,.flujo ol,.pie{grid-template-columns:minmax(0,1fr)}.flujo ol{gap:1.1rem}}
 
 .cabecera nav {display:flex;align-items:center;gap:clamp(.75rem,3vw,2rem)}
 .cabecera .firma,.cabecera .entradaPanel {text-decoration:none}
-.entradaPanel {display:inline-flex;align-items:center;justify-content:center;gap:.6rem;background:#173e30;color:white;border-radius:.5rem;padding:.7rem 1rem;font-weight:700;cursor:pointer}
+.entradaPanel {display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3rem;background:#173e30;color:white;border-radius:.5rem;padding:.7rem 1rem;font-weight:700;cursor:pointer}
 .entradaPanel:hover {background:#27533e}
 .acceso {max-width:31rem;margin:clamp(1.5rem,7vh,5rem) auto;padding:clamp(1.5rem,4vw,2.75rem);border:1px solid #c7d0c1;border-radius:1rem;background:#fffdf6}
 .acceso .etiqueta {font-weight:700;color:#467050}

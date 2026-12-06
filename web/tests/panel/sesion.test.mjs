@@ -53,8 +53,13 @@ async function cuerpo(req) {
 
 test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", { timeout: 45000 }, async (t) => {
   const ticket = randomBytes(32).toString("hex");
-  const tickets = new Set([sha(ticket)]);
-  const sesiones = new Set();
+  const ticketB = randomBytes(32).toString("hex");
+  const sesiones = new Map();
+  const casoB = randomUUID();
+  const campoB = { ...campo, id: randomUUID(), nombre: "Agricultor de ensayo B", telefono: "+12025550152" };
+  const expedienteB = { ...expediente, caso_id: casoB };
+  const tickets = new Map([[sha(ticket), campo], [sha(ticketB), campoB]]);
+  const expedientes = new Map([[campo.id, expediente], [campoB.id, expedienteB]]);
   const rpc = [];
   let caida = false;
   const api = createServer(async (req, res) => {
@@ -68,11 +73,20 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
       const datos = await cuerpo(req);
       rpc.push(datos);
       if (caida) return json(503, {});
+      if (url.pathname.endsWith("/panel_wa_resolver")) {
+        return json(200, sesiones.get(datos.p_sesion_digest)?.id ?? null);
+      }
+      if (url.pathname.endsWith("/panel_personal_consultar")) {
+        const propio = expedientes.get(datos.p_usuario);
+        return json(200, datos.p_recurso === "expediente" && propio?.caso_id === datos.p_id ? propio : null);
+      }
       if (url.pathname.endsWith("/panel_wa_canjear")) {
         assert.match(datos.p_sesion_digest, /^[\da-f]{64}$/);
         assert.notEqual(datos.p_sesion_digest, datos.p_digest);
-        if (!tickets.delete(datos.p_digest)) return json(200, false);
-        sesiones.add(datos.p_sesion_digest);
+        const titular = tickets.get(datos.p_digest);
+        if (!titular) return json(200, false);
+        tickets.delete(datos.p_digest);
+        sesiones.set(datos.p_sesion_digest, titular);
         return json(200, true);
       }
       if (url.pathname.endsWith("/panel_wa_salir")) {
@@ -85,11 +99,13 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
     assert.ok(!req.headers.cookie);
     const token = req.headers.authorization?.match(/^Bearer (wa_[a-f0-9]{64})$/)?.[1];
     if (caida) return json(503, {});
-    if (!token || !sesiones.has(sha(token))) return json(401, {});
-    if (url.pathname === "/api/panel/agricultores") return json(200, [campo]);
-    if (url.pathname === "/api/panel/agricultores/" + campo.id) return json(200, { agricultor: campo, eventos: [] });
+    const titular = token && sesiones.get(sha(token));
+    if (!titular) return json(401, {});
+    if (url.pathname === "/api/panel/agricultores") return json(200, [titular]);
+    if (url.pathname === "/api/panel/agricultores/" + titular.id) return json(200, { agricultor: titular, eventos: [] });
     if (url.pathname === "/api/panel/tratos") return json(200, []);
-    if (url.pathname === "/api/panel/expedientes/" + caso) return json(200, expediente);
+    const propio = expedientes.get(titular.id);
+    if (url.pathname === "/api/panel/expedientes/" + propio?.caso_id) return json(200, propio);
     return json(404, {});
   });
   const puertoApi = await escuchar(api);
@@ -128,11 +144,23 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
   const acceso = await entrada.text();
   assert.match(acceso, /https:\/\/wa\.me\/56912345678\?text=Mi%20historial/);
   assert.doesNotMatch(acceso, /type="password"|Enviar código por SMS/);
+  const portada = await pedir("/");
+  assert.equal(portada.status, 200);
+  const portadaHtml = await portada.text();
+  assert.match(portadaHtml, /https:\/\/wa\.me\/56912345678\?text=Hola/);
+  assert.match(portadaHtml.replaceAll("<!-- -->", ""), /Ejemplo con datos ficticios.*\$86\.400 por embalaje/s);
+  assert.equal((await pedir("/api/demo/liquidacion?producto=trigo")).status, 404);
+  assert.equal((await pedir("/trato/demo-trigo")).status, 404);
   const destino = respuesta => new URL(respuesta.headers.get("location"), origen).href;
   const sinSesion = await pedir("/panel");
   assert.equal(sinSesion.status, 307, errores);
   assert.match(destino(sinSesion), /\/panel\/acceso$/);
   assert.match(destino(await pedir("/panel", { headers: { cookie: "sb-127-auth-token=anterior" } })), /\/panel\/acceso$/);
+  for (const legacy of ["/panel/agricultores", "/panel/compradores"]) {
+    const respuesta = await pedir(legacy);
+    assert.equal(respuesta.status, 307);
+    assert.equal(new URL(respuesta.headers.get("location"), origen).pathname, "/panel");
+  }
   for (const legacy of ["codigo", "entrar", "verificar"]) {
     assert.equal((await pedir("/panel/acceso/" + legacy, { method: "POST" })).status, 404);
   }
@@ -179,8 +207,14 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
   assert.ok(!JSON.stringify(rpc).includes(ticket));
   assert.ok(!JSON.stringify(rpc).includes(sesion));
   assert.equal((await canjear(ticket)).status, 401);
+  const respuestaCanjeB = await canjear(ticketB);
+  assert.equal(respuestaCanjeB.status, 204);
+  const cookieB = respuestaCanjeB.headers.getSetCookie()[0].split(";", 1)[0];
+  const sesionB = cookieB.split("=")[1];
+  assert.ok(sesiones.has(sha(sesionB)));
 
   const conCookie = { headers: { cookie: cabeceraCookie } };
+  const conCookieB = { headers: { cookie: cookieB } };
   const conBearer = { headers: { authorization: "Bearer " + sesion } };
   const panel = await pedir("/panel", conCookie);
   assert.equal(panel.status, 200);
@@ -190,6 +224,7 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
   assert.ok(!historial.includes(sesion));
   const rutaJson = "/panel/expedientes/" + caso + "/datos";
   const rutaPdf = "/trato/ver/reclamo?caso=" + caso;
+  const rutaPdfComprobante = "/trato/ver/comprobante?caso=" + caso;
   for (const opciones of [conCookie, conBearer]) {
     const detalle = await pedir(rutaJson, opciones);
     assert.equal(detalle.status, 200);
@@ -198,6 +233,23 @@ test("el enlace de WhatsApp abre una sesión revocable para HTML, JSON y PDF", {
     assert.equal(pdf.status, 200);
     assert.match(pdf.headers.get("content-type"), /^application\/pdf/);
     await pdf.arrayBuffer();
+  }
+  assert.equal((await pedir(rutaPdfComprobante, conCookie)).status, 200);
+  assert.equal((await pedir("/panel/expedientes/" + casoB, conCookieB)).status, 200);
+  assert.equal((await pedir("/trato/ver?caso=" + casoB, conCookieB)).status, 200);
+  assert.equal((await pedir("/trato/ver/comprobante?caso=" + casoB, conCookieB)).status, 200);
+  assert.equal((await pedir("/trato/ver/reclamo?caso=" + casoB, conCookieB)).status, 200);
+  assert.equal((await pedir("/api/panel/expedientes/" + caso, conCookie)).status, 200);
+  assert.equal((await pedir("/api/panel/expedientes/" + casoB, conCookieB)).status, 200);
+
+  // Cada identidad solo puede abrir sus páginas, JSON y PDF; los UUID ajenos dan 404.
+  for (const [credencial, ajeno] of [[conCookie, casoB], [conCookieB, caso]]) {
+    assert.equal((await pedir("/panel/expedientes/" + ajeno, credencial)).status, 404);
+    assert.equal((await pedir("/panel/expedientes/" + ajeno + "/datos", credencial)).status, 404);
+    assert.equal((await pedir("/api/panel/expedientes/" + ajeno, credencial)).status, 404);
+    assert.equal((await pedir("/trato/ver?caso=" + ajeno, credencial)).status, 404);
+    assert.equal((await pedir("/trato/ver/comprobante?caso=" + ajeno, credencial)).status, 404);
+    assert.equal((await pedir("/trato/ver/reclamo?caso=" + ajeno, credencial)).status, 404);
   }
   assert.equal((await pedir("/api/panel/agricultores")).status, 401);
   assert.equal((await pedir("/api/panel/agricultores", { headers: { authorization: "Bearer token.jwt.antiguo" } })).status, 401);
