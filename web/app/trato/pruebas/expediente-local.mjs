@@ -26,13 +26,17 @@ export async function abrirEnsayo() {
   const caso = "22222222-2222-4222-8222-222222222222";
   const asesor = "11111111-1111-4111-8111-111111111111";
   const sesion = randomBytes(16).toString("hex");
-  const cookie = "sb-127-auth-token=base64-" + Buffer.from(JSON.stringify({ access_token: sesion })).toString("base64url");
+  const usuario = { id: asesor, role: "authenticated", is_anonymous: false };
+  const cookie = "sb-127-auth-token=base64-" + Buffer.from(JSON.stringify({
+    access_token: sesion, refresh_token: randomBytes(16).toString("hex"),
+    expires_at: Math.floor(Date.now() / 1000) + 3600, user: usuario,
+  })).toString("base64url");
   const digest = createHash("sha256").update(token).digest("hex");
   const upstream = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/auth/v1/user") {
       if (req.headers.authorization !== "Bearer " + sesion) return res.writeHead(401).end();
-      return res.end(JSON.stringify({ id: asesor, role: "authenticated", is_anonymous: false }));
+      return res.end(JSON.stringify(usuario));
     }
     const body = [];
     for await (const chunk of req) body.push(chunk);
