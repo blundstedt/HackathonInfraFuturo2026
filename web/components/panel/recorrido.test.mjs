@@ -98,7 +98,7 @@ function crearDatos() {
     conciliacion: { observaciones: [cargo.dato], netoEsperado: 2937600, netoPagado: 2851200 },
     reclamo: { concepto: reclamo.concepto, monto: reclamo.monto, texto: reclamo.texto, recuperado: reclamo.recuperado },
   };
-  const comprobante = "/panel/expedientes/" + idCasoDb;
+  const comprobante = "/trato/ver?caso=" + idCasoDb;
   const trato = evento("trato", acuerdo);
   const tratos = [{ id: trato.id, caso_id: idCasoDb, datos: acuerdo, volumen_kg: acuerdo.volumenKg, created_at: fecha }];
   const eventos = [
@@ -122,6 +122,7 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
       res.end(JSON.stringify(cuerpo));
     };
     if (caida) return req.socket.destroy();
+    if (req.headers.cookie) return responder(400, { error: "La API solo acepta el bearer." });
     const cartera = [...tokens].find(([, token]) => token === req.headers.authorization)?.[0];
     if (!cartera) return responder(401, {});
     const url = new URL(req.url, "http://" + host);
@@ -275,35 +276,50 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
 
     const enlace = /<a\b[^>]*\bhref="([^"]+)"[^>]*>Abrir comprobante del trato/.exec(htmlTrato)?.[1];
     assert.equal(enlace, datos.comprobante);
-    const [comprobante, comprobantePendiente, comprobanteAjeno, comprobanteDenegado] = await Promise.all([
-      solicitar(enlace, undefined, cookiePartida),
-      solicitar("/panel/expedientes/" + datos.idCasoPendiente, "cartera-prueba"),
-      solicitar("/panel/expedientes/" + datos.idCasoAjeno, "cartera-prueba"),
-      solicitar(enlace, "cartera-vacia"),
+    const rutaDatos = (id) => "/panel/expedientes/" + id + "/datos";
+    const [comprobante, comprobantePendiente, comprobanteAjeno, comprobanteDenegado, comprobanteSinSesion] = await Promise.all([
+      solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida),
+      solicitar(rutaDatos(datos.idCasoPendiente), "cartera-prueba"),
+      solicitar(rutaDatos(datos.idCasoAjeno), "cartera-prueba"),
+      solicitar(rutaDatos(datos.idCasoDb), "cartera-vacia"),
+      solicitar(rutaDatos(datos.idCasoDb)),
     ]);
-    assert.equal(comprobante.status, 200);
-    assert.equal(comprobantePendiente.status, 200);
-    const htmlComprobante = await comprobante.text();
-    const cifras = contenidoHtml(htmlComprobante);
-    assert.match(cifras, /Descuento observado por embalaje<\/span><strong>\$86\.400<\/strong>/);
-    assert.match(cifras, /Total pagado<\/dt><dd>\$2\.851\.200<\/dd>/);
-    assert.match(cifras, /Monto del reclamo<\/dt><dd>\$86\.400<\/dd>/);
-    assert.match(cifras, /Monto recuperado<\/dt><dd>\$5\.000<\/dd>/);
-    const htmlPendiente = await comprobantePendiente.text();
-    assert.match(contenidoHtml(htmlPendiente), /Liquidación pendiente/);
-    assert.doesNotMatch(contenidoHtml(htmlPendiente), /\$86\.400|\$2\.851\.200|\$5\.000/);
-    for (const denegado of [comprobanteAjeno, comprobanteDenegado]) {
-      const html = await denegado.text();
-      assert.ok(denegado.status === 404 || /NEXT_HTTP_ERROR_FALLBACK;404/.test(html));
-      assert.doesNotMatch(html, /Comprador de prueba|86\.400|2\.851\.200|5\.000/);
+    async function respuestaPrivada(respuesta, estado) {
+      assert.equal(respuesta.status, estado);
+      assert.match(respuesta.headers.get("content-type") ?? "", /^application\/json(?:;|$)/i);
+      const directivas = (respuesta.headers.get("cache-control") ?? "").split(",").map((valor) => valor.trim().toLowerCase());
+      assert.ok(directivas.includes("private"));
+      assert.ok(directivas.includes("no-store"));
+      const variar = (respuesta.headers.get("vary") ?? "").split(",").map((valor) => valor.trim().toLowerCase());
+      assert.ok(variar.includes("cookie"));
+      assert.ok(variar.includes("authorization"));
+      assert.equal(respuesta.headers.has("set-cookie"), false);
+      assert.equal(respuesta.headers.has("authorization"), false);
+      const cuerpo = await respuesta.text();
+      for (const datoPrivado of [accessToken, refreshToken, datos.ajeno.nombre, datos.ajeno.telefono, datos.titular.telefono]) {
+        assert.ok(!cuerpo.includes(datoPrivado), "El comprobante no debe incluir credenciales ni datos privados.");
+      }
+      assert.doesNotMatch(cuerpo, /"(?:rut|compradorRut|telefono|transcripcion|media_path|access_token|refresh_token)"\s*:/);
+      return JSON.parse(cuerpo);
     }
-    for (const html of [htmlComprobante, htmlPendiente]) {
-      assert.ok(!html.includes(accessToken));
-      assert.ok(!html.includes(refreshToken));
-      assert.ok(!html.includes(datos.ajeno.nombre));
+
+    const cifras = await respuestaPrivada(comprobante, 200);
+    assert.deepEqual(cifras, datos.pruebaPublica);
+    assert.equal(cifras.conciliacion.observaciones[0].diferencia, 86_400);
+    assert.equal(cifras.liquidacion.totalPagado, 2_851_200);
+    assert.equal(cifras.reclamo.monto, 86_400);
+    assert.equal(cifras.reclamo.recuperado, 5_000);
+    assert.deepEqual(await respuestaPrivada(comprobantePendiente, 200), {
+      caso_id: datos.idCasoPendiente, acuerdo: datos.pruebaPublica.acuerdo,
+      liquidacion: null, conciliacion: null, reclamo: null,
+    });
+    for (const [respuesta, estado] of [[comprobanteAjeno, 404], [comprobanteDenegado, 404], [comprobanteSinSesion, 401]]) {
+      assert.doesNotMatch(JSON.stringify(await respuestaPrivada(respuesta, estado)), /Comprador de prueba|86400|2851200/);
     }
 
     caida = true;
+    const datosCaidos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida);
+    assert.doesNotMatch(JSON.stringify(await respuestaPrivada(datosCaidos, 503)), /Comprador de prueba|86400|2851200/);
     const fallido = await listar();
     const htmlFallido = await fallido.text();
     // Next puede emitir el error de un segmento después de iniciar la respuesta HTTP.
@@ -312,6 +328,8 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
       (digest && htmlFallido.includes(digest)), "La falla debe llegar al límite de error del panel.");
     assert.doesNotMatch(htmlFallido, /Agricultor de prueba 0/);
     caida = false;
+    const reintentoDatos = await solicitar(rutaDatos(datos.idCasoDb), undefined, cookiePartida);
+    assert.deepEqual(await respuestaPrivada(reintentoDatos, 200), datos.pruebaPublica);
     const reintento = await listar();
     assert.equal(reintento.status, 200);
     assert.match(await reintento.text(), /Agricultor de prueba 0/);

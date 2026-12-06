@@ -37,6 +37,21 @@ export function numeroPagina(valor: string | string[] | undefined) {
     Number.isSafeInteger(pagina * TAMANO) ? pagina : 1;
 }
 
+async function solicitarApi(recurso: string, offset = 0, limit = 250) {
+  // La API valida la sesión y su cartera. Nunca reenviar el token global de la API anterior.
+  const token = await bearerAsesor();
+  if (!token || token === process.env.PANEL_API_TOKEN) return new Response(null, { status: 401 });
+  const origen = process.env.PANEL_API_ORIGIN || (process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}` : `http://127.0.0.1:${process.env.PORT || 3000}`);
+  const url = new URL(`/api/panel/${recurso}`, origen);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("offset", String(offset));
+  return fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+  });
+}
+
 async function consultar<T>(recurso: string, offset = 0, limit = 250): Promise<T> {
   await connection();
   if (modoDemo()) {
@@ -44,18 +59,7 @@ async function consultar<T>(recurso: string, offset = 0, limit = 250): Promise<T
     return respuestaDemo(recurso, offset, limit) as T;
   }
 
-  // La API valida la sesión y su cartera. Nunca reenviar el token global de la API anterior.
-  const token = await bearerAsesor();
-  if (!token || token === process.env.PANEL_API_TOKEN) redirect("/panel/acceso");
-  const origen = process.env.PANEL_API_ORIGIN || (process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}` : `http://127.0.0.1:${process.env.PORT || 3000}`);
-  const url = new URL(`/api/panel/${recurso}`, origen);
-  url.searchParams.set("limit", String(limit));
-  url.searchParams.set("offset", String(offset));
-  const respuesta = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
-  });
+  const respuesta = await solicitarApi(recurso, offset, limit);
   if (respuesta.status === 401 || respuesta.status === 403) redirect("/panel/acceso");
   if (respuesta.status === 404 && (recurso.startsWith("agricultores/") || recurso.startsWith("expedientes/"))) return null as T;
   if (!respuesta.ok) throw new Error("Error al consultar el panel");
@@ -81,7 +85,7 @@ async function comprobantesDeTratos(eventos: Evento[]): Promise<Record<string, s
   if (versiones.size === 0) return {};
   const tratos = (await todas<Trato>("tratos")).filter(t => versiones.has(t.id));
   return Object.fromEntries(tratos.filter(t => esUuid(t.caso_id)).map(t => [
-    t.id, `/panel/expedientes/${t.caso_id}`,
+    t.id, modoDemo() ? `/panel/expedientes/${t.caso_id}` : `/trato/ver?caso=${t.caso_id}`,
   ]));
 }
 
@@ -93,6 +97,26 @@ interface ComprobanteAsesor {
   liquidacion: Omit<Liquidacion, "id" | "casoId" | "compradorRut"> | null;
   conciliacion: Conciliacion | null;
   reclamo: Pick<Reclamo, "concepto" | "monto" | "texto" | "recuperado"> | null;
+}
+
+export async function datosComprobante(id: string): Promise<Response> {
+  const headers = { "Cache-Control": "private, no-store", Vary: "Cookie, Authorization" };
+  const fallo = (status: number) => Response.json({ error: status === 404 ? "Expediente no encontrado" :
+    status === 401 ? "Se necesita una sesión de asesor" : "No se pudo consultar el expediente" }, { status, headers });
+  if (!esUuid(id)) return fallo(404);
+  await connection();
+  try {
+    const respuesta = await solicitarApi(`expedientes/${id}`);
+    if (respuesta.status === 401) return fallo(401);
+    if (respuesta.status === 403 || respuesta.status === 404) return fallo(404);
+    if (!respuesta.ok) return fallo(503);
+    const datos: ComprobanteAsesor = await respuesta.json();
+    if (datos.caso_id !== id || !datos.acuerdo) return fallo(503);
+    const { caso_id, acuerdo, liquidacion, conciliacion, reclamo } = datos;
+    return Response.json({ caso_id, acuerdo, liquidacion, conciliacion, reclamo }, { headers });
+  } catch {
+    return fallo(503);
+  }
 }
 
 export async function leerComprobante(id: string) {
