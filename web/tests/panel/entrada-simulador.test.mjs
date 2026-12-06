@@ -35,3 +35,11 @@ test("el simulador rechaza archivos cuyo contenido no coincide con el formato", 
     for (const [clave, valor] of Object.entries(valores)) { if (valor !== undefined) process.env[clave] = valor; }
   }
 });
+
+test("chat valida el origen visible cuando Next usa localhost internamente", async () => {
+  const peticion = origen => POST(new Request("http://localhost:3417/api/chat", {
+    method: "POST", headers: { host: "127.0.0.1:3417", origin: origen }, body: "formulario inválido",
+  }));
+  assert.equal((await peticion("https://ajeno.invalid")).status, 403);
+  assert.equal((await peticion("http://127.0.0.1:3417")).status, 400);
+});

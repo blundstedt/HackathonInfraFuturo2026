@@ -1,7 +1,7 @@
 // Desde web, después de npm run build: node --test components/panel/recorrido.test.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as esperar } from "node:timers/promises";
@@ -10,7 +10,6 @@ import { test } from "node:test";
 
 const host = "127.0.0.1";
 const web = fileURLToPath(new URL("../../", import.meta.url));
-const proyecto = "acordao-fixture";
 const tokens = new Map(["titular", "sin-historial"].map(persona =>
   [persona, "Bearer wa_" + randomBytes(32).toString("hex")]));
 const sesion = persona => ({ authorization: tokens.get(persona) });
@@ -142,13 +141,28 @@ async function iniciarNext(t, env) {
 }
 
 test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45000 }, async (t) => {
-  let datos;
+  const datos = crearDatos();
+  const sujetos = new Map([...tokens].map(([persona, bearer]) => [
+    createHash("sha256").update(bearer.slice("Bearer ".length)).digest("hex"),
+    persona === "titular" ? datos.titular.id : randomUUID(),
+  ]));
   let caida = false;
-  const api = createServer((req, res) => {
+  const api = createServer(async (req, res) => {
     const responder = (estado, cuerpo) => {
       res.writeHead(estado, { "content-type": "application/json" });
       res.end(JSON.stringify(cuerpo));
     };
+    if (req.url?.startsWith("/rest/v1/rpc/")) {
+      if (req.method !== "POST" || req.headers.apikey !== "servicio-local-de-ensayo") return responder(403, {});
+      const cuerpo = [];
+      for await (const trozo of req) cuerpo.push(trozo);
+      const args = JSON.parse(Buffer.concat(cuerpo).toString());
+      if (req.url === "/rest/v1/rpc/comercial_actor_panel") return responder(200, sujetos.get(args.p_digest) ?? null);
+      if (req.url === "/rest/v1/rpc/comercial_corte_panel") {
+        return responder(200, [...sujetos.values()].includes(args.p_sujeto) ? "legacy" : null);
+      }
+      return responder(404, {});
+    }
     if (caida) return req.socket.destroy();
     if (req.headers.cookie) return responder(400, { error: "La API solo acepta el bearer." });
     const persona = [...tokens].find(([, token]) => token === req.headers.authorization)?.[0];
@@ -186,13 +200,12 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   t.after(() => cerrar(api));
   const { origen, registro } = await iniciarNext(t, {
     PANEL_MODO: "", PANEL_API_ORIGIN: "http://" + host + ":" + puertoApi,
-    SUPABASE_URL: "https://" + proyecto + ".example.invalid", SUPABASE_PUBLISHABLE_KEY: "",
+    SUPABASE_URL: "http://" + host + ":" + puertoApi, SUPABASE_SERVICE_ROLE_KEY: "servicio-local-de-ensayo", COMERCIAL_V2: "1",
   });
   const solicitar = (ruta, persona, otrasCabeceras = {}) => fetch(origen + ruta, {
     headers: persona ? sesion(persona) : otrasCabeceras,
     signal: AbortSignal.timeout(12000),
   });
-  datos = crearDatos();
 
   const consultarHistorial = (pagina = "") => solicitar("/panel" + pagina, "titular");
   const inicial = await consultarHistorial();

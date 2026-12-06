@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { procesarMensaje } from "@/lib/canal";
 import { COOKIE_SIMULADOR as COOKIE, idConversacionSimulador, sesionSimulador } from "@/lib/canal/sesion";
 import { GET as tarjeta } from "../tarjeta/route";
+import { origenComercialValido } from "../../../lib/db/comercial/http.ts";
 import { leerCuerpo } from "../../../lib/auth/cuerpo.ts";
 import { coincideFirma } from "../../../lib/media/privados.ts";
 import { simularTurnoV2, simuladorV2Disponible } from "../../../lib/canal/simulador-v2.ts";
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
   const aviso = (status: number, texto: string) => Response.json({ respuestas: [{ tipo: "aviso", texto }] }, { status, headers });
   try {
     const origen = request.headers.get("origin");
-    if ((origen && origen !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") return aviso(403, "Origen no autorizado.");
+    if ((origen && !origenComercialValido(request)) || request.headers.get("sec-fetch-site") === "cross-site") return aviso(403, "Origen no autorizado.");
     const sesionHash = createHash("sha256").update("chat/" + sesion.id).digest("hex");
     if (!await dentroDelLimite(claveIp(request)) || !await dentroDelLimite(sesionHash)) {
       headers.set("Retry-After", "600");

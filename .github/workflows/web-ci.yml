@@ -2,6 +2,8 @@ name: CI web
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -31,6 +33,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build
       - run: node --experimental-strip-types --test "tests/panel/*.test.mjs"
+      - run: node --experimental-strip-types --test components/panel/recorrido.test.mjs app/trato/pruebas/descarga.test.mjs
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 10
