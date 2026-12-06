@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Acuerdo, ComparacionOfertas, Conciliacion, Oferta } from "@/lib/tipos";
 import type { LecturaLiquidacion } from "@/lib/ia";
 
-export type Estado = "inicio" | "esperando_datos" | "esperando_trato" | "acordado" | "confirmando_liquidacion";
+export type Estado = "inicio" | "esperando_datos" | "esperando_trato" | "acordado" | "confirmando_liquidacion" | "esperando_rechazo" | "ofreciendo_reclamo";
 
 export interface CasoCerrado {
   fecha: string;
@@ -27,6 +27,8 @@ export interface Conversacion {
   acuerdo?: Acuerdo;
   lecturaPendiente?: LecturaLiquidacion;
   ultimaConciliacion?: Conciliacion;
+  rechazoConfirmado?: boolean;
+  reclamoPendiente?: { comprador: string; concepto: string; monto: number };
   historial: CasoCerrado[];
 }
 
