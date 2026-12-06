@@ -21,13 +21,12 @@ const liquidacion: Liquidacion = {
 };
 export interface Comprobante {
   acuerdo: Acuerdo;
-  conciliacion?: Conciliacion;
+  revision: { liquidacion: Liquidacion; conciliacion: Conciliacion } | null;
 }
-export const idsDemo = ["demo-cebolla", "demo-cebolla-pendiente"];
-export function buscarComprobante(id: string): Comprobante | undefined {
-  if (id === "demo-cebolla-pendiente") return { acuerdo };
+export function ejemploDeComprobante(id: string): Comprobante | undefined {
+  if (id === "demo-cebolla-pendiente") return { acuerdo, revision: null };
   if (id !== "demo-cebolla") return;
-  return { acuerdo, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
+  return { acuerdo, revision: { liquidacion, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) } };
 }
 
 export function datosDelTrato({ oferta: o, fecha, volumenKg }: Acuerdo): [string, string][] {
@@ -48,6 +47,16 @@ export function datosDelTrato({ oferta: o, fecha, volumenKg }: Acuerdo): [string
     ["Fecha del trato", fechaLocal.format(new Date(fecha))],
   ];
 }
+export function datosDeLiquidacion({ liquidacion, conciliacion }: NonNullable<Comprobante["revision"]>): [string, string][] {
+  return [
+    ["Kilos recibidos", liquidacion.kgRecibidos.toLocaleString("es-CL") + " kg"],
+    ["Kilos rechazados", liquidacion.kgRechazados.toLocaleString("es-CL") + " kg"],
+    ...liquidacion.lineas.map(({ concepto, monto }): [string, string] => [concepto, clp(monto)]),
+    ["Según el trato", clp(conciliacion.netoEsperado)],
+    ["Pago en la liquidación", clp(liquidacion.totalPagado)],
+  ];
+}
+
 export function cobrosParaReclamar(conciliacion?: Conciliacion) {
   return conciliacion?.observaciones.filter(o => o.tipo === "cargo_no_acordado") ?? [];
 }
