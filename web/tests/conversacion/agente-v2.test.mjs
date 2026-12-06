@@ -706,3 +706,20 @@ test("una frase libre sobre la temporada llega a la carpeta por la IA y el plan 
   for (const [texto, valor] of Object.entries(casos)) assert.equal(numeroEnPalabras(texto), valor, texto);
   assert.equal(numeroEnPalabras("hola"), undefined);
 });
+
+test("un cargo por kilo dicho sin base se guarda sobre los kilos entregados y no se rechaza", async () => {
+  const cargos = [{ concepto: "embalaje", tipo: "por_kg", valor: 40 }, { concepto: "comisión", tipo: "porcentaje", valor: 0.02 }, { concepto: "flete", tipo: "fijo", valor: 5000, base: "entregado" }];
+  const p = validarPlan(plan([oferta("Maipo", 1450, { pagaSoloAceptado: true, rechazo: { valor: 0.06, certeza: "informado" }, cargos })]));
+  const c = p.pasos[0].args.oferta.cargos;
+  assert.deepEqual(c.map(x => x.base), ["entregado", "bruto", undefined]);
+  const t = armar({ planes: () => plan([oferta("Maipo", 1450, { pagaSoloAceptado: true, rechazo: { valor: 0.06, certeza: "informado" }, cargos: [{ concepto: "embalaje", tipo: "por_kg", valor: 40 }] })]) });
+  const r = await t.hablar("me llamó la Maipo, 1.450 el kilo, 6% de rechazo y 40 pesos por kilo de embalaje");
+  assert.doesNotMatch(r.texto, /no pude guardar/);
+  assert.match(r.texto, /Anoté la oferta de Maipo/);
+});
+
+test("la frase de la IA no se agrega cuando el resultado es un fallo o una petición de datos", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "ver_caso", args: { casoId: "no-existe" } }]), sintesis: () => ({ texto: "Tranquilo, tú no guardaste el dato." }) });
+  const r = await t.hablar("muéstrame ese trato");
+  assert.doesNotMatch(r.texto, /Tranquilo/);
+});
