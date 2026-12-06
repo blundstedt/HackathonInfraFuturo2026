@@ -104,6 +104,20 @@ async function tarjetaEnStorage(url: string): Promise<string | null> {
   }
 }
 
+// Mismo enlace de un solo uso para texto y audio: lo emite panel_wa_emitir solo al número que firmó Vonage y con consentimiento.
+async function enviarEnlaceHistorial(to: string, from: string, origen: string) {
+  const enlace = await emitirAccesoPanel(to).catch(() => {
+    console.error("[vonage] No se pudo emitir el acceso al historial.");
+    return null;
+  });
+  const texto = enlace
+    ? `Abre tu historial con este enlace personal.
+${enlace}
+No lo compartas.`
+    : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
+  await enviar(to, from, { tipo: "texto", texto }, origen, Boolean(enlace));
+}
+
 export async function POST(request: Request) {
   const secreto = process.env.VONAGE_SIGNATURE_SECRET;
   if (!secreto) {
@@ -151,18 +165,13 @@ export async function POST(request: Request) {
     let lectura: string | undefined;
     let claveTrato: string | undefined;
     let nuevoAcuerdo: string | undefined;
+    let pidioHistorial = false;
+    let comprobantePedido: string | undefined;
     try {
       const tipo = m.message_type;
       const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
       if (solicitaHistorial && (await obtenerConversacion(m.from)).consentimiento) {
-        const enlace = await emitirAccesoPanel(m.from).catch(() => {
-          console.error("[vonage] No se pudo emitir el acceso al historial.");
-          return null;
-        });
-        const texto = enlace
-          ? `Abre tu historial con este enlace personal.\n${enlace}\nNo lo compartas.`
-          : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
-        await enviar(m.from, m.to, { tipo: "texto", texto }, origen, Boolean(enlace));
+        await enviarEnlaceHistorial(m.from, m.to, origen);
         return;
       }
       if (tipo === "image" || tipo === "audio") {
@@ -176,6 +185,7 @@ export async function POST(request: Request) {
         : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
         (texto, clave) => { lectura = texto; claveTrato = clave; },
         (clave) => { nuevoAcuerdo = clave; },
+        { historial: () => { pidioHistorial = true; }, comprobante: (clave) => { comprobantePedido = clave; } },
       );
     } catch {
       console.error("[vonage] No se pudo procesar el mensaje.");
@@ -189,9 +199,11 @@ export async function POST(request: Request) {
       contenido: (m.message_type === "audio" ? lectura : cuerpo || leyenda) || null,
       detalle: { message_uuid: m.message_uuid, ...(m.message_type === "image" && lectura ? { interpretacion: lectura } : {}) },
     };
-    const enlace = nuevoAcuerdo ? await enlaceComprobante(m.from, nuevoAcuerdo) : null;
+    const claveEnlace = nuevoAcuerdo ?? comprobantePedido;
+    const enlace = claveEnlace ? await enlaceComprobante(m.from, claveEnlace) : null;
     const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
-    const mensajes = comprobante ? [...respuestas, comprobante] : respuestas;
+    const sinComprobante = comprobantePedido && !enlace ? { tipo: "texto" as const, texto: "No pude generar el comprobante ahora. Vuelve a pedirlo en un rato." } : null;
+    const mensajes = comprobante ? [...respuestas, comprobante] : sinComprobante ? [...respuestas, sinComprobante] : respuestas;
     const salidas = mensajes.map((r) => ({
       direccion: "saliente" as const,
       tipo: r.tipo,
@@ -211,6 +223,8 @@ export async function POST(request: Request) {
         .catch(() => console.error("[vonage] No se pudo registrar el envío."));
       await new Promise((ok) => setTimeout(ok, 1100)); // el sandbox permite 1 mensaje por segundo
     }
+    // El enlace al historial lleva un secreto: se manda aparte y no queda guardado en el chat.
+    if (pidioHistorial) await enviarEnlaceHistorial(m.from, m.to, origen).catch(() => console.error("[vonage] No se pudo enviar el enlace al historial."));
   });
   return new Response("ok");
 }
