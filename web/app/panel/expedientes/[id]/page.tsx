@@ -14,20 +14,22 @@ export default async function ComprobantePanel({ params }: { params: Promise<{ i
   if (!expediente) notFound();
   const { acuerdo, liquidacion, conciliacion, reclamo } = expediente;
   return <>
-    <Link className="panel-enlace" href="/panel" prefetch={false}>Volver a mi historial</Link>
+    <Link className="panel-enlace" href="/panel" prefetch={false}>Volver a mis ventas</Link>
     <header className="panel-titulo"><h1>Comprobante del trato</h1></header>
     <div className="panel-expediente-secciones">
       <section className="panel-tarjeta panel-subtarjeta"><h2>Acuerdo</h2><CondicionesTrato acuerdo={acuerdo} /></section>
       <section className="panel-tarjeta panel-subtarjeta"><h2>Liquidación</h2>
         {liquidacion ? <>
-          <Etiqueta tono="verde">Confirmada</Etiqueta>
+          <Etiqueta tono={liquidacion.confirmadaPorAgricultor ? "verde" : "ambar"}>
+            {liquidacion.confirmadaPorAgricultor ? "Confirmada" : "Por confirmar"}
+          </Etiqueta>
           <p>{numero(liquidacion.kgRecibidos)} kg recibidos · {numero(liquidacion.kgRechazados)} kg rechazados</p>
           <ul className="panel-lineas panel-lista">{liquidacion.lineas.map((linea, i) =>
             <li key={i}><span>{linea.concepto}</span><strong>{pesos(linea.monto)}</strong></li>)}</ul>
           <dl className="panel-comparacion"><div><dt>Total pagado</dt><dd>{pesos(liquidacion.totalPagado)}</dd></div></dl>
         </> : <p>Liquidación pendiente</p>}
       </section>
-      {conciliacion && <section className="panel-tarjeta panel-subtarjeta"><h2>Conciliación</h2>
+      {conciliacion && <section className="panel-tarjeta panel-subtarjeta" id="cargos-detectados"><h2>Revisión del pago</h2>
         <dl className="panel-comparacion">
           <div><dt>Neto esperado</dt><dd>{pesos(conciliacion.netoEsperado)}</dd></div>
           <div><dt>Neto pagado</dt><dd>{pesos(conciliacion.netoPagado)}</dd></div>
@@ -41,7 +43,7 @@ export default async function ComprobantePanel({ params }: { params: Promise<{ i
       {reclamo && <section className="panel-tarjeta panel-subtarjeta"><h2>Reclamo · {reclamo.concepto}</h2>
         <dl className="panel-comparacion">
           <div><dt>Monto del reclamo</dt><dd>{pesos(reclamo.monto)}</dd></div>
-          <div><dt>Monto recuperado</dt><dd>{pesos(reclamo.recuperado)}</dd></div>
+          <div><dt>Devolución acreditada</dt><dd>{reclamo.recuperado > 0 ? pesos(reclamo.recuperado) : "Sin devolución"}</dd></div>
         </dl>{reclamo.texto && <blockquote className="panel-reclamo">{reclamo.texto}</blockquote>}
       </section>}
       {!modoDemo() && <a className="panel-boton panel-boton-contorno" href={"/trato/ver/comprobante?caso=" + expediente.caso_id}>

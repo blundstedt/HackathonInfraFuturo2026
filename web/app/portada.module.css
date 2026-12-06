@@ -23,7 +23,7 @@
 
 .cabecera nav {display:flex;align-items:center;gap:clamp(.75rem,3vw,2rem)}
 .cabecera .firma,.cabecera .entradaPanel {text-decoration:none}
-.entradaPanel {display:inline-flex;align-items:center;justify-content:center;gap:.6rem;background:#173e30;color:white;border-radius:.5rem;padding:.7rem 1rem;font-weight:700;cursor:pointer}
+.entradaPanel {display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3rem;background:#173e30;color:white;border-radius:.5rem;padding:.7rem 1rem;font-weight:700;cursor:pointer}
 .entradaPanel:hover {background:#27533e}
 .acceso {max-width:31rem;margin:clamp(1.5rem,7vh,5rem) auto;padding:clamp(1.5rem,4vw,2.75rem);border:1px solid #c7d0c1;border-radius:1rem;background:#fffdf6}
 .acceso .etiqueta {font-weight:700;color:#467050}

@@ -1,12 +1,74 @@
 import Link from "next/link";
+import { cobrosParaReclamar, tituloCobro } from "@/app/trato/datos";
 import type { CargoDetectado, Mensaje, Reclamo } from "@/lib/db/tipos";
 import type { Acuerdo, Liquidacion } from "@/lib/tipos";
 import { CopiarReclamo } from "./copiar-reclamo";
 import { Icono } from "./icono";
-import type { leerHistorial } from "./lecturas";
+import type { leerComprobante, leerHistorial } from "./lecturas";
 import { Etiqueta, Fecha, IconoTono, numero, pesos } from "./presentacion";
 
 type Historial = NonNullable<Awaited<ReturnType<typeof leerHistorial>>>;
+
+export function Ventas({ tratos, comprobante, primeraPagina }: {
+  tratos: Historial["tratos"];
+  comprobante: Awaited<ReturnType<typeof leerComprobante>>;
+  primeraPagina: boolean;
+}) {
+  const cobros = comprobante?.liquidacion?.confirmadaPorAgricultor
+    ? cobrosParaReclamar(comprobante.conciliacion) : [];
+  const devolucion = comprobante?.reclamo;
+
+  return <div className="panel-expediente-secciones">
+    {comprobante && cobros.length > 0 && <section className="panel-tarjeta panel-subtarjeta panel-aviso-venta" aria-labelledby="titulo-aviso-venta">
+      <h2 id="titulo-aviso-venta"><Icono nombre="alerta" size={20} /> Cargo detectado en tu última venta</h2>
+      <ul>{cobros.map((cargo, indice) => <li key={indice}>{tituloCobro(cargo)}</li>)}</ul>
+      <p>{devolucion && devolucion.recuperado > 0
+        ? <>Devolución acreditada por {devolucion.concepto}: <strong>{pesos(devolucion.recuperado)}</strong></>
+        : "Sin devolución acreditada."}</p>
+      <Link className="panel-boton panel-boton-principal" href={`/panel/expedientes/${comprobante.caso_id}#cargos-detectados`} prefetch={false}>
+        Revisar el cargo
+      </Link>
+    </section>}
+    {tratos.length === 0 ? <section className="panel-tarjeta panel-subtarjeta">
+      <p>{primeraPagina ? "Aún no tienes ventas registradas." : "No hay ventas en esta página."}</p>
+    </section> : tratos.map(({ id, caso_id, datos }, indice) => {
+      if (!datos) return null;
+      const esUltima = primeraPagina && indice === 0;
+      const expediente = comprobante?.caso_id === caso_id ? comprobante : null;
+      const liquidacion = expediente?.liquidacion;
+      const { oferta, fecha } = expediente?.acuerdo ?? datos;
+      return <section className="panel-tarjeta panel-subtarjeta panel-venta" key={id} aria-labelledby={`venta-${id}`}>
+        {esUltima && <p className="panel-secundario">Última venta</p>}
+        <h2 id={`venta-${id}`}>{oferta.comprador.nombre}</h2>
+        <p><span className="panel-capitalizar">{oferta.producto}</span> · <Fecha value={fecha} /></p>
+        {esUltima && <dl className="panel-comparacion panel-pagos-venta">
+          {liquidacion?.confirmadaPorAgricultor && expediente?.conciliacion && <div>
+            <dt>Pago según el trato</dt>
+            <dd>{pesos(expediente.conciliacion.netoEsperado)}</dd>
+          </div>}
+          <div>
+            <dt>Pago registrado</dt>
+            <dd>{liquidacion?.confirmadaPorAgricultor ? pesos(liquidacion.totalPagado)
+              : liquidacion ? "Por confirmar" : expediente ? "Pendiente de registro" : "Sin datos disponibles"}</dd>
+          </div>
+        </dl>}
+        <dl className="panel-condiciones">
+          <div>
+            <dt>Precio acordado</dt>
+            <dd>{pesos(oferta.precioUnitario)} {oferta.modalidad === "por_kilo" ? "por kilo" : "por caja o malla"}</dd>
+          </div>
+          <div>
+            <dt>Condición acordada</dt>
+            <dd>{oferta.pagaSoloAceptado ? "Se pagan solo los kilos aceptados" : "Se pagan todos los kilos cargados"}</dd>
+          </div>
+        </dl>
+        <Link className="panel-boton panel-boton-contorno" href={`/panel/expedientes/${caso_id}`} prefetch={false}>
+          Ver comprobante <Icono nombre="flecha" size={16} />
+        </Link>
+      </section>;
+    })}
+  </div>;
+}
 
 export function CondicionesTrato({ acuerdo }: { acuerdo: Pick<Acuerdo, "oferta" | "fecha" | "version" | "volumenKg"> }) {
   const { oferta } = acuerdo;
@@ -113,7 +175,7 @@ function TarjetaReclamo({ reclamo }: { reclamo: Reclamo }) {
       </div>
       <dl className="panel-comparacion">
         <div><dt>Monto del reclamo</dt><dd>{pesos(reclamo.monto)}</dd></div>
-        <div><dt>Monto recuperado</dt><dd>{pesos(reclamo.recuperado)}</dd></div>
+        <div><dt>Devolución acreditada</dt><dd>{reclamo.recuperado > 0 ? pesos(reclamo.recuperado) : "Sin devolución"}</dd></div>
       </dl>
       {reclamo.texto && (
         <>
@@ -161,7 +223,7 @@ function MensajeWhatsApp({ id, mensaje, fecha }: { id: string; mensaje: Mensaje;
 }
 
 export function HistorialPersonal({ historial }: { historial: Historial }) {
-  const { eventos, tratos, cargos, reclamos } = historial;
+  const { eventos, cargos, reclamos } = historial;
   const liquidaciones = eventos.filter(({ tipo, datos }) => tipo === "liquidacion" && datos);
   const mensajes = eventos.filter(({ tipo, datos }) => {
     if (tipo !== "mensaje" || !datos || !("direccion" in datos)) return false;
@@ -186,21 +248,6 @@ export function HistorialPersonal({ historial }: { historial: Historial }) {
         )}
       </section>
       <div className="panel-expediente-secciones">
-        <section className="panel-tarjeta" id="tratos" aria-labelledby="titulo-tratos">
-          <header className="panel-tarjeta-cabecera"><h2 id="titulo-tratos">Tus tratos</h2></header>
-          {tratos.length === 0 ? <p className="panel-sin-registros">No hay tratos en esta página.</p> : (
-            <ul className="panel-lista">
-              {tratos.map(({ id, caso_id, datos }) => datos && (
-                <li className="panel-subtarjeta" key={id}>
-                  <CondicionesTrato acuerdo={datos} />
-                  <Link className="panel-enlace" href={"/panel/expedientes/" + caso_id} prefetch={false}>
-                    Abrir comprobante del trato <Icono nombre="flecha" size={16} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
         {liquidaciones.length > 0 && <section className="panel-tarjeta" id="liquidaciones" aria-labelledby="titulo-liquidaciones">
           <header className="panel-tarjeta-cabecera"><h2 id="titulo-liquidaciones">Liquidaciones</h2></header>
           {liquidaciones.map(({ id, datos, created_at }) => (
