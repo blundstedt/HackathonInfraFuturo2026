@@ -5,7 +5,7 @@
 .portada h1{font:500 clamp(2.8rem,6.8vw,6.1rem)/1.04 Georgia,serif;letter-spacing:-.05em}
 .portada h2{font:500 clamp(1.5rem,3.3vw,2.7rem)/1.1 Georgia,serif;margin:1.4rem 0 1rem}
 .portada p,.flujo li p,.hallazgo span{font-size:1.12rem;line-height:1.55}.portada>div>p{color:#e1e8db;max-width:28rem}
-.accion{display:inline-flex;align-items:center;gap:1.2rem;margin-top:1.5rem;background:#e3edbe;color:#153c2a;border-radius:.45rem;padding:.9rem 1.15rem;font-weight:700}
+.canal{margin-top:1.5rem}.accion{display:inline-flex;align-items:center;gap:1.2rem;margin-top:1.5rem;background:#e3edbe;color:#153c2a;border-radius:.45rem;padding:.9rem 1.15rem;font-weight:700}
 .recibo{background:#fffdf3;color:#233f32;padding:clamp(1.2rem,3vw,2.4rem);border-radius:.22rem;box-shadow:.4rem .5rem 0 #0f3125}
 .recibo p.etiqueta{font-size:.87rem;letter-spacing:.05em;text-transform:uppercase;color:#506644;font-weight:700}.recibo h2{font-size:clamp(1.6rem,2.8vw,2.25rem);margin:.55rem 0 1rem}
 .recibo dl>div{padding:.6rem 0;border-top:1px solid #c8d1bd}.recibo dt{font-size:1rem}.recibo dd{font-weight:720;font-size:1.36rem}.hallazgo{padding:1rem 0;border-top:2px dashed #b9bb9e;display:grid;gap:.15rem}.hallazgo strong{font:600 2.15rem/1.1 Georgia,serif;color:#873e16}
