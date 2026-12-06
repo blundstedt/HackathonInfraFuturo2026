@@ -253,13 +253,37 @@ begin
       when 'png' then archivo->>'tipoMime'='image/png'
       when 'webp' then archivo->>'tipoMime'='image/webp'
       else false end,false)
-    or to_regclass('storage.objects') is null then return false; end if;
+    or to_regclass('storage.objects') is null or to_regclass('storage.buckets') is null then return false; end if;
   if (archivo->>'bytes')::numeric not between 1 and 26214400
     or (archivo->>'bytes')::numeric <> trunc((archivo->>'bytes')::numeric) then return false; end if;
-  execute 'select exists(select 1 from storage.objects where bucket_id = $1 and name = $2)'
+  execute 'select exists(select 1 from storage.objects o join storage.buckets b on b.id=o.bucket_id
+    where o.bucket_id=$1 and o.name=$2 and b.public is false)'
     into existe using 'medios',mensaje.media_path;
   return existe;
 end $$;
+
+create or replace function comercial_privado.evidencia_legacy(p_sujeto uuid,p_caso text,p_meta jsonb) returns boolean
+language plpgsql stable set search_path = '' as $$
+declare
+  original public.mensajes%rowtype;
+begin
+  if coalesce(p_meta->>'mensajeId','') !~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' then return false; end if;
+  select m.* into original
+    from public.mensajes m join public.casos_v2 c
+      on c.ambito='real' and c.agricultor_id=m.agricultor_id and c.datos->>'legacyId'=m.caso_id::text
+    where m.id=(p_meta->>'mensajeId')::uuid and c.agricultor_id=p_sujeto and c.id=p_caso;
+  if not found then return false; end if;
+  if original.tipo not in ('text','image','audio') or p_meta->>'tipo' is distinct from (case original.tipo
+    when 'text' then 'texto' when 'image' then 'foto' when 'audio' then 'audio' end) then return false; end if;
+  return public.comercial_evidencia_verificada(p_sujeto,original.id,p_meta->>'hash');
+end $$;
+
+create or replace function comercial_privado.evidencia_de_caso(p_canal text,p_sujeto text,p_caso text,p_meta jsonb) returns boolean
+language sql stable set search_path = '' as $$
+  select case when comercial_privado.ambito(p_canal)='real'
+    and p_sujeto ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    then comercial_privado.evidencia_legacy(p_sujeto::uuid,p_caso,p_meta) else false end
+$$;
 
 create or replace function comercial_privado.referencias(items jsonb,destinos jsonb) returns boolean
 language sql immutable set search_path = '' as $$
@@ -508,30 +532,28 @@ begin
   if not comercial_privado.valido(p_caso,actual.datos) then
     return comercial_privado.error('invalid','Revisa los datos y las referencias dentro del caso.');
   end if;
-  if espacio='real' then
-    for evidencia in
-      select e from jsonb_array_elements(p_caso->'evidencias') e
-      where not exists(select 1 from jsonb_array_elements(actual.datos->'evidencias') antigua where antigua->'id'=e->'id')
-    loop
-      if coalesce(evidencia->>'mensajeId','') !~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-        or not public.comercial_evidencia_verificada(p_sujeto::uuid,(evidencia->>'mensajeId')::uuid,evidencia->>'hash') then
-        return comercial_privado.error('invalid','El original de la evidencia no pertenece al titular o no esta disponible.');
-      end if;
-    end loop;
-    if accion in ('guardar_pago','resolver_diferencia') then
-      for pago in select x from jsonb_array_elements(p_caso->'pagos') x
-        where x->>'estado' in ('documentado','confirmado') and
-          ((accion='guardar_pago' and x->'id'=p_cambio#>'{pago,id}')
-          or (accion='resolver_diferencia' and x->'diferenciaId'=p_cambio->'diferenciaId' and p_cambio ? 'pagoId'))
-      loop
-        for evidencia in select e from jsonb_array_elements(p_caso->'evidencias') e where (pago->'evidenciaIds') @> jsonb_build_array(e->'id') loop
-          if coalesce(evidencia->>'mensajeId','') !~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-            or not public.comercial_evidencia_verificada(p_sujeto::uuid,(evidencia->>'mensajeId')::uuid,evidencia->>'hash') then
-            return comercial_privado.error('invalid','El respaldo del pago requiere verificar su original.');
-          end if;
-        end loop;
-      end loop;
+  for evidencia in
+    select e from jsonb_array_elements(p_caso->'evidencias') e
+    where not exists(select 1 from jsonb_array_elements(actual.datos->'evidencias') antigua where antigua->'id'=e->'id')
+  loop
+    if not comercial_privado.evidencia_de_caso(p_canal,p_sujeto,caso_id,evidencia)
+      or (select count(*) from jsonb_array_elements(p_caso->'evidencias') otra where otra->>'mensajeId'=evidencia->>'mensajeId') <> 1 then
+      return comercial_privado.error('invalid','El original no pertenece a este caso, ya se adjuntó o no está disponible.');
     end if;
+  end loop;
+  if accion in ('guardar_pago','resolver_diferencia') then
+    for pago in select x from jsonb_array_elements(p_caso->'pagos') x
+      where x->>'estado' in ('documentado','confirmado') and
+        ((accion='guardar_pago' and x->'id'=p_cambio#>'{pago,id}')
+        or (accion='resolver_diferencia' and x->'diferenciaId'=p_cambio->'diferenciaId' and p_cambio ? 'pagoId'))
+    loop
+      for evidencia in select e from jsonb_array_elements(p_caso->'evidencias') e where (pago->'evidenciaIds') @> jsonb_build_array(e->'id')
+      loop
+        if not comercial_privado.evidencia_de_caso(p_canal,p_sujeto,caso_id,evidencia) then
+          return comercial_privado.error('invalid','El respaldo del pago requiere verificar su original en este caso.');
+        end if;
+      end loop;
+    end loop;
   end if;
 
   p_caso := jsonb_set(p_caso,'{actualizadoEn}',to_jsonb(instante));
@@ -600,7 +622,9 @@ language sql stable set search_path = '' as $$
     'id',p_mensaje.id,'mensajeId',p_mensaje.id,'creadoEn',p_mensaje.created_at,
     'tipo',case p_mensaje.tipo when 'audio' then 'audio' when 'image' then 'foto' when 'text' then 'texto' else 'otro' end,
     'hash',case when p_mensaje.media_path is null and p_mensaje.tipo='text' and p_mensaje.contenido is not null
-      then encode(sha256(convert_to(p_mensaje.contenido,'UTF8')),'hex') end
+      then encode(sha256(convert_to(p_mensaje.contenido,'UTF8')),'hex')
+      when public.comercial_evidencia_verificada(p_mensaje.agricultor_id,p_mensaje.id,p_mensaje.detalle#>>'{archivo,sha256}')
+      then p_mensaje.detalle#>>'{archivo,sha256}' end
   ))
 $$;
 

@@ -65,5 +65,24 @@ test("guardarMemoria de tres argumentos conserva el lease del trabajador que res
   assert.equal(await puerto.guardarMemoria(trabajadorB, 2, memoria), "ok");
   await puerto.finalizarTurno(trabajadorB, "turno-b", "lease-2", "procesado");
   assert.equal(await puerto.guardarMemoria(trabajadorB, 2, memoria), "conflict");
-  assert.deepEqual(guardas, ["lease-1", "lease-1", "lease-1", "lease-2"]);
+  assert.deepEqual(guardas, ["lease-1", "lease-1", "lease-1", null, "lease-2"]);
+});
+
+test("una preferencia se puede guardar por CAS sin reservar un turno", async () => {
+  const actor = { canal: "whatsapp", sujeto: "titular" };
+  let datos = { revision: 0, contexto: {}, pendientes: [] };
+  const puerto = crearPuertoCanal(async (nombre, p) => {
+    if (nombre === "canal_v2_leer") return datos;
+    assert.equal(nombre, "canal_v2_guardar");
+    assert.equal(p.p_lease, null);
+    assert.equal(p.p_sujeto, actor.sujeto);
+    if (p.p_revision !== datos.revision) return "conflict";
+    datos = { ...p.p_memoria, revision: datos.revision + 1 };
+    return "ok";
+  });
+  const original = await puerto.leerMemoria(actor);
+  const preferencia = { ...original, contexto: { preferenciaRespuesta: "voz" } };
+  assert.equal(await puerto.guardarMemoria(actor, original.revision, preferencia), "ok");
+  assert.equal(await puerto.guardarMemoria(actor, original.revision, preferencia), "conflict");
+  assert.deepEqual(await puerto.leerMemoria(actor), { ...preferencia, revision: 1 });
 });

@@ -69,6 +69,16 @@ begin
   if not public.panel_wa_canjear(repeat('cd',32),sesion) then raise exception 'No canjeó sesión'; end if;
   if panel_identidad.agricultor_del_usuario(public.panel_wa_resolver(sesion))::text is distinct from titular then raise exception 'UUID distinto al panel'; end if;
 
+  if public.canal_v2_leer('simulador','preferencia-primera')->>'revision' is distinct from '0'
+    or public.canal_v2_guardar('simulador','preferencia-primera',0,pref,null) is distinct from 'ok'
+    or public.canal_v2_guardar('simulador','preferencia-primera',0,pref,null) is distinct from 'conflict' then
+    raise exception 'CAS de preferencia sin turno no creó la memoria o aceptó una revisión repetida';
+  end if;
+  if public.canal_v2_leer('simulador','preferencia-primera')#>>'{contexto,preferencia}' is distinct from 'texto' then
+    raise exception 'El CAS independiente no conservó la preferencia';
+  end if;
+
+
   lease := (public.canal_v2_reservar('real',titular,evento)->>'lease')::uuid;
   if lease is null or public.canal_v2_reservar('real',titular,segundo)->>'estado' is distinct from 'ocupado'
     or public.canal_v2_reservar('real',ajeno,evento) is not null then raise exception 'Lease ausente o cruzado'; end if;
@@ -77,6 +87,8 @@ begin
   if public.canal_v2_leer('simulador',titular)->'contexto' is distinct from '{}'::jsonb then raise exception 'Cruce simulador'; end if;
 
   update public.canal_v2_memoria set lease_hasta=now()-interval '1 second' where sujeto=titular;
+  if public.canal_v2_guardar('real',titular,2,pref,null) is distinct from 'conflict' then
+    raise exception 'CAS independiente con lease vencido y sin recuperar'; end if;
   renovado := (public.canal_v2_reservar('real',titular,evento)->>'lease')::uuid;
   if renovado is null or renovado=lease then raise exception 'Reintento sin nuevo lease'; end if;
   if public.canal_v2_guardar('real',titular,2,pref,lease) is distinct from 'conflict'
@@ -88,6 +100,8 @@ begin
   if public.canal_v2_finalizar('real',titular,evento,renovado,'procesado',3,pref,
     '[{"texto":"Uno"},{"texto":"Dos"}]') is distinct from 'ok' then raise exception 'No confirmó el turno'; end if;
   if public.canal_v2_reservar('real',titular,evento)->>'estado' is distinct from 'duplicado' then raise exception 'Dedup'; end if;
+  if public.canal_v2_guardar('real',titular,5,pref,null) is distinct from 'ok' then
+    raise exception 'CAS independiente después de terminar el turno'; end if;
 
   if (select sujeto from public.canal_v2_pendientes_salida()) is distinct from titular then raise exception 'Salida no recuperable'; end if;
   salida:=public.canal_v2_reservar_salida(titular);

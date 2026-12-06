@@ -51,27 +51,23 @@ export function crearPuertoCanal(llamar: typeof rpc = rpc) {
 
     async guardarMemoria(actor: Actor, revisionEsperada: number, memoria: MemoriaAgente) {
       const lease = leases.get(actor);
-      if (!lease) return "conflict" as const;
+      if (lease === null) return "conflict" as const;
       return llamar<"ok" | "conflict">("canal_v2_guardar", {
-        ...identidad(actor), p_revision: revisionEsperada, p_memoria: revisarMemoria(memoria), p_lease: lease,
+        ...identidad(actor), p_revision: revisionEsperada, p_memoria: revisarMemoria(memoria), p_lease: lease ?? null,
       });
     },
 
     async reservarTurno(actor: Actor, eventoId: string): Promise<ReservaTurno> {
       if (leases.has(actor)) return { estado: "ocupado" };
       leases.set(actor, null);
-      try {
-        const reserva = await llamar<ReservaTurno | null>("canal_v2_reservar", {
-          ...identidad(actor), p_evento: huella(eventoId),
-        });
-        if (!reserva) throw new Error("Canal comercial no habilitado");
-        if (reserva.estado === "reservado") leases.set(actor, reserva.lease);
-        else leases.delete(actor);
-        return reserva;
-      } catch (error) {
-        leases.delete(actor);
-        throw error;
-      }
+      // Si falla el RPC se mantiene la marca local: la reserva pudo confirmarse en la base.
+      const reserva = await llamar<ReservaTurno | null>("canal_v2_reservar", {
+        ...identidad(actor), p_evento: huella(eventoId),
+      });
+      if (!reserva) throw new Error("Canal comercial no habilitado");
+      if (reserva.estado === "reservado") leases.set(actor, reserva.lease);
+      else leases.delete(actor);
+      return reserva;
     },
 
     async finalizarTurno(actor: Actor, eventoId: string, lease: string, estado: "procesado" | "error") {

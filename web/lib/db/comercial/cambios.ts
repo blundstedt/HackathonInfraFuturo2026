@@ -105,9 +105,16 @@ function porTipo(valor: unknown, validadores: Record<string, Validador>) {
 
 const validarCambio = (valor: unknown): valor is Cambio => porTipo(valor, porTipoCambio);
 const tipoConsulta = opcion("listar", "detalle", "resumen", "pendientes", "compradores", "documentos");
+function cursorComercial(valor: unknown) {
+  if (typeof valor !== "string" || valor.length > 512) return false;
+  try {
+    const partes: unknown = JSON.parse(valor);
+    return Array.isArray(partes) && partes.length === 2 && instante(partes[0]) && id(partes[1]);
+  } catch { return false; }
+}
 function consulta(valor: unknown) {
   return campos(valor, { tipo: tipoConsulta }, {
-    casoId: id, producto: texto, comprador: texto, desde: fecha, hasta: fecha, cursor: id, limite: enteroPositivo,
+    casoId: id, producto: texto, comprador: texto, desde: fecha, hasta: fecha, cursor: cursorComercial, limite: n => enteroPositivo(n) && Number(n) <= 100,
   }) && (!(valor.tipo === "detalle" || valor.tipo === "documentos") || id(valor.casoId)) &&
     (!fecha(valor.desde) || !fecha(valor.hasta) || valor.desde <= valor.hasta);
 }

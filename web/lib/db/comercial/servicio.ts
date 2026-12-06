@@ -8,14 +8,22 @@ const noDisponible = () => fallo("unavailable", "El servicio comercial no está 
 const noEncontrado = () => fallo("not_found", "El caso no está disponible.");
 const sensible = (c: Cambio) => !["editar_borrador", "guardar_oferta"].includes(c.tipo);
 
-function resumenCambio(c: Cambio) {
+function resumenCambio(c: Cambio, caso: Caso) {
   switch (c.tipo) {
-    case "guardar_acuerdo": return "Guardar acuerdo versión " + c.acuerdo.version + " con " + c.acuerdo.oferta.comprador;
+    case "guardar_acuerdo": {
+      const { oferta, cantidadKg, version } = c.acuerdo;
+      const precio = oferta.precio ? "$" + oferta.precio.valor.toLocaleString("es-CL") + " por " + (oferta.unidad ?? "unidad por confirmar") : "precio pendiente";
+      const kilos = cantidadKg ?? caso.cantidadKg;
+      return "Guardar acuerdo versión " + version + " con " + oferta.comprador.slice(0, 100) + ". " + (kilos ? kilos.valor.toLocaleString("es-CL") + " kg" : "Cantidad pendiente") + ", " + precio + ".";
+    }
     case "guardar_pago": return "Registrar pago de $" + c.pago.monto.toLocaleString("es-CL") + " del " + c.pago.fecha + " como " + c.pago.estado;
     case "guardar_entrega": return "Registrar entrega del " + c.entrega.fecha + (c.entrega.kg !== undefined ? " por " + c.entrega.kg + " kg" : "");
     case "guardar_liquidacion": return "Guardar liquidación " + c.liquidacion.id + (c.liquidacion.totalLiquidado !== undefined ? " por $" + c.liquidacion.totalLiquidado.toLocaleString("es-CL") : "");
-    case "aclarar_cargo": return "Marcar el cargo " + c.lineaId + " como " + c.respuesta;
-    case "resolver_diferencia": return "Cambiar la diferencia " + c.diferenciaId + " a " + c.estado;
+    case "aclarar_cargo": {
+      const linea = caso.liquidaciones.find(l => l.id === c.liquidacionId)?.lineas.find(l => l.id === c.lineaId);
+      return "Marcar " + (linea?.concepto ?? c.lineaId).slice(0, 120) + (linea ? " de $" + Math.abs(linea.monto).toLocaleString("es-CL") : "") + " como " + c.respuesta.replaceAll("_", " ");
+    }
+    case "resolver_diferencia": return "Cambiar " + (caso.diferencias.find(d => d.id === c.diferenciaId)?.concepto ?? c.diferenciaId).slice(0, 120) + " a " + c.estado.replaceAll("_", " ");
     case "adjuntar_evidencia": return "Adjuntar evidencia " + c.evidencia.tipo + " al caso";
     case "recordatorio": return c.activo ? "Autorizar recordatorio de pago para el " + c.fecha : "Desactivar recordatorio de pago";
     case "archivar": return "Archivar este caso y conservar su historial";
@@ -99,7 +107,7 @@ export function crearServicioComercial(motor?: MotorComercial, repo: Repositorio
         if (cmd.tipo === "cambiar" && sensible(cambio) && !token) return fallo("needs_confirmation", "Prepara y confirma este cambio.");
         const resultado = aplicarCambio(caso, cambio, motor);
         if (!resultado.ok || !resultado.caso) return resultado;
-        if (cmd.tipo === "preparar_confirmacion") return await repo.preparar(actor, { casoId: caso.id, revision: caso.revision, cambio, resumen: resumenCambio(cambio) });
+        if (cmd.tipo === "preparar_confirmacion") return await repo.preparar(actor, { casoId: caso.id, revision: caso.revision, cambio, resumen: resumenCambio(cambio, caso) });
         const actualizado = { ...resultado.caso, revision: caso.revision + 1, actualizadoEn: ahora };
         return await repo.guardar(actor, { caso: actualizado, revision: caso.revision, idempotencia: cmd.idempotencia, solicitud: cmd, cambio, token });
       } catch {

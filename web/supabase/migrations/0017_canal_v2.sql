@@ -115,9 +115,12 @@ begin
   if jsonb_typeof(p_memoria) is distinct from 'object' or octet_length(p_memoria::text)>65536 then
     raise exception 'Memoria inválida';
   end if;
+  if p_lease is null and p_revision=0 then
+    insert into public.canal_v2_memoria(ambito,sujeto) values(p_ambito,p_sujeto) on conflict do nothing;
+  end if;
   update public.canal_v2_memoria set datos=p_memoria-'revision',revision=revision+1
-    where (ambito,sujeto,revision)=(p_ambito,p_sujeto,p_revision) and lease_hasta>clock_timestamp()
-      and lease=p_lease;
+    where (ambito,sujeto,revision)=(p_ambito,p_sujeto,p_revision)
+      and ((p_lease is null and lease is null) or (lease=p_lease and lease_hasta>clock_timestamp()));
   if found then return 'ok'; end if;
   return 'conflict';
 end;
