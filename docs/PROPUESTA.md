@@ -8,7 +8,7 @@ Un agente de WhatsApp que acompaña al pequeño agricultor en la venta de su cos
 
 ## 2. Track y encaje
 Track 04, Industrias Olvidadas ([definición](https://hackinfrafuturo.cl/welcome#26)):
-- **Sin computador ni teclado:** todo ocurre en WhatsApp, con audios y fotos.
+- **WhatsApp como canal diario.** El agricultor manda audios y fotos y recibe la respuesta del bot en el mismo chat.
 - **Superpoderes al chico:** el agricultor recibe el análisis comercial que tendría una empresa grande.
 - **Agentes de principio a fin:** el agente pide los datos que faltan, verifica al comprador, guarda el acuerdo y prepara el reclamo.
 
@@ -46,14 +46,15 @@ La idea original de Benja tiene **tres etapas** que acompañan una misma cosecha
 - **POR CONFIRMAR con el testimonio:** con qué frecuencia aparecen cobros no acordados y de qué monto. Es el dato duro que falta (ver `FALENCIAS.md`, punto 2).
 
 ## 4. Usuario y comprador
-- **Usuario: un agricultor mayor que no usa páginas web.**
+- **Único usuario del producto.** El agricultor. Diseñamos el flujo diario para personas mayores que usan el teléfono.
   - Los usuarios de INDAP tienen **56 años en promedio** y el **47% no terminó la educación básica** ([línea base INDAP](https://www.indap.gob.cl/sites/default/files/2023-12/linea-base-usuarios-indap-informe-final.pdf)).
   - En el Censo Agropecuario 2021, el **34% de las productoras tiene 65 años o más** y cerca del **45% de los productores solo tiene educación básica** ([ODEPA](https://bibliotecadigital.odepa.gob.cl/bitstream/handle/20.500.12650/74422/Art_Genero20251126.pdf)).
   - Entre las personas de 60 años o más, el **86,6% usa smartphone** y el 77% hace videollamadas, pero **solo el 20,5% usó un computador** en la última semana. El **46% de los hogares rurales solo tiene internet móvil** ([Subtel 2025](https://www.subtel.gob.cl/wp-content/uploads/2026/02/Presentacion-Subtel-Acceso-y-Uso-Internet-2025_v1.pdf)).
   - INDAP y Fundación Telefónica tienen un programa ("Renacer Digital en el Agro") para enseñar a usar el smartphone a pequeños agricultores, lo que confirma la brecha.
-  - **No hay un dato público sobre el uso de audios de WhatsApp en el campo.** Ese hueco lo llena el testimonio real (tarea de Benja).- **Diseño que se desprende:** todo dentro de WhatsApp. El primer contacto lo agrega un hijo o el asesor. Cada respuesta es un **audio corto más una línea con la cifra clave**, sin tablas. Las confirmaciones son botones **Sí / No / Repetir**: el agricultor nunca tiene que escribir ni abrir una web.
-- **Persona de confianza:** un hijo, una nieta o el asesor PRODESAL que el agricultor agrega reenviando su contacto. Recibe copia de los hallazgos y del resumen semanal. Es como hoy funciona la tecnología en muchas familias rurales: alguien de confianza ayuda.
-- **Quien paga (hipótesis):** municipios y PRODESAL/INDAP como herramienta para sus asesores, y cooperativas. Gratis para el agricultor. El panel web existe solo para ese canal B2B y no sale en la demo.
+  - Un testimonio de campo ayuda a entender cómo se usan los audios de WhatsApp en la práctica.
+- **Diseño del chat.** El bot es el asesor. Resume en audio y una línea con la cifra clave y admite confirmaciones simples como **Sí**, **No** y **Repetir**.
+- **Mi historial.** El mismo agricultor puede abrir su historial privado en la web con el número que usa en WhatsApp y una contraseña. Confirma el número por SMS al crear o recuperar la contraseña. Ve sus tratos y los mensajes guardados con consentimiento.
+- **Quién paga (hipótesis).** Municipios, programas como PRODESAL/INDAP o cooperativas podrían financiar el acceso para agricultores.
 
 ## 5. Flujo principal (lo que se construye)
 1. **Oferta:** el agricultor reenvía o dicta dos ofertas. El agente transcribe el audio (ElevenLabs), extrae las condiciones (IA) y pregunta lo que falta: volumen, kilos por malla, costo del flete y si le pagan solo lo aceptado.
@@ -62,13 +63,13 @@ La idea original de Benja tiene **tres etapas** que acompañan una misma cosecha
 4. **Acuerdo:** el agricultor elige y dicta el acuerdo. Queda guardado como versión del **expediente vivo** del caso.
 5. **Liquidación:** el agricultor manda la foto de la liquidación. El agente lee las líneas, **pide confirmar** los números y concilia contra el acuerdo.
 6. **Hallazgo:** "Los kilos coinciden, pero te descontaron $86.400 por embalaje que no estaba en el acuerdo. Con ese cobro, la oferta A te habría convenido más." El agente prepara un mensaje de reclamo para reenviar al comprador.
-7. **Todo queda en el chat:** el acuerdo llega como una **tarjeta en imagen** con letra grande ("Tarjeta del trato"), y el reclamo como otra tarjeta lista para reenviar al comprador. La persona de confianza recibe copia.
-8. **Consultas por voz:** "¿cuánto me pagaron este mes?" o "¿cómo me fue con Valle Sur?" se responden en audio. Cada semana llega un **resumen en audio** ("esta semana vendiste 9.000 kg y te deben $86.400").
+7. **El resultado vuelve al chat.** El agricultor recibe el acuerdo y puede solicitar un mensaje de reclamo para reenviar al comprador.
+8. **Consulta privada opcional.** En **Mi historial** puede volver a sus tratos y leer los mensajes que Acordao guardó. Ante una foto o un audio, la vista muestra la información conservada en ese turno. Un expediente confirmado puede abrirse desde el panel o desde su enlace de WhatsApp.
 
-**Fuera del MVP:** etapa 1 completa (señal de siembra por zona y tendencia de precios, ver sección 2b), envío automático al comprador, varios productos por caso, IVA y retenciones reales, autenticación de usuarios. El panel web B2B solo si sobra tiempo.
+**Fuera del MVP:** la señal de siembra, el envío automático al comprador, los resúmenes semanales, varios productos por caso y la integración de IVA y retenciones reales.
 
 ## 6. Caso dorado (el de la demo)
-Datos completos en `data/casos/caso_cebolla.json`. Montos sin IVA (simplificación de la demo).
+Caso sintético de ensayo en `data/casos/caso_cebolla.json`. Los montos del ejemplo prescinden de IVA.
 - 9.000 kg de cebolla.
 - **Oferta A (acopiador):** $5.400 por malla de 18 kg, retira en el predio y paga todo lo cargado: $2.700.000.
 - **Oferta B (comercializadora):** $340 por kg entregado en bodega, flete de $180.000 por cuenta del agricultor, paga solo los kilos aceptados.
@@ -88,13 +89,13 @@ Datos completos en `data/casos/caso_cebolla.json`. Montos sin IVA (simplificaci�
 - **Inclusión:** un agricultor que no usa computador ni páginas web recibe un análisis comercial completo solo con audios y fotos.
 - Pesos recuperados por cobros no acordados (solo cuentan si el comprador corrige).
 - Decisiones de venta en las que el agente cambió la elección.
-- Minutos de asesor ahorrados por caso revisado.
+- Minutos que tarda el agricultor en revisar un caso y preparar el reclamo.
 
 ## 9. Rúbrica (estimación para priorizar, no oficial)
 | Criterio | Nota | Qué la sube |
 |---|---|---|
-| Impacto 35% | 8 | Usuario mayor real usando solo WhatsApp por voz, testimonio y monto recuperado concreto. |
+| Impacto 35% | 8 | Uso del flujo completo por WhatsApp con voz, testimonio y devoluciones acreditadas durante un piloto. |
 | Creatividad 25% | 7 | Abrir con el auditor (cobro oculto), no con la calculadora. |
-| Funcionalidad 25% | 8 | Flujo completo por WhatsApp más el simulador de respaldo. |
+| Funcionalidad 25% | 8 | Flujo completo por WhatsApp, historial personal y simulador para ensayo. |
 | Complejidad 15% | 6,5 | Extracción multimodal, motor determinista, expediente versionado y verificaciones externas. |
 | **Ponderado** | **7,6** | |

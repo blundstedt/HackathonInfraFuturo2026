@@ -1,61 +1,47 @@
 # Stack y uso de sponsors
 
-## Veredicto: Supabase + Vercel sí sirven
-| Pieza | Decisión | Por qué |
-|---|---|---|
-| Frontend y API | **Next.js en Vercel** (carpeta `web/`, Root Directory = `web`) | El panel y el webhook de WhatsApp viven en el mismo proyecto, se despliegan con cada push y no requieren servidor propio. |
-| Base de datos y archivos | **Supabase** (Postgres + Storage) | Tablas relacionales para el expediente, Storage para fotos y audios y panel web para revisar datos en vivo. El esquema está en `web/supabase/migrations/0001_init.sql`. |
-| Canal | **Kapso** sobre la API oficial de WhatsApp ([docs](https://docs.kapso.ai)) | El plan Free trae un número +1 verificado y 2.000 mensajes al mes. Con un número real **no hay tope de 5 destinatarios**, porque el jurado escribe primero. Kapso entrega los mensajes por webhook, con la URL del archivo y la transcripción del audio, y trae una bandeja de entrada que se puede incrustar. El sandbox de Kapso sirve solo para desarrollar. **Plan B:** simulador web en `/simulador` y el número de prueba de Meta. |
-| IA | **Claude API** (modelo con visión) para extraer ofertas y liquidaciones y redactar respuestas | Usa salidas estructuradas que siguen los tipos de `web/lib/tipos.ts`. **La IA nunca calcula montos**: eso lo hace el motor. |
+## Componentes
+
+| Pieza | Implementación | Uso |
+| --- | --- | --- |
+| Web y API | Next.js en Vercel, con `web/` como directorio raíz | Sirve el panel privado, los comprobantes y el webhook del bot. |
+| Datos e identidad | Supabase Postgres y Auth | Guarda expedientes y mensajes. Verifica el número por SMS durante el alta o la recuperación y admite el ingreso por teléfono y contraseña. |
+| Canal diario | Vonage Messages para WhatsApp | Recibe texto, audio y foto en `/api/vonage` y entrega la respuesta del bot. |
+| Extracción y voz | Velum o Gemini para extracción. ElevenLabs para audio. | La IA identifica condiciones y líneas de liquidación y ayuda a redactar. Los importes se calculan en `web/lib/motor`. |
 
 ### Diagrama de uso
-```
-Agricultor (WhatsApp, número +1 de Kapso)
-      │ texto / audio / foto
-      ▼
-Kapso ──webhook──► Vercel: web/app/api/kapso  ── 200 en <10 s, luego after()
-                          │
-                          ├─ ElevenLabs Scribe: audio → texto (respaldo: transcript.text de Kapso)
-                          ├─ Claude con visión: texto o foto → Oferta / Liquidación (pide confirmar)
-                          ├─ Motor (web/lib/motor): compara ofertas, concilia la liquidación
-                          ├─ Croma: juicios del comprador (PJUD) y Ley 20.656
-                          ├─ Precios: ODEPA semanal + Firecrawl (comprador), cacheados
-                          ├─ Supabase: expediente vivo, mensajes, fotos y audios
-                          └─ ElevenLabs TTS: respuesta en audio
-      ▲                   │
-      └── SDK de Kapso ◄──┘  texto + audio de vuelta
 
-Lo que vuelve al chat: audio + texto corto, botones Sí/No, tarjetas en imagen (Next ImageResponse)
-Resumen semanal en audio: Vercel Cron → /api/resumen → agricultor y persona de confianza
-Plan B: /simulador (misma lógica) y número de prueba de Meta
-Solo B2B y opcional: /panel para asesores, con la bandeja de Kapso en iframe (no sale en la demo)
+```text
+Agricultor por WhatsApp → Vonage → bot de Acordao
+                                     ├─ extracción y voz
+                                     ├─ motor de comparación y conciliación
+                                     └─ Supabase: acuerdos, liquidaciones, reclamos y mensajes registrados
+
+Agricultor en Mi historial → Supabase Auth → panel privado → sus tratos y conversación guardada
 ```
+
+El bot es el asesor del agricultor. El panel sirve para revisar sus tratos, abrir un expediente, descargar el PDF disponible y consultar los mensajes guardados. El simulador y los casos preparados se usan en ensayos.
 
 ### Cuidados técnicos
-- **Webhook `/api/kapso`:** responder 200 en menos de 10 s y procesar después con `after()` de Next.js. Usar el encabezado `X-Idempotency-Key` (guardado en `mensajes.wa_message_id`, que es único) para no procesar reintentos. Descargar fotos y audios desde `media_url` y responder con el SDK `@kapso/whatsapp-cloud-api` ([message-events](https://docs.kapso.ai/docs/platform/webhooks/event-types), [webhooks avanzados](https://docs.kapso.ai/docs/platform/webhooks/advanced)). La documentación no dice qué algoritmo usa `X-Webhook-Signature`: probarlo antes de exigir la firma.
-- **Audios:** la transcripción principal sigue siendo ElevenLabs Scribe con *keyterms*. La que trae Kapso (`transcript.text`) queda como respaldo.
-- **El agricultor no usa web.** Todo lo que recibe va al chat: audio, texto corto, botones interactivos de WhatsApp y tarjetas PNG generadas con `ImageResponse` de Next. El resumen semanal sale con Vercel Cron (en el plan Hobby, cron diario).
-- **Panel (solo B2B, opcional):** si sobra tiempo, el panel del asesor incrusta la bandeja de Kapso con un iframe ([inbox embebido](https://docs.kapso.ai/docs/inbox/embedded)). No sale en la demo.
-- **Activar el número hoy:** Meta pide datos de la empresa y un sitio HTTPS (sirve la URL de Vercel), y su revisión puede tardar ([instant setup](https://docs.kapso.ai/docs/whatsapp/instant-setup), [precios](https://docs.kapso.ai/docs/pricing-faq)).
-- **Duración de funciones en Vercel:** en el plan Hobby, el trabajo dentro de `after()` tiene hasta 300 s. Hay que configurar `maxDuration` en la ruta.
-- **Supabase gratis** se pausa tras 7 días sin uso. No afecta el fin de semana, pero sí al proyecto después.
-- **Orden de integración:** esquema y webhook con eco → audio con Scribe → foto con visión y auditoría → TTS → Croma → precios cacheados → panel y simulador.
-- **Claves:** solo en el servidor (variables de Vercel y `.env.local`). Nunca usar `NEXT_PUBLIC_` para claves secretas.
-- **Supabase:** el servidor usa la service role key. RLS queda activado sin políticas públicas, así que nadie puede leer la base desde el navegador.
 
-## Sponsors: cada uno tiene que ser imprescindible o queda fuera
-| Sponsor | Uso en el producto | ¿Imprescindible? | Dueño |
-|---|---|---|---|
-| **ElevenLabs** | Speech-to-text (Scribe) de los audios del agricultor, con *keyterms* como flete, bins, embalaje y humedad. Text-to-speech de la respuesta, para escucharla mientras trabaja. **Ojo:** el TTS entrega opus sin contenedor OGG, así que hay que probarlo como nota de voz de WhatsApp y tener MP3 de respaldo. | **Sí.** Sin voz, el flujo no sirve para alguien que no escribe. | Aref |
-| **Firecrawl** | ODEPA ya publica sus precios para descargar ([boletín semanal](https://www.odepa.gob.cl/wp-content/uploads/2026/10/Boletin_Semanal_Precios_Mayoristas_20261030.pdf)), así que no hace falta Firecrawl ahí: esos se leen directo como **precio de referencia semanal**. Firecrawl se usa para leer los **precios que publican los compradores** (por ejemplo COTRISA o molinos si el producto es trigo; por confirmar). El plan gratis trae 1.000 créditos al mes y cada página en JSON cuesta 5, así que todo queda **cacheado en `precios_referencia`**. | Sí, si encontramos un comprador que publique precios. Si no, se descarta y se dice por qué. | Daniel |
-| **Croma** | Para Chile cubre Poder Judicial, Ley Chile, Dirección del Trabajo, CMF y otras ([llms.txt](https://usecroma.com/llms.txt)). **No consulta RUT ni situación tributaria en SII** (solo fallos y circulares). Usos: (1) buscar al comprador en fallos civiles: "tiene N juicios por cumplimiento de contrato", advirtiendo que puede haber homónimos; (2) citar la **Ley 20.656** sobre transacciones de productos agropecuarios y su reglamento por producto, para decir "este descuento no está en el reglamento". Hay que confirmar con el sponsor si existe API REST además del MCP. | **Sí** para verificar al comprador y respaldar el reclamo. | Daniel |
-| **Wispr Flow** | Es una app de dictado por voz. La usamos **para desarrollar más rápido** (dictar prompts y documentos), no dentro del producto. | No. Se declara como herramienta del equipo y no se presenta como parte del producto. | Todos |
+- **Canal.** Verifica el origen del webhook antes de procesar mensajes. La deduplicación usa el identificador del proveedor. Cada turno registrado puede agregar el mensaje entrante y las respuestas del bot.
+- **Identidad.** La sesión usa cookies del proyecto. El servidor valida el UUID con Auth y la lectura comercial lo vincula a un único agricultor con teléfono confirmado y consentimiento vigente. La ruta privada continúa vacía hasta que el agricultor genere historial propio.
+- **Medios.** El bot puede usar un audio o una foto para producir una respuesta o guardar datos extraídos. El historial solo puede mostrar lo que efectivamente quedó registrado. Un turno no implica que el archivo original siga disponible.
+- **Credenciales.** La clave de servicio de Supabase se usa en el servidor. La base activa seguridad a nivel de fila. El código de demostración y las semillas quedan en entornos de ensayo.
 
-### Etapa 1 (siembra): fuera del MVP, sin componentes nuevos
-No se agrega nada a la arquitectura para la etapa 1. A futuro se apoyaría en lo que ya existe: las tablas `ofertas`, `acuerdos` y `liquidaciones` (agregadas de forma anónima por zona y producto) y `precios_referencia` (series de ODEPA). Por eso el esquema guarda producto, fecha y comprador en cada paso. Ver `docs/PROPUESTA.md`, sección 2b.
+## Sponsors
 
-### Alternativa descartada
-Los **ElevenLabs Agents** también se conectan a WhatsApp ([docs](https://elevenlabs.io/docs/eleven-agents/whatsapp)), pero requieren importar una cuenta de WhatsApp Business. Elegimos Kapso como canal y ElevenLabs para la voz.
+| Sponsor | Uso | Dueño |
+| --- | --- | --- |
+| **ElevenLabs** | Scribe transcribe audios y la síntesis permite responder con voz. | Aref |
+| **Firecrawl** | Opción para leer precios que publique un comprador. Los precios mayoristas de ODEPA se obtienen de su boletín. | Daniel |
+| **Croma** | Consulta fallos civiles por nombre y fuentes normativas. Una coincidencia de nombre requiere revisar homónimos. | Daniel |
+| **Wispr Flow** | Herramienta de dictado del equipo durante el desarrollo. | Equipo |
+
+### Etapa 1 de la propuesta
+
+La señal de siembra forma parte de la visión del producto. La propuesta explica el uso futuro de datos comerciales agregados por zona. [Propuesta, sección 2b](PROPUESTA.md#2b-visión-completa-y-alcance-del-mvp)
 
 ## Variables de entorno
-Están en `web/.env.example`. Cada uno copia ese archivo a `web/.env.local` y pide los valores reales por el chat privado del equipo, nunca por git.
+
+`web/.env.example` describe la configuración de la aplicación. La configuración del proveedor de SMS pertenece al proyecto de Supabase Auth. [Cómo correr Acordao](COMO_CORRER.md)

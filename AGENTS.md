@@ -10,9 +10,9 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 ## Dueños de carpetas
 | Carpeta | Dueño | Qué hay |
 |---|---|---|
-| `web/app/api/kapso/`, `web/lib/canal/`, `web/lib/ia/` | Aref | Webhook de WhatsApp (Kapso), orquestación, ElevenLabs y extracción con IA |
+| `web/app/api/vonage/`, `web/app/api/kapso/`, `web/lib/canal/`, `web/lib/ia/` | Aref | Webhook de WhatsApp, orquestación, ElevenLabs y extracción con IA |
 | `web/lib/motor/`, `web/lib/fuentes/` | Daniel | Cálculo determinista, conciliación, Firecrawl y Croma |
-| `web/supabase/`, `web/lib/db/`, `web/lib/tarjetas/`, `web/app/api/resumen/`, `web/app/simulador/`, `web/app/panel/` | Maxi | Base de datos, tarjetas en imagen, resumen en audio, simulador y panel B2B opcional |
+| `web/supabase/`, `web/lib/db/`, `web/lib/tarjetas/`, `web/app/api/resumen/`, `web/app/simulador/`, `web/app/panel/` | Maxi | Base de datos, tarjetas en imagen, resumen en audio, simulador interno e historial privado del agricultor |
 | `docs/`, `data/casos/`, `DEMO.md`, `README.md` | Benjamín | Producto, casos de prueba, demo, pitch y posts |
 | `web/lib/tipos.ts` | **Compartido** | Contrato. Se cambia solo con un PR que toque únicamente este archivo, avisando en el grupo |
 | `AGENTS.md`, `PLAN_DE_TRABAJO.md` | Compartido | Se cambian avisando en el grupo |
@@ -39,7 +39,9 @@ Este archivo lo leen Codex y Claude al empezar. Somos 4: **Aref, Benjamín, Dani
 - Kapso tiene un servidor MCP (`https://api.kapso.ai/mcp`) que pueden conectar Claude o Codex para consultar conversaciones y enviar mensajes de prueba. Es opcional. La clave va solo en tu `.env` local o en la configuración local de tu agente, nunca en git.
 
 ## Para quién diseñamos
-El usuario es un **agricultor mayor que no usa páginas web**: los usuarios de INDAP tienen 56 años en promedio y el 47% no terminó la educación básica; entre las personas de 60 años o más, el 86,6% usa smartphone pero solo el 20,5% usó un computador en la última semana (fuentes en `docs/PROPUESTA.md`). Reglas: el primer contacto lo agrega un hijo o el asesor; cada respuesta es un audio corto más una línea con la cifra clave, sin tablas; las confirmaciones son botones **Sí / No / Repetir** y el agricultor nunca tiene que escribir. Si una función le exige abrir una web, no es para él.
+El agricultor es el único usuario del producto y el bot es su asesor. Diseñamos para agricultores mayores. Los usuarios de INDAP tienen 56 años en promedio y el 47% no terminó la educación básica. Entre las personas de 60 años o más, el 86,6% usa smartphone y el 20,5% usó un computador en la última semana. [Fuentes en la propuesta](docs/PROPUESTA.md#4-usuario-y-comprador)
+
+El flujo diario vive en WhatsApp, con audio corto, una línea con la cifra clave y confirmaciones simples como **Sí**, **No** y **Repetir**. **Mi historial** es una consulta web opcional de las ventas y los mensajes registrados para su propio número de WhatsApp. El acceso habitual usa ese número y una contraseña. El alta y la recuperación verifican el número por SMS. Los casos ficticios se usan en pruebas aisladas.
 
 ## Prioridades de la hackathon
 1. Un flujo de punta a punta que funcione (caso dorado de `data/casos/caso_cebolla.json`).

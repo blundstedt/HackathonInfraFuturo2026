@@ -2,41 +2,42 @@
 
 ## Instalar la base
 
-En el SQL Editor del proyecto de Benjamín, abre una consulta y ejecuta por orden los archivos de `web/supabase/migrations/`. En una base nueva puedes envolver el conjunto en `begin;` y `commit;`. En una base existente comprueba qué archivos ya aplicó el equipo. El SQL Editor no registra estos archivos en el historial de la CLI.
+Aplica en el proyecto Supabase del entorno los archivos de `web/supabase/migrations/` en orden. Si la base ya existe, identifica qué archivos se aplicaron. El SQL Editor ejecuta los archivos, mientras que el historial de migraciones de la CLI se mantiene por separado.
 
 | Migración | Qué instala |
 | --- | --- |
 | 0001 | Agricultores, casos, ofertas, acuerdos, liquidaciones, observaciones, mensajes y precios |
-| 0002 | Persona de confianza |
+| 0002 | Campos históricos de contactos de confianza |
 | 0003 | Funciones del canal, permisos de servidor y bucket privado medios |
 | 0004 | Estado del bot y deduplicación de mensajes |
 | 0005 | Proyección de las ventas del bot al panel, reclamos, cargos y precios por semana |
 | 0006 | Autorización de recordatorios y reserva de envíos |
 | 0007 | Lectura comercial del expediente y resolución de clave del canal |
-| 0008 | Asignación de carteras y lecturas del asesor |
+| 0008 | Modelo de asignaciones histórico, sustituido en 0011 |
 | 0009 | Emisión, caducidad y revocación de comprobantes |
 | 0010 | Proyección del retiro de consentimiento, borrado de trato y confirmación de cifras |
+| 0011 | Identidad por teléfono verificado y lectura del historial propio. Retira la API de asignaciones. |
 
 La escritura del estado del bot y su proyección comercial comparten la misma transacción. Una liquidación confirmada se conserva aun cuando el bot vacía la lectura pendiente. Cada cambio del acuerdo conserva la versión anterior. El total recuperado suma devoluciones registradas en `reclamos.recuperado`. Para registrar un abono, el responsable de datos verifica el comprobante y actualiza el acumulado de ese reclamo.
 
-## Cargar la demo
+## Datos sintéticos para pruebas
 
-Desde la raíz, genera el SQL en un archivo temporal con Node 22.16 o superior.
+En una base aislada de ensayo, puedes reproducir la semilla histórica. Desde la raíz genera el SQL temporal con Node 22.16 o superior.
 
 ```powershell
 node --experimental-strip-types web/supabase/seed.mjs | Set-Content -Encoding utf8 "$env:TEMP/acordao-seed.sql"
 ```
 
-Abre el archivo generado, copia el contenido al SQL Editor y ejecútalo. Los seis contactos usan identificadores ficticios. La seed usa el motor para conciliar y se puede repetir. Incluye seis tratos, cinco liquidaciones, tres cobros y una devolución ficticia de $86.400. Para verificar los resultados en una base que solo contiene la demo ejecuta `select * from public.panel_metricas;`.
+Ejecuta el SQL generado únicamente en esa base. Contiene seis tratos, cinco liquidaciones, tres cobros y una devolución ficticia de $86.400. Puedes verificar los totales de la semilla con `select * from public.panel_metricas;`. Los usuarios del panel personal ven sus datos reales vinculados a un teléfono verificado y consentimiento vigente.
 
 ## Consumir el panel
 
-El servidor del panel reenvía `Authorization: Bearer <access_token de la sesión Supabase Auth del asesor>`. Cada lectura de datos comerciales, incluida la cronología y las métricas, requiere una asignación en `panel_carteras`. Los precios son comunes a las sesiones autenticadas. El contrato, las respuestas HTTP y los ejemplos de datos están en [Expediente](../web/supabase/EXPEDIENTE.md). Todas las listas y la cronología aceptan `limit` de 1 a 250 (100 por defecto) y `offset` desde 0.
+El servidor valida `Authorization: Bearer <access_token>` de Supabase Auth y llama a `panel_personal_consultar` con el UUID autenticado. La base resuelve un único agricultor con el teléfono confirmado y consentimiento vigente. Formas con y sin `+` representan el mismo número. Ante números ambiguos o un vínculo que dejó de coincidir, el historial queda vacío. Los precios ODEPA son una referencia común autenticada. Las listas y la cronología aceptan `limit` de 1 a 250 (100 por defecto) y `offset` desde 0. [Expediente](../web/supabase/EXPEDIENTE.md)
 
 | GET | Respuesta |
 | --- | --- |
-| /api/panel/agricultores | Lista de agricultores |
-| /api/panel/agricultores/{uuid} | Agricultor y eventos cronológicos con mensajes, tratos, liquidaciones y reclamos |
+| /api/panel/agricultores | Lista de cero o un agricultor, limitado al titular de la sesión |
+| /api/panel/agricultores/{uuid} | Datos propios y eventos registrados de mensajes, tratos, liquidaciones y reclamos |
 | /api/panel/expedientes/{caso_id} | Acuerdo vigente y su última liquidación confirmada, conciliación y reclamo |
 | /api/panel/tratos | Versiones de los acuerdos y sus condiciones |
 | /api/panel/liquidaciones | Lecturas guardadas y confirmación |
@@ -47,12 +48,12 @@ El servidor del panel reenvía `Authorization: Bearer <access_token de la sesió
 
 Para precios, usa por ejemplo `?producto=cebolla&semana=2026-11-30`. La semana empieza el lunes. La referencia inicial proviene del boletín ODEPA incluido en el módulo de fuentes. Las siguientes observaciones se cargan en `precios_referencia` con producto, mercado, fecha, unidad, precio y URL original.
 
-## Conexión del canal a cargo de Aref
+## Registro del canal
 
-Al completar cada turno, llamar desde el canal a `registrarTurno(telefono, entrada, salidas, turnoId)` de `web/lib/db/mensajes.ts`, incluso para Repetir y los retornos tempranos. Usar el identificador estable del proveedor con prefijo de canal. Pasar contenido o transcripción y la referencia privada al archivo para audios y fotos. La función guarda las filas juntas para agricultores con consentimiento y deduplica los reintentos por turno y posición. El estado actual de Vonage guarda la conversación operativa en Supabase. La transcripción íntegra del intercambio requiere esta conexión.
+Al completar un turno, el canal puede llamar a `registrarTurno(telefono, entrada, salidas, turnoId)` de `web/lib/db/mensajes.ts`. Se conservan los mensajes que se pudieron registrar con consentimiento y se deduplican por turno y posición. Para voz o foto, la vista puede mostrar la transcripción, descripción o resultado si quedó guardado. La URL del proveedor puede caducar y el archivo original puede faltar. Los mensajes previos al registro del canal pueden quedar fuera del historial.
 
 ## Vercel y pagos
 
-Configura el proyecto existente con directorio raíz `web`. Carga allí las variables de servicio documentadas en COMO_CORRER, además de `SUPABASE_PUBLISHABLE_KEY` del mismo proyecto, `CRON_SECRET` y `VONAGE_WHATSAPP_FROM` (remitente habilitado). Usa el dominio estable del proyecto, con `/api/vonage` para Inbound y Status del sandbox. Verifica un mensaje entrante y su respuesta con Aref.
+Configura `web` como directorio raíz, `PANEL_MODO=real` y las claves de Auth del mismo proyecto Supabase. Verifica un mensaje entrante y su respuesta en `/api/vonage`. Para los recordatorios habilitados, carga `CRON_SECRET` y `VONAGE_WHATSAPP_FROM`. [Cómo correr Acordao](COMO_CORRER.md)
 
-El cron corre diariamente a las 15:00 UTC sobre el despliegue de producción. Aref o el responsable de datos registra `agricultores.recordatorios_autorizados_at` después de verificar número y autorización. Solo se envía para tratos vencidos con plazo conocido, sin liquidación. Para destinos fuera de la ventana de conversación, Vonage puede exigir una plantilla aprobada. El estado aceptado indica aceptación por el proveedor. Si aparece revisar o una reserva queda interrumpida, comprueba el envío en Vonage antes de habilitar un reintento. Los contactos de la seed quedan excluidos.
+El cron de pago está programado diariamente a las 15:00 UTC. El canal registra `agricultores.recordatorios_autorizados_at` después de verificar número y autorización. El recordatorio aplica a tratos vencidos con plazo conocido, pendientes de liquidación. Para destinos fuera de la ventana de conversación, Vonage puede exigir una plantilla aprobada. Si una reserva queda interrumpida, comprueba el envío en Vonage antes de habilitar un reintento.
