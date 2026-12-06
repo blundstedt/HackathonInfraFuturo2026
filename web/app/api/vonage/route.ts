@@ -527,8 +527,8 @@ export async function POST(request: Request) {
 }
 
 // Vonage solo usa POST; se deja el GET para comprobar que la ruta responde.
-export async function GET(request?: Request) {
-  if (request && new URL(request.url).searchParams.get("tarea") === "salidas-v2") {
+export async function GET(request: Request) {
+  if (new URL(request.url).searchParams.get("tarea") === "salidas-v2") {
     const esperado = Buffer.from("Bearer " + (process.env.CRON_SECRET ?? ""));
     const recibido = Buffer.from(request.headers.get("authorization") ?? "");
     if (!process.env.CRON_SECRET || esperado.length !== recibido.length || !timingSafeEqual(recibido, esperado)) {
