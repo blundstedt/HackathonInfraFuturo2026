@@ -215,6 +215,8 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     assert.equal((await salir("https://tercero.example")).status, 403);
     assert.equal(llamadas.salida, 0);
     const cookiesPrevias = jar.header();
+    jar.expirar();
+    const vencidas = jar.header();
     const salida = await salir(origen);
     assert.equal(salida.status, 303);
     assert.equal(salida.headers.get("location"), "/panel/acceso");
@@ -226,6 +228,10 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     const sesionAntigua = await pedir("/panel/expedientes/" + caso, { headers: { Cookie: cookiesPrevias } });
     assert.equal(sesionAntigua.status, 307);
     assert.match(sesionAntigua.headers.get("location"), /\/panel\/acceso\?aviso=sesion$/);
+    const sesionVencida = await pedir("/panel", { headers: { Cookie: vencidas } });
+    assert.equal(sesionVencida.status, 307);
+    assert.match(sesionVencida.headers.get("location"), /\/panel\/acceso\?aviso=sesion$/);
+    assert.ok(sesionVencida.headers.getSetCookie().some((cookie) => /; Max-Age=0/i.test(cookie)));
   } finally {
     if (next && next.exitCode === null) {
       const salida = once(next, "exit");

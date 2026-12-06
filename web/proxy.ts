@@ -21,10 +21,11 @@ export async function proxy(request: NextRequest) {
   const cabeceras = new Headers(privado);
   const cambiosCookie: Parameters<SetAllCookies>[0] = [];
   const opciones = opcionesCookieAsesor(request);
-  let token = bearer(request.headers.get("authorization"));
+  const autorizacionEntrante = request.headers.get("authorization");
+  let token = bearer(autorizacionEntrante);
   const auth = configAuthAsesor();
   const teniaCookie = auth !== null && request.cookies.getAll().some(({ name }) => esCookieAsesor(name, auth));
-  if (!request.headers.has("authorization") && auth && teniaCookie) {
+  if (autorizacionEntrante === null && auth && teniaCookie) {
     const supabase = clienteAuthAsesor(auth, {
       getAll: () => request.cookies.getAll(),
       setAll: (cambios, headers) => {
@@ -54,16 +55,19 @@ export async function proxy(request: NextRequest) {
     if (!uuid.test(id)) respuesta = htmlError(404);
     else {
       // La API externa valida la credencial si el proyecto solo delega la lectura en ese origen.
-      if (!token && !auth && !request.headers.has("authorization") && process.env.PANEL_API_ORIGIN) {
+      if (!token && !auth && autorizacionEntrante === null && process.env.PANEL_API_ORIGIN) {
         token = await tokenCookieAsesor((nombre) => request.cookies.get(nombre)?.value);
       }
-      const aviso = teniaCookie || token ? "?aviso=sesion" : "";
-      respuesta = await verificarDetalle(request, recurso + "/" + id, token, aviso);
+      respuesta = await verificarDetalle(request, recurso + "/" + id, token, teniaCookie || token !== null);
     }
   }
 
+  if (!respuesta && panel && pagina && teniaCookie && !token && autorizacionEntrante === null) {
+    respuesta = pedirSesion(request, true);
+  }
+
   let autorizacionPreparada = false;
-  if (apiPanel && token && !request.headers.has("authorization")) {
+  if (apiPanel && token && autorizacionEntrante === null) {
     request.headers.set("Authorization", `Bearer ${token}`);
     autorizacionPreparada = true;
   }
@@ -81,13 +85,17 @@ function bearer(autorizacion: string | null) {
   return autorizacion?.match(/^Bearer ([\w.-]+)$/i)?.[1] ?? null;
 }
 
-async function verificarDetalle(request: NextRequest, recurso: string, token: string | null, aviso: string) {
-  const alLogin = () => NextResponse.redirect(new URL("/panel/acceso" + aviso, request.url));
-  if (!token || token === process.env.PANEL_API_TOKEN) return alLogin();
+function pedirSesion(request: NextRequest, teniaSesion: boolean) {
+  const ruta = teniaSesion ? "/panel/acceso?aviso=sesion" : "/panel/acceso";
+  return NextResponse.redirect(new URL(ruta, request.url));
+}
+
+async function verificarDetalle(request: NextRequest, recurso: string, token: string | null, teniaSesion: boolean) {
+  if (!token || token === process.env.PANEL_API_TOKEN) return pedirSesion(request, teniaSesion);
   try {
     const datos = await consultarPanelConToken(token, recurso, 0, 1);
     await datos.body?.cancel();
-    if (datos.status === 401) return alLogin();
+    if (datos.status === 401) return pedirSesion(request, teniaSesion);
     if (datos.status === 403 || datos.status === 404) return htmlError(404);
     if (!datos.ok) return htmlError(503);
   } catch {
