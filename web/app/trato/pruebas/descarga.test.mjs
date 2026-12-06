@@ -24,7 +24,7 @@ test("el PDF vuelve a comprobar el acceso y el hallazgo en cada descarga", async
     await comprobar("revocado", headers, 404);
     const panel = new URL(pdf);
     panel.search = new URL(ensayo.panel).search;
-    await comprobar("revocado", { cookie: "ensayo=asesor" }, 200, panel);
+    await comprobar("revocado", { cookie: ensayo.cookie }, 200, panel);
     await comprobar("revocado", {}, 404, panel);
     await comprobar("confirmado", headers, 404, panel);
     for (const [monto, estadoPdf] of [[1500, 200], [1000, 404], [900, 404]]) {

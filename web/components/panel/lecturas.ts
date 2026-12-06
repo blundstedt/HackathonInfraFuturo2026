@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import type { Agricultor, CargoDetectado, DetalleAgricultor, Evento, Metricas, Reclamo, Trato } from "@/lib/db/tipos";
 
+import { consultarPanelConToken } from "@/lib/db/consultar-panel";
+
 const TAMANO = 25;
 export const modoDemo = () => (process.env.PANEL_MODO ?? "demo") === "demo";
 
@@ -41,15 +43,7 @@ async function solicitarApi(recurso: string, offset = 0, limit = 250) {
   // La API valida la sesión y su cartera. Nunca reenviar el token global de la API anterior.
   const token = await bearerAsesor();
   if (!token || token === process.env.PANEL_API_TOKEN) return new Response(null, { status: 401 });
-  const origen = process.env.PANEL_API_ORIGIN || (process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}` : `http://127.0.0.1:${process.env.PORT || 3000}`);
-  const url = new URL(`/api/panel/${recurso}`, origen);
-  url.searchParams.set("limit", String(limit));
-  url.searchParams.set("offset", String(offset));
-  return fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
-  });
+  return consultarPanelConToken(token, recurso, offset, limit);
 }
 
 async function consultar<T>(recurso: string, offset = 0, limit = 250): Promise<T> {
