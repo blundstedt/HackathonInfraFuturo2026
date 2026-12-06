@@ -30,7 +30,8 @@ El acuerdo corresponde a la última versión y la liquidación a la última conf
 
 | Situación | HTTP |
 | --- | --- |
-| Sesión de asesor ausente o inválida | 401 |
+| Sesión de asesor ausente o inválida en API o JSON | 401 |
+| Descarga privada de PDF sin permiso | 404 |
 | Detalle ajeno, inexistente o expediente sin acuerdo | 404 |
 | Comprobante sin token válido, vencido o revocado | 404 |
 | Falla del servicio de datos o identidad | 503 |
@@ -153,7 +154,7 @@ Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. 
 ### Dos asesores en un preview de desarrollo
 
 1. Conectar ese despliegue a su propio proyecto Supabase de pruebas. Crear dos usuarios de email en Auth, A y B. Preparar dos agricultores sintéticos con consentimiento, con teléfonos de prueba en formato internacional y un acuerdo por persona.
-2. Desde el SQL Editor de desarrollo insertar en `panel_carteras(asesor_id, agricultor_id)` la pareja (UUID de Auth de A, UUID del agricultor A) y la pareja equivalente para B. La seed de demostración usa identificadores de teléfono no operativos y queda fuera de las métricas.
+2. Desde el SQL Editor de desarrollo insertar en `panel_carteras(asesor_id, agricultor_id)` la pareja (UUID de Auth de A, UUID del agricultor A) y la pareja equivalente para B. La seed pública `web/supabase/seed.mjs` usa identificadores de teléfono no operativos y queda fuera de las métricas.
 3. Iniciar una sesión normal con cada cuenta, en perfiles de navegador separados si está disponible la UI de login. Para probar solo la API, obtener el `access_token` de cada sesión de prueba desde el cliente Supabase y enviarlo como bearer por HTTPS. Guardar las credenciales en el gestor local de secretos.
 4. Leer `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` con cada sesión. En ambos sentidos, consultar el detalle del agricultor y el expediente de la otra cartera debe dar 404. Repetir la lectura propia y verificar 200. Una sesión inválida devuelve 401.
 5. Como servidor del canal emitir un comprobante para A, consultar su API, revocar el token y repetir la lectura. Verificar el acuerdo, los importes y la respuesta 404 después de revocarlo. Los tests SQL también ajustan el vencimiento para probar caducidad sin esperar siete días.
