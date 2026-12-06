@@ -29,7 +29,7 @@ async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
 
   const telefono = normalizarTelefonoAcceso((await cookies()).get(cookieTelefonoAcceso)?.value);
   if (telefono) return <>
-    <p className={a.ayuda} role="status">Si tu número tiene acceso, recibirás un código de 6 dígitos por SMS.</p>
+    <p className={a.ayuda} role="status">Revisa tus mensajes SMS e ingresa el código de 6 dígitos.</p>
     <form className={s.formulario} method="post" action="/panel/acceso/verificar">
       {mensaje && <p className={s.aviso} role="alert">{mensaje}</p>}
       <label>Código de 6 dígitos

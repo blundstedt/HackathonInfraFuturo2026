@@ -24,9 +24,9 @@ export async function POST(request: NextRequest) {
   if (!auth) return redirigirAcceso("/panel/acceso?aviso=servicio");
 
   try {
-    await auth.cliente.auth.signInWithOtp({ phone: telefono, options: { channel: "sms", shouldCreateUser: false } });
+    await auth.cliente.auth.signInWithOtp({ phone: telefono, options: { channel: "sms", shouldCreateUser: true } });
   } catch {
-    // Mantenemos la misma respuesta para evitar revelar qué números tienen acceso.
+    // Mantenemos la misma respuesta para cuentas nuevas y existentes.
   }
   fijarTelefonoAcceso(request, respuesta, telefono);
   return respuesta;
