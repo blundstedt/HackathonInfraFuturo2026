@@ -18,7 +18,7 @@ GET bajo `/api/panel/` conserva las rutas y formas de listas descritas en `web/l
 
 `GET /api/comprobante`, con `Authorization: Bearer <token opaco>`, devuelve las mismas cuatro secciones comerciales, sin `caso_id`. Maxi toma el token del fragmento en el navegador y lo pasa en la cabecera también al generar el PDF. Usar `private, no-store` para toda respuesta privada.
 
-El acuerdo corresponde a la última versión y la liquidación a la última confirmada. Su conciliación y reclamo pertenecen a esa misma liquidación. Las formas comerciales siguen `web/lib/tipos.ts` sin identificadores internos, RUT ni transcripción. El reclamo contiene `concepto: string, monto: number, texto: string | null, recuperado: number`. Todos los montos son CLP. Una sección pendiente vale `null`; una sección conocida sin observaciones contiene `[]`. Un cargo detectado y el dinero recuperado son campos distintos.
+El acuerdo corresponde a la última versión y la liquidación a la última confirmada. Su conciliación y reclamo pertenecen a esa misma liquidación. Si el agricultor ya confirmó las cifras y todavía está respondiendo si un cargo estaba acordado, la liquidación ya se puede leer. La conciliación y el reclamo siguen en `null` hasta que termine esa revisión. Las formas comerciales siguen `web/lib/tipos.ts` sin identificadores internos, RUT ni transcripción. El reclamo contiene `concepto: string, monto: number, texto: string | null, recuperado: number`. Todos los montos son CLP. Una sección pendiente vale `null`; una sección conocida sin observaciones contiene `[]`. Un cargo detectado y el dinero recuperado son campos distintos.
 
 | Situación | HTTP |
 | --- | --- |
@@ -149,6 +149,10 @@ Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. 
 3. Iniciar una sesión normal con cada cuenta, en perfiles de navegador separados si está disponible la UI de login. Para probar solo la API, obtener el `access_token` de cada sesión de prueba desde el cliente Supabase y enviarlo como bearer por HTTPS. Guardar las credenciales en el gestor local de secretos.
 4. Leer `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` con cada sesión. En ambos sentidos, consultar el detalle del agricultor y el expediente de la otra cartera debe dar 404. Repetir la lectura propia y verificar 200. Una sesión inválida devuelve 401.
 5. Como servidor del canal emitir un comprobante para A, consultar su API, revocar el token y repetir la lectura. Verificar el acuerdo, los importes y la respuesta 404 después de revocarlo. Los tests SQL también ajustan el vencimiento para probar caducidad sin esperar siete días.
+
+## Retiro y borrado
+
+La retirada del consentimiento cierra las lecturas de la cartera y del comprobante. Al confirmar el borrado de un trato queda inhabilitado su UUID para ambas lecturas. El borrado cubre los datos comerciales del trato. En la cronología pueden quedar mensajes históricos que el canal guardó solo por agricultor, sin `caso_id`. El borrado íntegro de esa conversación requiere identificar sus mensajes en origen.
 
 ## Identidad futura del agricultor
 

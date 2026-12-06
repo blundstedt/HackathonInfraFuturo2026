@@ -15,6 +15,7 @@ En el SQL Editor del proyecto de Benjamín, abre una consulta y ejecuta por orde
 | 0007 | Lectura comercial del expediente y resolución de clave del canal |
 | 0008 | Asignación de carteras y lecturas del asesor |
 | 0009 | Emisión, caducidad y revocación de comprobantes |
+| 0010 | Proyección del retiro de consentimiento, borrado de trato y confirmación de cifras |
 
 La escritura del estado del bot y su proyección comercial comparten la misma transacción. Una liquidación confirmada se conserva aun cuando el bot vacía la lectura pendiente. Cada cambio del acuerdo conserva la versión anterior. El total recuperado suma devoluciones registradas en `reclamos.recuperado`. Para registrar un abono, el responsable de datos verifica el comprobante y actualiza el acumulado de ese reclamo.
 
