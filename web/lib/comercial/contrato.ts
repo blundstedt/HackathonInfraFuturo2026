@@ -41,6 +41,39 @@ export type Comando =
  | { tipo: 'confirmar'; token: string; idempotencia: string };
 export type Resultado = { ok: true; caso?: Caso; casos?: Caso[]; datos?: Dict; motor?: ResultadoMotor; confirmacion?: { token: string; resumen: string; expiraEn: string }; cursor?: string } | { ok: false; codigo: 'invalid' | 'no_auth' | 'not_found' | 'conflict' | 'needs_confirmation' | 'unavailable' | 'rate_limited'; mensaje: string; reintentarEn?: number };
 export interface ServicioComercial { ejecutar(actor: Actor, comando: Comando): Promise<Resultado> }
+
+// Extensión 2.2. Los canales privados reciben un Actor autenticado por el servidor.
+export type RespuestaComercial<T> = { ok: true; valor: T } | Extract<Resultado, { ok: false }>;
+export type FiltrosTemporada = Pick<Consulta, 'desde' | 'hasta' | 'producto' | 'comprador' | 'cursor' | 'limite'>;
+export type FilaTemporada = {
+  caso: Caso;
+  // CLP del período. Un abono respaldado también puede estar en el total informado.
+  pagosInformados: number;
+  pagosDocumentados: number;
+};
+export type PaginaTemporada = { filas: FilaTemporada[]; cursor?: string };
+export type PlanGuardado = { id: string; creadoEn: string; cultivo: string; supuestos: Dict; resultadoMotor: Dict };
+export type SolicitudPlan = { cultivo: string; supuestos: Dict; idempotencia: string; confirmarGuardado: true };
+export type CampoCompartido = 'producto' | 'comprador' | 'cantidadKg' | 'precio' | 'fechaPago';
+export type EmisionBilateral = { casoId: string; acuerdoId: string; version: number; campos: CampoCompartido[] };
+export type DecisionComprador = { tipo: 'aceptar' } | { tipo: 'proponer'; propuesta: string };
+export type RegistroBilateral = { version: number; fecha: string; decision: DecisionComprador };
+export type VistaCompartida = {
+  version: number; expiraEn: string; producto?: string; comprador?: string; cantidadKg?: number;
+  precio?: { clp: number; unidad: string }; fechaPago?: string; respuesta?: RegistroBilateral;
+};
+export interface ServicioTemporada {
+  consultarTemporada(actor: Actor, filtros: FiltrosTemporada): Promise<RespuestaComercial<PaginaTemporada>>;
+  guardarPlan(actor: Actor, solicitud: SolicitudPlan): Promise<RespuestaComercial<PlanGuardado>>;
+  leerPlan(actor: Actor, id: string): Promise<RespuestaComercial<PlanGuardado>>;
+  emitirConfirmacion(actor: Actor, solicitud: EmisionBilateral): Promise<RespuestaComercial<{ token: string; expiraEn: string }>>;
+  leerRespuesta(actor: Actor, casoId: string, acuerdoId: string, version: number): Promise<RespuestaComercial<RegistroBilateral | null>>;
+}
+// El comprador solo posee el token de la versión compartida. No recibe Actor ni Caso.
+export interface ConfirmacionBilateralPublica {
+  consultar(token: string): Promise<RespuestaComercial<VistaCompartida>>;
+  responder(token: string, decision: DecisionComprador): Promise<RespuestaComercial<RegistroBilateral>>;
+}
 // HTTP: POST /api/comercial body Comando; respuesta Resultado; actor derivado de sesión server-side.
 // Implementación de Daniel: web/lib/motor/comercial.ts export const motorComercial: MotorComercial.
 // Implementación de Maxi: web/lib/db/comercial/servicio.ts export function crearServicioComercial(motor?: MotorComercial): ServicioComercial.
