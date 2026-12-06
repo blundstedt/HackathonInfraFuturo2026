@@ -1,58 +1,43 @@
-const etapas = [
-  {
-    nombre: "Sembrar",
-    futuro: true,
-    descripcion:
-      "A futuro, podrás consultar qué se siembra en tu zona y cómo se mueven los precios para decidir qué cultivar.",
-  },
-  {
-    nombre: "Vender",
-    descripcion:
-      "Compara las ofertas por tu cosecha y guarda lo que acuerdes con el comprador.",
-  },
-  {
-    nombre: "Cobrar",
-    descripcion:
-      "Envía una foto de la liquidación para revisar si el pago y los descuentos coinciden con lo que acordaste.",
-  },
+import type { Metadata } from "next";
+import Link from "next/link";
+import { buscarComprobante, cobrosParaReclamar } from "./trato/datos";
+import { clp } from "@/lib/motor";
+import s from "./portada.module.css";
+
+export const metadata: Metadata = {
+  title: "Acordao AI",
+  description: "Compara ofertas por tu cosecha, guarda el trato y revisa la liquidación desde WhatsApp.",
+};
+const pasos = [
+  ["Compara las ofertas", "Cuéntale al agente quién compra, cuánto paga y quién se hace cargo del flete. Te dice cuánto te quedaría con cada oferta."],
+  ["Guarda tu trato", "Confirma al comprador que elegiste. Recibes una tarjeta con el precio, los kilos y las condiciones de entrega."],
+  ["Revisa el pago", "Manda una foto de la liquidación. Confirma la lectura y aclara si aceptaste cada descuento antes de preparar el reclamo."],
 ];
 
 export default function Home() {
-  return (
-    <div className="sitio">
-      <header className="cabecera">
-        <p className="marca">
-          <span className="brote" aria-hidden="true" />
-          Acordao AI
-        </p>
-        <p className="estado">En desarrollo</p>
-      </header>
-
-      <main>
-        <section className="portada" aria-labelledby="eslogan">
-          <div className="portada-texto">
-            <h1 id="eslogan">Tu palabra vale.</h1>
-            <p>
-              Estamos creando un asistente inteligente para agricultores.
-              Podrás usar audios y fotos por WhatsApp para comparar ofertas y
-              revisar si te pagaron lo acordado.
-            </p>
-          </div>
-        </section>
-
-        <section className="cosecha" aria-labelledby="etapas">
-          <h2 id="etapas">De la siembra al pago</h2>
-          <ol className="etapas" role="list">
-            {etapas.map(({ nombre, futuro, descripcion }) => (
-              <li key={nombre}>
-                <h3>{nombre}</h3>
-                {futuro && <p className="futuro">Visión futura</p>}
-                <p>{descripcion}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      </main>
-    </div>
-  );
+  const demo = buscarComprobante("demo-cebolla");
+  const embalaje = cobrosParaReclamar(demo?.conciliacion)[0];
+  return <main className={s.sitio}>
+    <header className={s.cabecera}><span className={s.firma}><span className="brote" aria-hidden="true" />Acordao AI</span>
+      <a href="#como-funciona">Cómo funciona</a></header>
+    <section className={s.portada}>
+      <div><h1>Acordao AI</h1>
+        <h2>¿Te pagaron lo que acordaste?</h2>
+        <p>Compara ofertas por tu cosecha y revisa el pago con audios y fotos por WhatsApp.</p>
+        <Link className={s.accion} href="/simulador">Probar el simulador <span aria-hidden="true">↗</span></Link>
+      </div>
+      {demo?.conciliacion && embalaje && <aside className={s.recibo}>
+        <p className={s.etiqueta}>Caso de ejemplo · Cebolla</p>
+        <h2>Liquidación de venta</h2>
+        <dl><div><dt>Pago acordado para los kilos aceptados</dt><dd>{clp(demo.conciliacion.netoEsperado)}</dd></div>
+          <div><dt>Pagado por el comprador</dt><dd>{clp(demo.conciliacion.netoPagado)}</dd></div></dl>
+        <div className={s.hallazgo}><strong>{clp(embalaje.encontrado ?? 0)}</strong><span>Descuento por embalaje que el agricultor confirmó que nunca pactó.</span></div>
+        <Link href="/trato/demo-cebolla">Ver el comprobante de ejemplo <span aria-hidden="true">→</span></Link>
+      </aside>}
+    </section>
+    <section id="como-funciona" className={s.flujo}><h2>De la oferta al pago</h2>
+      <ol>{pasos.map(([titulo, texto]) => <li key={titulo}><h3>{titulo}</h3><p>{texto}</p></li>)}</ol>
+    </section>
+    <footer className={s.pie}><h2>Sponsors</h2><ul>{["Velum", "ElevenLabs", "Croma", "Vonage"].map(n => <li key={n}>{n}</li>)}</ul></footer>
+  </main>;
 }

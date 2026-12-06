@@ -1,0 +1,52 @@
+import { clp } from "@/lib/motor";
+import { buscarComprobante, cobrosParaReclamar, datosDelTrato } from "../../datos";
+import { PDFDocument } from "../../_vendor/pdf-lib/index.mjs";
+
+export async function GET(_request: Request, { params }: RouteContext<"/trato/[id]/reclamo">) {
+  const { id } = await params;
+  const trato = buscarComprobante(id);
+  const cobros = cobrosParaReclamar(trato?.conciliacion);
+  if (!trato?.conciliacion || !cobros.length) return new Response("Reclamo no disponible.", { status: 404 });
+  const { acuerdo, conciliacion } = trato;
+  const doc = await PDFDocument.create();
+  doc.setTitle("Solicitud de revisión del pago y comprobante del trato");
+  doc.setLanguage("es-CL");
+  const normal = await doc.embedFont("Helvetica");
+  const negrita = await doc.embedFont("Helvetica-Bold");
+  const nuevaPagina = () => doc.addPage([595, 842]);
+  let pagina = nuevaPagina();
+  let y = 785;
+  function parrafo(texto: string, size = 15, font = normal) {
+    let linea = "";
+    function lineaNueva() {
+      if (y < 58) { pagina = nuevaPagina(); y = 785; }
+      pagina.drawText(linea, { x: 48, y, size, font });
+      y -= size * 1.48;
+    }
+    for (const palabra of texto.split(/\s+/)) {
+      const siguiente = linea ? linea + " " + palabra : palabra;
+      if (linea && font.widthOfTextAtSize(siguiente, size) > 495) { lineaNueva(); linea = palabra; }
+      else linea = siguiente;
+    }
+    if (linea) lineaNueva();
+    y -= 9;
+  }
+  parrafo("Acordao AI  /  Ejemplo de demostración", 12);
+  parrafo("Solicitud de revisión del pago", 25, negrita);
+  parrafo("A " + acuerdo.oferta.comprador.nombre + ",");
+  parrafo("Les solicito revisar la liquidación de mi venta de " + acuerdo.oferta.producto + ". Adjunto el comprobante con las condiciones acordadas.");
+  parrafo("Pago esperado según el trato: " + clp(conciliacion.netoEsperado));
+  parrafo("Pago que figura en la liquidación: " + clp(conciliacion.netoPagado));
+  for (const o of cobros) parrafo(o.mensaje);
+  parrafo("Les pido explicar el descuento y reintegrar el monto cobrado fuera del trato. Agradezco su respuesta por escrito.");
+  parrafo("Antecedente general: Ley 20.656 sobre transacciones comerciales de productos agropecuarios. La solicitud se basa en las condiciones del trato adjunto.", 12);
+  pagina = nuevaPagina(); y = 785;
+  parrafo("Acordao AI  /  Ejemplo de demostración", 12);
+  parrafo("Anexo: comprobante del trato", 25, negrita);
+  for (const [nombre, valor] of datosDelTrato(acuerdo)) parrafo(nombre + ": " + valor);
+  return new Response(await doc.save(), { headers: {
+    "Content-Type": "application/pdf",
+    "Content-Disposition": 'attachment; filename="reclamo-' + id + '.pdf"',
+    "Cache-Control": "private, no-store",
+  } });
+}
