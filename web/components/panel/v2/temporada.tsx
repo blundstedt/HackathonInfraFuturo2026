@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import type { Caso, CampoCompartido, Dict, PlanGuardado, RegistroBilateral, RespuestaComercial } from "@/lib/comercial/contrato";
+import type { Caso, CampoCompartido, PlanGuardado, RegistroBilateral, RespuestaComercial, SolicitudPlan } from "@/lib/comercial/contrato";
 import { datosPlan, prepararPlan, resumenPlan } from "@/lib/canal/agente-v2-plan";
 
 type Fallo = Extract<RespuestaComercial<never>, { ok: false }>;
@@ -139,43 +139,78 @@ function AccionesBilateral({ casoId, acuerdoId, version, vigente }: { casoId: st
 }
 
 export function PlanesTemporada() {
-  const [borrador, setBorrador] = useState<{ cultivo: string; supuestos: Dict; idempotencia:string; resumen:string }>();
-  const [ocupado,setOcupado] = useState(false);
-  const [aviso,setAviso] = useState("");
-  const [codigo,setCodigo] = useState("");
+  const [borrador, setBorrador] = useState<{ solicitud: SolicitudPlan; resumen: string }>();
+  const [ocupado, setOcupado] = useState(false);
+  const peticion = useRef(false);
+  const [incierto, setIncierto] = useState(false);
+  const [sesionVencida, setSesionVencida] = useState(false);
+  const [guardado, setGuardado] = useState(false);
+  const [aviso, setAviso] = useState("");
+  const [codigo, setCodigo] = useState("");
+
   function revisar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (peticion.current || incierto || guardado || borrador) return;
     const valores = Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>;
     const { supuestos, resultado } = prepararPlan(valores);
-    if (resultado.estado !== "completo") { setAviso("Revisa "+resultado.faltantes.join(", ")); return; }
+    if (resultado.estado !== "completo") {
+      setAviso("Revisa los datos que faltan. " + resultado.faltantes.join(", "));
+      return;
+    }
     setAviso("");
-    setBorrador({ cultivo:supuestos.cultivo, supuestos, idempotencia:crypto.randomUUID(),
-      resumen:resumenPlan({ cultivo:supuestos.cultivo, resultadoMotor:resultado as unknown as Dict }) });
+    setBorrador({
+      solicitud: { cultivo: supuestos.cultivo, supuestos, idempotencia: crypto.randomUUID(), confirmarGuardado: true },
+      resumen: resumenPlan({ cultivo: supuestos.cultivo, resultadoMotor: { ...resultado } }),
+    });
   }
+
   async function consultar(guardar: boolean) {
-    if (ocupado || (guardar && !borrador)) return;
-    setOcupado(true); setAviso("");
+    if (peticion.current || (guardar ? !borrador : incierto)) return;
+    peticion.current = true;
+    setOcupado(true);
+    setSesionVencida(false);
+    setAviso(guardar ? "Guardando el plan…" : "Buscando el plan…");
     try {
-      const p = guardar && borrador ? await solicitar<PlanGuardado>({ operacion:"guardarPlan", solicitud:{
-        cultivo:borrador.cultivo, supuestos:borrador.supuestos, idempotencia:borrador.idempotencia, confirmarGuardado:true,
-      } }) : await solicitar<PlanGuardado>({ operacion:"leerPlan", id:codigo.trim() });
-      setCodigo(p.id); setBorrador(undefined);
-      setAviso((guardar ? "Guardado. " : "")+resumenPlan(p)+" Código: "+p.id);
-    } catch(e) { setAviso(avisoError(e)); } finally { setOcupado(false); }
+      const p = guardar && borrador
+        ? await solicitar<PlanGuardado>({ operacion: "guardarPlan", solicitud: borrador.solicitud })
+        : await solicitar<PlanGuardado>({ operacion: "leerPlan", id: codigo.trim() });
+      if (!p?.id || !p.resultadoMotor) throw new Error("El plan no se pudo verificar.");
+      setCodigo(p.id);
+      if (guardar) {
+        setGuardado(true);
+        setBorrador(undefined);
+        setIncierto(false);
+      }
+      setAviso((guardar ? "Plan guardado. " : "") + resumenPlan(p) + " Código del plan " + p.id + ".");
+    } catch (e) {
+      setSesionVencida(e instanceof ErrorSolicitud && e.codigo === "no_auth");
+      if (guardar && resultadoIncierto(e)) {
+        setIncierto(true);
+        setAviso("No pudimos comprobar si se guardó. Reintenta este mismo plan. Se conservarán los supuestos ingresados.");
+      } else setAviso(avisoError(e));
+    } finally {
+      peticion.current = false;
+      setOcupado(false);
+    }
   }
+
   return <details className="comercial-ficha"><summary>Planificar una siembra o recuperar mi plan</summary>
-    <form onSubmit={revisar} onChange={()=>{setBorrador(undefined);setAviso("");}}>
-      <fieldset disabled={ocupado}><legend>Supuestos de la temporada</legend>
+    <p>Es una planificación preliminar basada en tus supuestos. Los escenarios muestran qué pasaría con los kilos, precios y costos que ingresaste.</p>
+    <form onSubmit={revisar} onChange={() => { setBorrador(undefined); setGuardado(false); setAviso(""); }}>
+      <fieldset disabled={ocupado || incierto}><legend>Supuestos de la temporada</legend>
         {datosPlan.map(([clave,pregunta])=><label className="comercial-campo" key={clave}>{pregunta}
           {clave==="cultivo" ? <input name={clave} required maxLength={80}/> :
             <input name={clave} type="number" min="0" step="any" required />}</label>)}
-        <button type="submit">Revisar cálculo antes de guardar</button>
+        <button type="submit" disabled={guardado || Boolean(borrador)}>Revisar cálculo antes de guardar</button>
       </fieldset>
     </form>
-    {borrador && <div><p>{borrador.resumen}</p><button type="button" disabled={ocupado} onClick={()=>void consultar(true)}>Confirmar y guardar plan preliminar</button>
-      <button type="button" disabled={ocupado} onClick={()=>setBorrador(undefined)}>Cancelar</button></div>}
-    <label className="comercial-campo">Código de un plan guardado<input value={codigo} onChange={e=>setCodigo(e.target.value)} disabled={ocupado}/></label>
-    <button type="button" disabled={ocupado || !codigo.trim()} onClick={()=>void consultar(false)}>Recuperar plan</button>
+    {borrador && <div><p>{borrador.resumen}</p><button type="button" disabled={ocupado} onClick={()=>void consultar(true)}>
+      {incierto ? "Reintentar el mismo guardado" : "Confirmar y guardar plan preliminar"}
+    </button>
+      {!incierto && <button type="button" disabled={ocupado} onClick={()=>setBorrador(undefined)}>Cancelar</button>}</div>}
+    <label className="comercial-campo">Código de un plan guardado<input value={codigo} onChange={e=>setCodigo(e.target.value)} disabled={ocupado || incierto}/></label>
+    <button type="button" disabled={ocupado || incierto || !codigo.trim()} onClick={()=>void consultar(false)}>Recuperar plan</button>
     {aviso && <p role="status">{aviso}</p>}
+    {sesionVencida && <RecuperarSesion />}
   </details>;
 }
