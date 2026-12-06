@@ -2,15 +2,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { conArticulo, normalizarExtraccion } from "./ofertas.ts";
+import { compararOfertas } from "../motor/index.ts";
 
 const oferta = (unidad, precioUnitario, extra = {}) => ({ comprador: "Comprador", unidad, modalidad: "por_caja", precioUnitario, retiraEnPredio: true, fleteCargoAgricultor: 0, pagaSoloAceptado: false, ...extra });
 const una = (o, volumenKg = 1000) => normalizarExtraccion({ producto: "producto", volumenKg, ofertas: [o], faltantes: [] });
 
-test("tonelada y quintal pasan a precio por kilo", () => {
+test("tonelada y quintal conservan su unidad y su precio, con los kilos que traen", () => {
   const t = una(oferta("tonelada", 2_500_000)).ofertas[0];
-  assert.deepEqual([t.modalidad, t.precioUnitario, t.kgPorCaja, t.unidad], ["por_kilo", 2500, undefined, undefined]);
+  assert.deepEqual([t.modalidad, t.precioUnitario, t.kgPorCaja, t.unidad], ["por_caja", 2_500_000, 1000, "tonelada"]);
   const q = una(oferta("quintales", 80_000)).ofertas[0];
-  assert.deepEqual([q.modalidad, q.precioUnitario], ["por_kilo", 800]);
+  assert.deepEqual([q.modalidad, q.precioUnitario, q.kgPorCaja, q.unidad], ["por_caja", 80_000, 100, "quintal"]);
+});
+
+test("el precio por tonelada no se redondea al pasarlo a kilo: el importe lo calcula el motor", () => {
+  // Antes $500.006 por tonelada quedaba en $500,01 el kilo y una tonelada se pagaba $500.010.
+  const [t] = una(oferta("tonelada", 500_006)).ofertas;
+  const [otra] = una(oferta("kilo", 1)).ofertas;
+  const { resultados } = compararOfertas([{ ...t, id: "A" }, { ...otra, id: "B" }], 1000, 0);
+  assert.equal(resultados.find((r) => r.ofertaId === "A").ingresoBruto, 500_006);
+  const { resultados: dos } = compararOfertas([{ ...t, id: "A" }, { ...otra, id: "B" }], 3000, 0);
+  assert.equal(dos.find((r) => r.ofertaId === "A").ingresoBruto, 1_500_018);
 });
 
 test("saco, caja, malla y bandeja quedan por caja con su nombre y los kilos que trae", () => {

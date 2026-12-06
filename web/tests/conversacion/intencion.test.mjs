@@ -294,3 +294,60 @@ test("Corregir y Explícame reconocen una referencia dictada por audio, incluso 
   assert.match(dicho(corregir), /¿Lo acordaron después con Valle Sur\?/);
   assert.equal(conv().acuerdo.casoId, "clave-cebolla");
 });
+
+// ---------- Corregir un trato: el historial se conserva y el trato sube de versión ----------
+
+const venta = (casoId, extra = {}) => ({ casoId, fecha: "2026-12-05T10:00:00Z", producto: "cebolla", comprador: "Valle Sur", volumenKg: 9000, netoPagado: 2851200, cobrosNoAcordados: 86400, ...extra });
+const reiniciar = (historial = []) => Object.assign(conv(), { estado: "inicio", ofertas: [], comparacion: undefined, acuerdo: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ultimaConciliacion: undefined, corrigiendoCaso: undefined, ultimaRespuesta: undefined, historial });
+
+test("reabrir una corrección no toca el historial y confirmarla reemplaza solo la venta de ese trato", { timeout: 20_000 }, async () => {
+  // Dos ventas de ensayo del mismo comprador, kilos y pago: solo el identificador del trato las distingue.
+  reiniciar([venta("otro-ensayo"), venta("clave-cebolla")]);
+  const r = await procesarMensaje({ telefono: TELEFONO, texto: `Corregir trato ${ref(CEBOLLA)}` });
+  assert.match(dicho(r), /¿Lo acordaron después con Valle Sur\?/);
+  assert.deepEqual(conv().historial.map((h) => h.casoId), ["otro-ensayo", "clave-cebolla"], "al abrir la corrección no desaparece ninguna venta");
+
+  await procesarMensaje({ telefono: TELEFONO, boton: "No" });
+  const ids = conv().historial.map((h) => h.casoId);
+  assert.equal(ids.filter((id) => id === "otro-ensayo").length, 1, "la otra venta no se toca");
+  assert.equal(ids.at(-1), "clave-cebolla", "la revisión nueva queda registrada con el trato corregido");
+  await procesarMensaje({ telefono: TELEFONO, boton: "No" }); // sin mensaje de reclamo
+  await procesarMensaje({ telefono: TELEFONO, texto: "nada" }); // la pregunta de cierre
+  const despues = await procesarMensaje({ telefono: TELEFONO, texto: "cuánto me pagaron" });
+  assert.match(dicho(despues), /en 2 venta\(s\)/, "la revisión nueva reemplaza a la anterior del mismo trato, no suma otra venta");
+});
+
+test("confirmar una corrección guarda otra versión del mismo trato, no un trato nuevo", { timeout: 20_000 }, async () => {
+  reiniciar();
+  const avisados = [];
+  const reabierto = await procesarMensaje({ telefono: TELEFONO, texto: `Corregir trato ${ref(PAPAS_LUNES)}` }, undefined, (clave) => avisados.push(clave));
+  assert.match(dicho(reabierto), /Abrí tu trato con Don Pato/);
+  assert.equal(conv().acuerdo.version, 1);
+
+  const flete = await procesarMensaje({ telefono: TELEFONO, texto: "el flete subió a 300 mil" }, undefined, (clave) => avisados.push(clave));
+  assert.match(dicho(flete), /Flete actualizado a \$300\.000/);
+  assert.match(dicho(flete), /¿Cierras el trato/);
+  assert.equal(avisados.length, 0, "mientras no confirma, no se guarda nada");
+
+  const cierre = await procesarMensaje({ telefono: TELEFONO, boton: "Sí" }, undefined, (clave) => avisados.push(clave));
+  assert.match(dicho(cierre), /Corregí el trato con Don Pato/);
+  assert.equal(conv().acuerdo.casoId, "clave-papas-lunes", "mantiene la referencia del trato original");
+  assert.equal(conv().acuerdo.version, 2, "se guarda como la versión siguiente");
+  assert.equal(conv().acuerdo.oferta.fleteCargoAgricultor, 300000);
+  assert.equal(conv().acuerdo.fecha, "2026-11-30T15:00:00Z", "conserva la fecha del trato");
+  assert.deepEqual(avisados, ["clave-papas-lunes"], "avisa del mismo trato para que el comprobante salga con el flete nuevo");
+  assert.equal(conv().corrigiendoCaso, undefined);
+  assert.equal((await procesarMensaje({ telefono: TELEFONO, texto: `Explícame trato ${ref(PAPAS_LUNES)}` })).length > 0, true);
+});
+
+test("después de reabrir un trato, unas ofertas nuevas siguen siendo un trato aparte", { timeout: 20_000 }, async () => {
+  const { OFERTAS } = await import("./fixtures.mjs");
+  reiniciar();
+  await procesarMensaje({ telefono: TELEFONO, texto: `Corregir trato ${ref(PAPAS_JUEVES)}` });
+  await procesarMensaje({ telefono: TELEFONO, texto: OFERTAS });
+  await procesarMensaje({ telefono: TELEFONO, texto: "4" });
+  const cierre = await procesarMensaje({ telefono: TELEFONO, boton: "Sí" });
+  assert.match(dicho(cierre), /Anotado el trato/);
+  assert.notEqual(conv().acuerdo.casoId, "clave-papas-jueves");
+  assert.equal(conv().acuerdo.version, 1);
+});

@@ -20,6 +20,7 @@ export type Estado =
   | "confirmando_borrado";
 
 export interface CasoCerrado {
+  casoId?: string; // trato al que pertenece la venta: una corrección reemplaza la entrada anterior del mismo trato
   fecha: string;
   producto: string;
   comprador: string;

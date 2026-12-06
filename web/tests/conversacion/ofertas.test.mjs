@@ -56,7 +56,7 @@ test("papas por saco: el trato dice \"saco\" (no \"caja\") y se guarda aunque no
   assert.match(await enviar("mi acuerdo"), /\$42\.000 el saco de 25 kg/);
 });
 
-test("tres ofertas: se comparan con quintal y tonelada pasados a kilo, y se pregunta el rechazo antes de comparar", TIEMPO, async () => {
+test("tres ofertas: se comparan con quintal y tonelada en su propia unidad, y se pregunta el rechazo antes de comparar", TIEMPO, async () => {
   const enviar = await conConsentimiento();
   const pregunta = await enviar(NUECES_TRES);
   assert.match(pregunta, /Nogales del Sur paga solo los kilos que acepta\. De cada 100 kilos que entregas, ¿cuántos te rechazan/);
@@ -65,7 +65,7 @@ test("tres ofertas: se comparan con quintal y tonelada pasados a kilo, y se preg
   // Agro Maule: $3.000/kg x 2.000 = $6.000.000. Frutos Secos: $2.000/kg = $4.000.000. Nogales: $800/kg x 1.920 kg aceptados = $1.536.000.
   assert.match(r, /Te conviene Agro Maule: te deja \$6\.000\.000, \$2\.000\.000 más que Frutos Secos Ltda \(\$4\.000\.000\)\. La tercera, Nogales del Sur, deja \$1\.536\.000\./);
   assert.match(r, /Calculé con 80 kilos rechazados/);
-  assert.match(await enviar({ boton: "Sí" }), /Anotado el trato con Agro Maule: 2\.000 kg a \$3\.000 el kilo/);
+  assert.match(await enviar({ boton: "Sí" }), /Anotado el trato con Agro Maule: 2\.000 kg a \$3\.000\.000 la tonelada\./);
 });
 
 test("rechazo desconocido con una oferta que paga lo aceptado: se avisa que se supuso 4%", TIEMPO, async () => {
