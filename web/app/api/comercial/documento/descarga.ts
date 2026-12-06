@@ -1,7 +1,9 @@
-import type { ServicioComercial } from "../../../../lib/comercial/contrato.ts";
+import { crearServicioTemporada } from "../../../../lib/db/comercial/temporada.ts";
+import type { ServicioComercial, ServicioTemporada } from "../../../../lib/comercial/contrato.ts";
 import { cuotaComercial, denegar, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
 import { leerOriginalComercial } from "../../../../lib/db/comercial/originales.ts";
 import { csvComercial, evidenciasAcuerdo, pdfComercial } from "./formatos.ts";
+import { csvTemporada, filtrosDesdeQuery, leerTemporada, pdfTemporada } from "./temporada.ts";
 
 const idValido = (id: string | null): id is string => !!id && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
 const archivo = (cuerpo: BodyInit, mime: string, nombre: string) => new Response(cuerpo, {
@@ -19,11 +21,12 @@ type Dependencias = {
   sesion?: typeof sesionComercial;
   cuota?: typeof cuotaComercial;
   original?: typeof leerOriginalComercial;
+  temporada?: Pick<ServicioTemporada, "consultarTemporada">;
 };
 
 export async function servirDocumento(
   req: Request, servicio: ServicioComercial,
-  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginalComercial }: Dependencias = {},
+  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginalComercial, temporada: servicioTemporada = crearServicioTemporada() }: Dependencias = {},
 ) {
   try {
     const acceso = await sesion(req);
@@ -32,6 +35,19 @@ export async function servirDocumento(
     if (!await cuota(acceso.actor, "lectura")) return denegar(429, "rate_limited", "Espera antes de volver a intentar.");
 
     const query = new URL(req.url).searchParams;
+    const tipoTemporada = query.get("tipo");
+    if (tipoTemporada === "temporada-pdf" || tipoTemporada === "temporada-csv") {
+      const claves = [...query.keys()];
+      const filtros = filtrosDesdeQuery(query);
+      if (!filtros || !claves.every(c => ["tipo", "desde", "hasta", "producto", "comprador"].includes(c)) || new Set(claves).size !== claves.length) {
+        return denegar(400, "invalid", "Revisa las fechas y filtros de la temporada.");
+      }
+      const temporada = await leerTemporada(servicioTemporada, acceso.actor, filtros);
+      if ("ok" in temporada) return responder(temporada);
+      return tipoTemporada === "temporada-csv"
+        ? archivo(csvTemporada(temporada), "text/csv; charset=utf-8", "carpeta-temporada.csv")
+        : archivo(await pdfTemporada(temporada), "application/pdf", "carpeta-temporada.pdf");
+    }
     const claves = [...query.keys()];
     const { tipo, casoId, version, evidenciaId } = Object.fromEntries(query);
     if (!claves.every(clave => ["tipo", "casoId", "version", "evidenciaId"].includes(clave)) ||

@@ -66,3 +66,34 @@ test("CAS con dos conexiones y reintento concurrente", { skip: !local }, async t
   assert.equal(archivados.filter(r => !r.ok).length, 1);
   assert.equal(await sql(`select count(*) from public.comercial_versiones where ambito='simulador' and sujeto=${literal(sujeto)}`), "3");
 });
+
+test("dos conexiones compiten por la misma respuesta y decisión del trato", { skip: !local }, async t => {
+  const sujeto = randomUUID();
+  const digest = randomUUID().replaceAll("-", "").repeat(2);
+  const telefono = "+1998" + String(parseInt(sujeto.slice(0, 8), 16)).padStart(10, "0");
+  const caso = { ...borrador("bilateral"), estado: "acordado", producto: "zapallo", acuerdos: [{ id: "a", version: 1 }] };
+  t.after(() => sql(`delete from public.agricultores where id=${literal(sujeto)}`));
+  await sql(`begin;
+    insert into public.agricultores(id,telefono,consentimiento_at) values(${literal(sujeto)},${literal(telefono)},now());
+    insert into public.comercial_sujetos(agricultor_id,migrado_en,habilitado,conteos) values(${literal(sujeto)},now(),true,'{}');
+    insert into public.casos_v2(ambito,sujeto,agricultor_id,id,revision,datos,actualizado_en,creado_en,estado)
+      values('real',${literal(sujeto)},${literal(sujeto)},'bilateral',1,${json(caso)},now(),now(),'acordado');
+    commit;`);
+  const actor = `'panel',${literal(sujeto)},'bilateral','a',1`;
+  const servicio = async expresion => JSON.parse(await sql(`set role service_role; select public.${expresion}`));
+  assert.ok((await servicio(`bilateral_emitir(${actor},array['producto'],${literal(digest)})`)).ok);
+  const responder = propuesta => servicio(`bilateral_responder(${literal(digest)},${json({tipo:"proponer", propuesta})})`);
+  const respuestas = await Promise.all(["Lunes", "Martes"].map(responder));
+  assert.equal(respuestas.filter(r => r.codigo === "conflict").length, 1);
+  const respuesta = respuestas.find(r => r.ok);
+  assert.ok(respuesta);
+  assert.deepEqual(await responder(respuesta.valor.decision.propuesta), respuesta);
+  const decidir = aceptar => servicio(`bilateral_decidir(${actor},${aceptar})`);
+  const decisiones = await Promise.all([true, false].map(decidir));
+  assert.equal(decisiones.filter(r => r.codigo === "conflict").length, 1);
+  const decision = decisiones.find(r => r.ok);
+  assert.ok(decision);
+  assert.deepEqual(await decidir(decision.valor.aceptar), decision);
+  assert.deepEqual((await servicio(`bilateral_respuesta(${actor})`)).valor,
+    { ...respuesta.valor, decisionAgricultor: decision.valor });
+});

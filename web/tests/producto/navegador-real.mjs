@@ -42,6 +42,7 @@ async function puenteSql(t) {
       for await (const parte of req) partes.push(parte);
       const args = Object.entries(JSON.parse(Buffer.concat(partes))).map(([clave, valor]) => {
         assert.match(clave, /^p_[a-z_]+$/);
+        if (clave === "p_campos" && Array.isArray(valor)) return clave + "=>array[" + valor.map(literal).join(",") + "]::text[]";
         return clave + "=>" + literal(valor);
       });
       const datos = await sql("select to_jsonb(" + nombre + "(" + args.join(",") + "));", true);
@@ -211,6 +212,36 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   const descarga = pagina.waitForEvent("download");
   await boton("Descargar CSV de la versión 1").click();
   assert.equal((await descarga).suggestedFilename(), "comprobante-v1.csv");
+  const cabeceras = { Origin: origen, Cookie: "acordao_historial=" + token, "Content-Type": "application/json" };
+  const api = cuerpo => fetch(origen + "/api/comercial/confirmacion-bilateral", {
+    method: "POST", headers: cabeceras, body: JSON.stringify(cuerpo),
+  }).then(r => r.json());
+  const plan = { cultivo: "Peras", supuestos: { hectareas: 2 }, confirmarGuardado: true, idempotencia: randomUUID() };
+  const guardado = await api({ operacion: "guardarPlan", solicitud: plan });
+  assert.equal(guardado.ok, true, JSON.stringify(guardado));
+  assert.equal(guardado.valor.resultadoMotor.estado, "faltan_datos");
+  assert.deepEqual(await api({ operacion: "guardarPlan", solicitud: plan }), guardado);
+  assert.deepEqual(await api({ operacion: "leerPlan", id: guardado.valor.id }), guardado);
+  const temporada = await api({ operacion: "consultarTemporada", filtros: { producto: nombreReal } });
+  assert.equal(temporada.valor.filas.length, 1);
+  assert.equal(temporada.valor.filas[0].pagosInformados, 200000);
+  const detalle = await servicioComercial.ejecutar({ canal: "panel", sujeto: id }, { tipo: "consultar", consulta: { tipo: "detalle", casoId } });
+  const acuerdoId = detalle.caso.acuerdos.at(-1).id;
+  const compartido = { casoId, acuerdoId, version: 1 };
+  const emision = await api({ operacion: "emitir", solicitud: { ...compartido, campos: ["precio", "cantidadKg"] } });
+  assert.equal(emision.ok, true, JSON.stringify(emision));
+  const comprador = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  await comprador.goto(origen + "/confirmar-trato/#" + emision.valor.token);
+  await comprador.getByText("120 kg", { exact: true }).waitFor();
+  assert.equal(await comprador.getByText("Valle de ensayo", { exact: true }).count(), 0);
+  await comprador.getByRole("button", { name: "Proponer una corrección" }).click();
+  await comprador.getByLabel("¿Qué dato quieres corregir?").fill("Propongo pagar el martes");
+  await comprador.getByRole("button", { name: "Enviar corrección" }).click();
+  await comprador.getByText("Corrección enviada al agricultor.").waitFor();
+  assert.equal((await api({ operacion: "leerRespuesta", ...compartido })).valor.decision.propuesta, "Propongo pagar el martes");
+  assert.equal((await api({ operacion: "decidirPropuesta", ...compartido, aceptar: false })).valor.aceptar, false);
+  assert.ok(!(await comprador.context().cookies()).some(c => c.name === "acordao_historial"));
+  await comprador.close();
   const legacyId = randomUUID();
   const legacyTelefono = "+1998" + randomInt(1e7, 1e8);
   const legacyToken = "wa_" + randomBytes(32).toString("hex");

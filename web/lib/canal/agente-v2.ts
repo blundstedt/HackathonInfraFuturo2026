@@ -10,13 +10,14 @@
 //
 // Memoria: el puerto guarda solo foco, candidatos, último resultado, preferencias y confirmaciones pendientes.
 // Los datos del negocio se consultan al servicio en cada turno. V2 está apagada por defecto: ver agenteV2Activo().
+import { atenderTemporadaChat, type PuertoTemporadaChat } from "./agente-v2-temporada.ts";
 import { createHash } from "node:crypto";
 import type { Actor, Caso, Cambio, Comando, Dict, Evidencia, Json, MemoriaAgente, Oferta, PuertoCanal, Resultado, ServicioComercial } from "../comercial/contrato.ts";
 import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esCarpetaTemporada, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -50,6 +51,8 @@ export interface LecturaImagen {
 }
 
 export interface DepsV2 {
+  temporada?: PuertoTemporadaChat;
+  origenCompartir?: string;
   canal: PuertoCanal;
   ia: ProveedorIAAgente;
   transcribir?: (audio: { base64: string; mimeType: string }, signal?: AbortSignal) => Promise<string>; // solo se llama con consentimiento
@@ -785,6 +788,12 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     if ("error" in f) mem.focoCasoId = undefined; else candidatos.push(f.caso);
   }
 
+  if (deps.temporada && !mem.pendientes.length && !entrada.imagen && texto) {
+    const respuesta = await atenderTemporadaChat(texto, mem, candidatos, actor, deps.temporada, entrada.eventoId,
+      deps.origenCompartir, (deps.ahora?.() ?? new Date()).getTime(), ctx.signal);
+    if (respuesta) return fin(aviso + respuesta); // El enlace compartido nunca entra al contexto del modelo.
+  }
+
   // 6) Foto, o respuesta a «¿de qué trato es esa foto?».
   let fp = mem.contexto.fotoPendiente as unknown as { casoId: string | null; referencia?: string; vence?: number } | undefined;
   if (fp?.vence && fp.vence <= (deps.ahora?.() ?? new Date()).getTime()) {
@@ -839,6 +848,14 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     const p = await turnoFoto(ctx, mem, candidatos);
     textoMem(p.texto);
     return fin(aviso + p.texto, p.confirma ? ["Sí", "No"] : undefined);
+  }
+
+  // Carpeta de temporada: resumen hablado más el acceso habitual a Mi historial (enlace de un uso, sesión de 24 h).
+  if (esCarpetaTemporada(texto)) {
+    const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "resumen" } });
+    if (!r.ok) return fin(falla(r));
+    ctx.acciones.push({ tipo: "enviar_enlace_panel" });
+    return fin(`Tu carpeta de temporada. ${plantillaAgregados(dict(r.datos), r.casos?.length ?? 0)} Te preparé el enlace a Mi historial: ahí filtras por fechas, producto y comprador y la descargas en PDF o Excel; te llega por este chat en un momento.`);
   }
 
   // 7) Comandos de acceso del V1 (solo frases cortas y exactas; «¿cuánto vendí este mes?» va al planificador).

@@ -216,3 +216,58 @@ test("la carga rechaza origen, sujeto arbitrario, formato, tamaño, versión y s
     throw new TypeError("Firma inválida");
   } })).status, 400);
 });
+
+function casoTemporada(n, comprador, extra = {}) {
+  return { ...caso, id: "c" + n, acuerdos: [{ ...acuerdo, id: "a" + n, oferta: { ...acuerdo.oferta, comprador } }],
+    pagos: [{ id: "p1" + n, fecha, monto: 1000, estado: "informado", evidenciaIds: [] }, { id: "p2" + n, fecha, monto: 500, estado: "documentado", evidenciaIds: [] }],
+    diferencias: [{ id: "d" + n, concepto: "Descuento", sentido: "desfavorable", monto: 200, lineaIds: [], explicacion: "x", estado: "pendiente", evidenciaIds: [] }], ...extra };
+}
+const otro = "44444444-4444-4444-8444-444444444444";
+const datosTemporada = { [sujeto]: [1, 2, 3].map(n => casoTemporada(n, n === 2 ? "=HYPERLINK(\"x\")" : "Comprador " + n)), [otro]: [casoTemporada(9, "Ajeno")] };
+const llamadas = [];
+function paginaTemporada(casos, cursor) {
+  return { ok: true, valor: { filas: casos.map(caso => ({ caso, pagosInformados:1500, pagosDocumentados:500 })), cursor } };
+}
+const temporada = {
+  async consultarTemporada(actor, filtros) {
+    llamadas.push({ sujeto: actor.sujeto, ...filtros });
+    const todos = datosTemporada[actor.sujeto] ?? [];
+    const desde = Number(filtros.cursor ?? 0);
+    return paginaTemporada(todos.slice(desde, desde+1), desde+1 < todos.length ? String(desde+1) : undefined);
+  },
+};
+const depsTemporada = { ...dependencias, temporada };
+test("la temporada recorre todas las páginas del titular, con CSV seguro y sin datos ajenos", async () => {
+  llamadas.length = 0;
+  const csv = await servirDocumento(req("tipo=temporada-csv&desde=2026-01-01&hasta=2026-12-31&producto=Cebolla"), servicio, depsTemporada);
+  assert.equal(csv.status, 200);
+  assert.equal(csv.headers.get("content-disposition"), 'attachment; filename="carpeta-temporada.csv"');
+  const texto = await csv.text();
+  assert.equal(llamadas.length, 3);
+  assert.ok(llamadas.every(l => l.sujeto === sujeto && l.producto === "Cebolla" && l.desde === "2026-01-01" && l.limite === 100));
+  assert.match(texto, /Comprador 1/); assert.match(texto, /Comprador 3/);
+  assert.doesNotMatch(texto, /Ajeno/);
+  assert.match(texto, /"'=HYPERLINK/);
+  assert.match(texto, /pagos_informados_clp/);
+  assert.doesNotMatch(texto, /https?:\/\//);
+  const otroTitular = await servirDocumento(req("tipo=temporada-csv"), servicio,
+    { ...depsTemporada, sesion: async () => ({ ...acceso, actor: { ...acceso.actor, sujeto: otro } }) });
+  const ajeno = await otroTitular.text();
+  assert.match(ajeno, /Ajeno/); assert.doesNotMatch(ajeno, /Comprador 1/);
+});
+
+test("la temporada en PDF es multipágina y rechaza sesión vencida y filtros inválidos", async () => {
+  const muchos = Array.from({ length: 60 }, (_, n) => casoTemporada(n, "Comprador " + n));
+  const grande = { async consultarTemporada() { return paginaTemporada(muchos); } };
+  const pdf = await servirDocumento(req("tipo=temporada-pdf"), servicio, { ...dependencias, temporada: grande });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  const archivo = await PDFDocument.load(await pdf.arrayBuffer());
+  assert.equal(archivo.getTitle(), "Carpeta de temporada");
+  assert.ok(archivo.getPageCount() > 2);
+  const vencida = await servirDocumento(req("tipo=temporada-pdf"), servicio, { ...depsTemporada, sesion: async () => null });
+  assert.equal(vencida.status, 401);
+  for (const q of ["desde=2026-13-xx", "desde=2026-05-01&hasta=2026-01-01", "casoId=caso", "extra=1"]) {
+    assert.equal((await servirDocumento(req("tipo=temporada-pdf&" + q), servicio, depsTemporada)).status, 400, q);
+  }
+});

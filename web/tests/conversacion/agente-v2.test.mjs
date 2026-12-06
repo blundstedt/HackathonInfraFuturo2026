@@ -656,3 +656,18 @@ test("consulta explícita sin ventas responde que no hay pendientes incluso desp
   }
   assert.equal(t.ia.llamadas.planificar.length, 0);
 });
+
+test("«mi carpeta de temporada» resume por voz y entrega el acceso a Mi historial sin usar la IA", async () => {
+  const t = armar({ planes: () => { throw new Error("IA sin disponibilidad"); } });
+  const original = t.svc.ejecutar.bind(t.svc);
+  t.svc.ejecutar = async (actor, cmd) => cmd.tipo === "consultar" && cmd.consulta.tipo === "resumen"
+    ? { ok: true, casos: [], datos: { totalVentas: 3, vendidoConocido: 1200000, pagosInformados: 500000, pagosDocumentados: 200000 } }
+    : original(actor, cmd);
+  const r = await t.hablar("Mi carpeta de temporada");
+  assert.equal(r.estado, "procesado");
+  assert.match(r.voz, /3 ventas/);
+  assert.match(r.texto, /Mi historial/);
+  assert.match(r.texto, /PDF o Excel/);
+  assert.deepEqual(r.acciones.map(a => a.tipo), ["enviar_enlace_panel"]);
+  assert.equal(t.ia.llamadas.planificar.length, 0);
+});

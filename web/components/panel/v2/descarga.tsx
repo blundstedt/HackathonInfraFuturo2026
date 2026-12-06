@@ -10,9 +10,10 @@ const extensiones: Record<string, string> = {
   "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/webm": "webm",
 };
 
-type Destino = { tipo: "pdf" | "csv"; version: number } | { tipo: "evidencia"; evidenciaId: string };
+type Destino = { tipo: "pdf" | "csv"; version: number } | { tipo: "evidencia"; evidenciaId: string }
+  | { tipo: "temporada-pdf" | "temporada-csv"; filtros: Partial<Record<"desde" | "hasta" | "producto" | "comprador", string>> };
 
-export function Descarga({ casoId, destino, children }: { casoId: string; destino: Destino; children: ReactNode }) {
+export function Descarga({ casoId, destino, children }: { casoId?: string; destino: Destino; children: ReactNode }) {
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState("");
   const solicitud = useRef<AbortController | null>(null);
@@ -24,9 +25,10 @@ export function Descarga({ casoId, destino, children }: { casoId: string; destin
     solicitud.current = control;
     setOcupado(true);
     setError("");
-    const query = new URLSearchParams({ casoId, tipo: destino.tipo });
-    if (destino.tipo === "evidencia") query.set("evidenciaId", destino.evidenciaId);
-    else query.set("version", String(destino.version));
+    const temporada = destino.tipo === "temporada-pdf" || destino.tipo === "temporada-csv";
+    const query = new URLSearchParams(temporada ? { tipo: destino.tipo, ...destino.filtros } : { casoId: casoId ?? "", tipo: destino.tipo });
+    if (temporada) { /* los filtros ya van en la consulta */ } else if (destino.tipo === "evidencia") query.set("evidenciaId", destino.evidenciaId);
+    else if ("version" in destino) query.set("version", String(destino.version));
     try {
       const res = await fetch("/api/comercial/documento?" + query, {
         credentials: "same-origin", cache: "no-store", redirect: "error",
@@ -40,7 +42,7 @@ export function Descarga({ casoId, destino, children }: { casoId: string; destin
       if (!res.ok) throw new Error();
       const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
       const ext = Object.hasOwn(extensiones, mime) ? extensiones[mime] : null;
-      if (!ext || (destino.tipo !== "evidencia" && destino.tipo !== ext)) throw new Error();
+      if (!ext || (destino.tipo !== "evidencia" && destino.tipo.replace("temporada-", "") !== ext)) throw new Error();
       const blob = await res.blob();
       if (control.signal.aborted) return;
       if (!blob.size) throw new Error();
@@ -48,7 +50,7 @@ export function Descarga({ casoId, destino, children }: { casoId: string; destin
       try {
         const enlace = document.createElement("a");
         enlace.href = url;
-        enlace.download = destino.tipo === "evidencia" ? "respaldo." + ext : "comprobante-v" + destino.version + "." + ext;
+        enlace.download = destino.tipo === "evidencia" ? "respaldo." + ext : temporada ? "carpeta-temporada." + ext : "comprobante-v" + ("version" in destino ? destino.version : "") + "." + ext;
         enlace.click();
       } finally {
         window.setTimeout(() => URL.revokeObjectURL(url), 30000);

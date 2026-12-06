@@ -6,6 +6,8 @@ import { Icono, type NombreIcono } from "@/components/panel/icono";
 import type { Caso, Comando, Consulta, Dict, Resultado } from "@/lib/comercial/contrato";
 import type { HistorialComprador } from "@/lib/motor/historial";
 import { ejecutar } from "./cliente";
+import { PlanesTemporada } from "./temporada";
+import { Descarga } from "./descarga";
 import { esHistorialComprador } from "./validar";
 
 const preferencia = "acordao-panel-avanzado";
@@ -526,6 +528,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
       <p className={cargando ? "comercial-sutil" : "comercial-oculto"} role="status">{cargando ? "Cargando registros…" : ""}</p>
       {error && <p className="comercial-aviso comercial-error" role="alert">{error}</p>}
       {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} simple={!avanzado} />}
+      {seccion === "Resumen" && puedeCrear && <PlanesTemporada />}
       {seccion === "Resumen" && actual?.comparativo && <Metricas resumen={actual.comparativo} periodo={filtros.mesComparacion} />}
       {seccion === "Resumen" && actual?.pendientes && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
         <h3 id="comercial-pendientes">Lo que falta revisar</h3>
@@ -580,7 +583,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
           </form>
         </details>
 
-        {avanzado && <details className="comercial-ficha comercial-opciones">
+        <details className="comercial-ficha comercial-opciones">
           <summary id="comercial-filtros">Filtrar registros</summary>
           <form onSubmit={aplicarFiltros} aria-labelledby="comercial-filtros">
             <div className="comercial-campos">
@@ -604,7 +607,12 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
               {filtros.estado && <p className="comercial-sutil">El estado se filtra en cada página de registros.</p>}
             </div>
           </form>
-        </details>}
+          <p className="comercial-sutil">Carpeta de temporada con los filtros aplicados: ventas, pagos informados y documentados, compradores, respaldos, costos y diferencias.</p>
+          <div className="comercial-acciones">
+            <Descarga destino={{ tipo: "temporada-pdf", filtros: consultaFiltros(filtros) }}>Descargar carpeta en PDF</Descarga>
+            <Descarga destino={{ tipo: "temporada-csv", filtros: consultaFiltros(filtros) }}>Descargar carpeta en CSV (Excel)</Descarga>
+          </div>
+        </details>
 
       </div>
       {actual && <section className="comercial-ficha" aria-label={seccion === "Resumen" ? "Registro de tratos" : `Registro de ${seccion.toLowerCase()}`}>

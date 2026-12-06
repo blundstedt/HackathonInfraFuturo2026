@@ -197,6 +197,11 @@ test("actualizador ODEPA publica filas válidas, omite ambiguas o incompletas y 
   assert.equal(resultado.referencias[0].precioPromedio, 7_500);
   assert.equal(resultado.referencias[1].precioPromedio, 18_000);
 
+  assert.equal(ejecutar().status, 0);
+  assert.deepEqual(readFileSync(salida), bytesAnteriores);
+  assert.ok(resultado.historico.length >= resultado.referencias.length);
+  assert.equal(new Set(resultado.historico.map(f => JSON.stringify(f))).size, resultado.historico.length);
+
   escribirXlsx(xlsx, "incomplete");
   const incompleto = ejecutar();
   assert.notEqual(incompleto.status, 0);
