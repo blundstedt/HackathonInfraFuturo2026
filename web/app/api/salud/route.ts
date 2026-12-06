@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { respuestaSupabase } from "@/lib/db/supabase";
 import { registrar } from "@/lib/infra";
+import { servicioComercial } from "@/lib/db/comercial/composicion";
 
 export async function GET() {
   await connection();
@@ -20,9 +21,12 @@ export async function GET() {
   const vonage = ["VONAGE_API_KEY", "VONAGE_API_SECRET", "VONAGE_SIGNATURE_SECRET", "VONAGE_WHATSAPP_FROM"].every(presente);
   const ia = presente("VELUM_API_KEY") || presente("GEMINI_API_KEY");
   const sha = process.env.VERCEL_GIT_COMMIT_SHA;
+  const v2 = process.env.COMERCIAL_V2 === "1";
   return Response.json({
     commit: sha && /^[a-f0-9]{40}$/i.test(sha) ? sha : null,
     estadoBase: baseDatos ? "verificada" : "no_disponible",
+    comercialV2: v2 ? (servicioComercial.motorIntegrado ? "motor_integrado" : "falta_motor") : "apagado",
+    proveedoresConfigurados: { vonage, ia },
     vonage,
     supabase,
     ia,
@@ -31,7 +35,7 @@ export async function GET() {
     firecrawl: presente("FIRECRAWL_API_KEY"),
     baseDatos,
   }, {
-    status: baseDatos && vonage && ia ? 200 : 503,
+    status: baseDatos && vonage && ia && (!v2 || servicioComercial.motorIntegrado) ? 200 : 503,
     headers: { "Cache-Control": "no-store" },
   });
 }
