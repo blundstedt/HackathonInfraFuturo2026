@@ -1,0 +1,116 @@
+import { NextRequest, NextResponse } from "next/server";
+import type { SetAllCookies } from "@supabase/ssr";
+import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, opcionesCookieAsesor, tokenCookieAsesor } from "@/lib/auth/asesor";
+import { consultarPanelConToken } from "@/lib/db/consultar-panel";
+
+const privado = { "Cache-Control": "private, no-store" };
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const rutaDetallePanel = /^\/panel\/(agricultores|expedientes)\/([^/]+)$/;
+
+export async function proxy(request: NextRequest) {
+  const { pathname, searchParams } = request.nextUrl;
+  const panel = pathname === "/panel" || pathname.startsWith("/panel/");
+  const apiPanel = pathname.startsWith("/api/panel/");
+  const pagina = (panel && !pathname.endsWith("/datos")) || pathname === "/trato/ver";
+  if (pathname === "/panel/acceso" || pathname.startsWith("/panel/acceso/") ||
+      (pathname.startsWith("/trato/ver") && !searchParams.has("caso")) ||
+      (panel && (process.env.PANEL_MODO ?? "demo") === "demo")) {
+    return NextResponse.next({ headers: privado });
+  }
+
+  const cabeceras = new Headers(privado);
+  const cambiosCookie: Parameters<SetAllCookies>[0] = [];
+  const opciones = opcionesCookieAsesor(request);
+  let token = bearer(request.headers.get("authorization"));
+  const auth = configAuthAsesor();
+  const teniaCookie = auth !== null && request.cookies.getAll().some(({ name }) => esCookieAsesor(name, auth));
+  if (!request.headers.has("authorization") && auth && teniaCookie) {
+    const supabase = clienteAuthAsesor(auth, {
+      getAll: () => request.cookies.getAll(),
+      setAll: (cambios, headers) => {
+        for (const cambio of cambios) {
+          if (cambio.options.maxAge === 0) request.cookies.delete(cambio.name);
+          else request.cookies.set(cambio.name, cambio.value);
+          cambiosCookie.push(cambio);
+        }
+        for (const [name, value] of Object.entries(headers)) cabeceras.set(name, value);
+      },
+    }, opciones.secure);
+    try {
+      // La sesión solo sirve para renovar y transportar el bearer. La API valida la identidad.
+      const { data, error } = await supabase.auth.getSession();
+      if (error && (!error.status || error.status === 429 || error.status >= 500)) return pagina ? htmlError(503) : noDisponible();
+      token = bearer(data.session?.access_token ? `Bearer ${data.session.access_token}` : null);
+    } catch {
+      return pagina ? htmlError(503) : noDisponible();
+    }
+  }
+
+  let respuesta: NextResponse | undefined;
+  const rutaPanel = rutaDetallePanel.exec(pathname);
+  const caso = pathname === "/trato/ver" ? searchParams.get("caso") : null;
+  if (rutaPanel || caso !== null) {
+    const [recurso, id] = rutaPanel ? rutaPanel.slice(1) : ["expedientes", caso!];
+    if (!uuid.test(id)) respuesta = htmlError(404);
+    else {
+      // La API externa valida la credencial si el proyecto solo delega la lectura en ese origen.
+      if (!token && !auth && !request.headers.has("authorization") && process.env.PANEL_API_ORIGIN) {
+        token = await tokenCookieAsesor((nombre) => request.cookies.get(nombre)?.value);
+      }
+      const aviso = teniaCookie || token ? "?aviso=sesion" : "";
+      respuesta = await verificarDetalle(request, recurso + "/" + id, token, aviso);
+    }
+  }
+
+  let autorizacionPreparada = false;
+  if (apiPanel && token && !request.headers.has("authorization")) {
+    request.headers.set("Authorization", `Bearer ${token}`);
+    autorizacionPreparada = true;
+  }
+  if (!respuesta) {
+    respuesta = cambiosCookie.length || autorizacionPreparada
+      ? NextResponse.next({ request: { headers: request.headers } })
+      : NextResponse.next();
+  }
+  for (const [nombre, valor] of cabeceras) respuesta.headers.set(nombre, valor);
+  for (const { name, value, options } of cambiosCookie) respuesta.cookies.set(name, value, { ...options, ...opciones });
+  return respuesta;
+}
+
+function bearer(autorizacion: string | null) {
+  return autorizacion?.match(/^Bearer ([\w.-]+)$/i)?.[1] ?? null;
+}
+
+async function verificarDetalle(request: NextRequest, recurso: string, token: string | null, aviso: string) {
+  const alLogin = () => NextResponse.redirect(new URL("/panel/acceso" + aviso, request.url));
+  if (!token || token === process.env.PANEL_API_TOKEN) return alLogin();
+  try {
+    const datos = await consultarPanelConToken(token, recurso, 0, 1);
+    await datos.body?.cancel();
+    if (datos.status === 401) return alLogin();
+    if (datos.status === 403 || datos.status === 404) return htmlError(404);
+    if (!datos.ok) return htmlError(503);
+  } catch {
+    return htmlError(503);
+  }
+}
+
+function htmlError(status: 404 | 503) {
+  const titulo = status === 404 ? "Expediente no encontrado" : "No se pudo cargar el panel";
+  const destino = status === 404 ? "/panel/agricultores" : "";
+  const enlace = status === 404 ? "Ver agricultores" : "Reintentar";
+  return new NextResponse(
+    `<!doctype html><html lang="es-CL"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>${titulo} · Acordao AI</title><main><h1>${titulo}</h1><p><a href="${destino}">${enlace}</a></p></main></html>`,
+    { status, headers: { ...privado, "Content-Type": "text/html; charset=utf-8" } },
+  );
+}
+
+function noDisponible() {
+  return NextResponse.json({ error: "No pudimos verificar la sesión. Intenta de nuevo." }, {
+    status: 503, headers: privado,
+  });
+}
+
+export const config = {
+  matcher: ["/panel/:path*", "/api/panel/:path*", "/trato/ver/:path*"],
+};

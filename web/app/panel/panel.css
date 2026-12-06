@@ -478,3 +478,34 @@
   .panel-hallazgo > svg { display: none; }
   .panel-condiciones > div, .panel-comparacion > div { padding-inline: 0.55rem; }
 }
+
+.panel-topbar-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem 0.7rem;
+}
+
+.panel-acceso-formulario {
+  display: grid;
+  gap: 1rem;
+  max-width: 28rem;
+  padding: clamp(1rem, 3vw, 1.6rem);
+}
+
+.panel-acceso-formulario label { display: grid; gap: 0.35rem; font-weight: 680; }
+
+.panel-acceso-formulario input {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid #aebcae;
+  border-radius: 0.45rem;
+  background: var(--panel-papel);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.panel-acceso-aviso { color: #8a3320; }
