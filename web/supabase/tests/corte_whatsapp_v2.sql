@@ -19,8 +19,12 @@ begin
     values(anterior,telefono_anterior,now());
   if public.comercial_corte_panel(anterior) is distinct from 'legacy'
     or public.comercial_wa_elegibilidad(telefono_anterior)->>'estado' is distinct from 'v1'
-    or public.comercial_wa_activar(telefono_anterior,true)->>'estado' is distinct from 'v1'
-  then raise exception 'Un titular V1 cambió sin importar'; end if;
+    or public.comercial_wa_activar(telefono_anterior,false)->>'estado' is distinct from 'v1'
+  then raise exception 'Cambió de canal antes de aceptar'; end if;
+  estado := public.comercial_wa_activar(telefono_anterior,true);
+  if estado->>'estado' is distinct from 'v2' or (estado->>'sujeto')::uuid is distinct from anterior
+    or public.comercial_corte_panel(anterior) is distinct from 'v2'
+  then raise exception 'El titular anterior no pasó a V2 al aceptar'; end if;
 
   if public.comercial_wa_elegibilidad(telefono_nuevo)->>'nuevo' is distinct from 'true'
     or public.comercial_wa_activar(telefono_nuevo,false)->>'estado' is distinct from 'v1'
@@ -29,9 +33,14 @@ begin
   end if;
   insert into public.bot_conversaciones(telefono,estado)
     values(ltrim(telefono_borrador,'+'),'{"estado":"esperando_trato","ofertas":[{"id":"pendiente"}]}');
-  if public.comercial_wa_activar(telefono_borrador,true)->>'estado' is distinct from 'v1'
+  if public.comercial_wa_activar(telefono_borrador,false)->>'estado' is distinct from 'v1'
     or exists(select 1 from public.agricultores where telefono=telefono_borrador) then
     raise exception 'El alta ignoró un borrador V1 existente';
+  end if;
+
+  estado := public.comercial_wa_activar(telefono_borrador,true);
+  if estado->>'estado' is distinct from 'v2' or exists(select 1 from public.bot_conversaciones where telefono=ltrim(telefono_borrador,'+')) then
+    raise exception 'El alta con permiso conservó el borrador anterior';
   end if;
 
   estado := public.comercial_wa_activar(ltrim(telefono_nuevo,'+'),true);
@@ -61,7 +70,9 @@ begin
   if public.comercial_wa_elegibilidad(telefono_nuevo)->>'motivo' is distinct from 'sin_consentimiento'
     or public.comercial_corte_panel(nuevo) is not null
     or public.canal_v2_resolver(telefono_nuevo) is not null then raise exception 'El retiro permitió acceso'; end if;
-  estado := public.comercial_wa_activar(telefono_nuevo,false);
+  if public.comercial_wa_activar(telefono_nuevo,false)->>'motivo' is distinct from 'sin_consentimiento'
+    then raise exception 'Se renovó el permiso sin aceptación'; end if;
+  estado := public.comercial_wa_activar(telefono_nuevo,true);
   if estado->>'estado' is distinct from 'v2' or (estado->>'sujeto')::uuid is distinct from nuevo then
     raise exception 'El consentimiento renovado creó otra identidad';
   end if;

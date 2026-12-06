@@ -49,6 +49,14 @@ export async function despacharSalidasVonage(
   for (let i = 0; i < cupo; i++) {
     const salida = await canal.reservarSalida(actor, eventoId);
     if (!salida) return;
+    // La cola de 0022 genera este aviso al agotar los reintentos. Queda para revisión
+    // operativa, sin entregar una plantilla (tampoco su copia de voz) a la persona.
+    const contenido = salida.contenido;
+    if (contenido && typeof contenido === "object" && !Array.isArray(contenido)
+        && contenido.texto === "No pude terminar este mensaje. Pregúntame qué quedó anotado antes de repetirlo.") {
+      await canal.resultadoSalida(actor, salida, "revisar");
+      return;
+    }
     const iniciar = () => salida.durable ? canal.iniciarEnvio(actor, salida) : Promise.resolve(true);
     const r = await enviar(salida.telefono, salida.contenido, salida.id, iniciar, salida.intentos ?? 0).catch(() => ({ estado: "revisar" } as const));
     if (r.estado !== "aceptado") {

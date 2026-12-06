@@ -17,7 +17,7 @@ import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, validarRedaccion, validar
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, diaMes, esCarpetaTemporada, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, diaMes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -107,25 +107,14 @@ interface Ctx {
 }
 
 class Fin extends Error {}
-const TOPE_SINTESIS_MS = 5000;
-// La IA redacta la respuesta con los hechos del motor. Si su texto no conserva exactamente las cifras, queda la
-// plantilla (con su frase de contexto arriba, si sirve).
-async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<string | { completa: string }> {
-  const sintetizar = ctx.deps.ia.sintetizar;
-  const fallo = /no pude|no guard[eé]|no anot[eé]|no entend|me lo repites|repites|vuelve a intentar|conserv[eé] d|dime «seguir»|sin interpretar|error/i;
-  if (typeof sintetizar !== "function" || !hechos.trim() || fallo.test(hechos) || ctx.signal.aborted || ctx.limite - Date.now() < TOPE_SINTESIS_MS + 5000) return "";
-  const corte = new AbortController();
-  const reloj = setTimeout(() => corte.abort(), TOPE_SINTESIS_MS);
-  try {
-    const crudo = await Promise.race([
-      sintetizar.call(ctx.deps.ia, { texto, hechos, contexto: {} }, AbortSignal.any([ctx.signal, corte.signal])),
-      new Promise<never>((_, rechazar) => corte.signal.addEventListener("abort", () => rechazar(new Error("tiempo")), { once: true })),
-    ]);
-    const completa = validarRedaccion(crudo, hechos);
-    if (completa) return { completa };
-    const frase = validarSintesis(crudo, hechos);
-    return frase && !/https?:|[\r\n]/.test(frase) ? frase : "";
-  } catch { return ""; } finally { clearTimeout(reloj); }
+// Una redacción inválida deja el turno disponible para otro intento.
+async function redactar(ctx: Ctx, mensaje: string, hechos: string): Promise<string> {
+  const crudo = await leerAntesDelLimite(ctx, () => ctx.deps.ia.sintetizar({
+    texto: mensaje.replace(/https?:\/\/\S+/gi, "[enlace]"), hechos, contexto: {},
+  }, ctx.signal));
+  const validada = validarRedaccion(crudo, hechos);
+  if (!validada) throw new Fin("redacción pendiente");
+  return validada;
 }
 const llamadasAgotadas = () => new Fin("sin presupuesto");
 
@@ -353,7 +342,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
         const frases = [];
         if (typeof r.datos.saldoConocido === "number" && r.datos.saldoConocido > 0) {
           frases.push(`Según tus registros, quedan ${clp(r.datos.saldoConocido)} por cobrar${r.cursor ? " en los tratos que revisé" : ""}.`);
-          if (typeof r.datos.saldosEstimados === "number" && r.datos.saldosEstimados > 0) frases.push("Incluye ventas que aún no se liquidan.");
+          if (typeof r.datos.saldosEstimados === "number" && r.datos.saldosEstimados > 0) frases.push("Es un saldo estimado porque incluye ventas que aún no se liquidan.");
         }
         if (proximo) frases.push(`Tienes un recordatorio para ${etiquetaCaso(proximo)} el ${diaMes(proximo.recordatorio!.fecha)}.`);
         if (abiertos[0]) frases.push(`En ${etiquetaCaso(abiertos[0])} queda una diferencia por aclarar.`);
@@ -644,8 +633,7 @@ export async function procesarTurnoV2(entrada: EntradaV2, actor: Actor, servicio
     respuestas = await cuerpo(ctx);
   } catch {
     estado = "error"; // sin detalles internos ni secretos en el texto; el reintento es idempotente
-    const t = "Se me complicó este mensaje y no sé si alcancé a guardar algo. Revisa tus tratos o reenvíamelo en un momento.";
-    respuestas = [{ tipo: "texto", texto: t }];
+    respuestas = [];
     ctx.acciones.length = 0;
   } finally { clearTimeout(temporizador); }
   if (ctx.revocacionConfirmada) return { estado, respuestas, acciones: [], revocacionConfirmada: true };
@@ -672,7 +660,8 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   mem.contexto = { ...mem.contexto };
   ctx.memoriaActiva = mem;
   let dicho = "";
-  const fin = async (texto: string, botones?: string[]) => {
+  const entregar = async (texto: string, botones?: string[]) => {
+    delete mem.contexto.redaccionPendiente;
     delete mem.contexto.audioTranscrito;
     // Últimos intercambios para que el planificador hile lo que la persona agrega en mensajes sueltos.
     if (dicho && mem.contexto.consentimiento !== false) {
@@ -684,16 +673,35 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     else await guardarMemoria(ctx, mem);
     return respuestaDe(texto, mem, botones);
   };
+  const pendiente = dict(mem.contexto.redaccionPendiente);
+  if (pendiente.evento === entrada.eventoId && typeof pendiente.hechos === "string" && typeof pendiente.mensaje === "string") {
+    dicho = pendiente.mensaje;
+    ctx.acciones = (pendiente.acciones ?? []) as AccionTransporte[];
+    ctx.respuestaMixta = ctx.acciones.length > 0;
+    const redaccion = await redactar(ctx, dicho, pendiente.hechos);
+    const cierre = typeof pendiente.cierre === "string" ? pendiente.cierre : "";
+    return entregar(redaccion + cierre, cierre ? ["Sí", "No"] : undefined);
+  }
+  const fin = async (hechos: string, botones?: string[], cierre = "") => {
+    if (botones?.length) return entregar(hechos, botones);
+    // El proveedor puede fallar después de guardar una oferta. El reintento sólo redacta.
+    const mensaje = dicho.replace(/https?:\/\/\S+/gi, "[enlace]");
+    hechos = hechos.replace(/https?:\/\/\S+/gi, "[enlace]");
+    mem.contexto.redaccionPendiente = { evento: entrada.eventoId, mensaje, hechos, acciones: ctx.acciones, cierre };
+    await guardarMemoria(ctx, mem);
+    ctx.respuestaMixta = ctx.acciones.length > 0;
+    return entregar(await redactar(ctx, mensaje, hechos) + cierre, cierre ? ["Sí", "No"] : undefined);
+  };
   const textoMem = (t: string) => { mem.contexto.ultimoResultado = { casoId: mem.focoCasoId ?? null, resumen: t.slice(0, 200) }; };
 
   // 1) Consentimiento: sin él no se transcribe, no se lee la foto ni se llama a la IA.
   if (!deps.consentimientoVerificado && mem.contexto.consentimiento !== true) {
     const clase = clasificarConfirmacion(entrada.texto ?? entrada.boton ?? "");
     const pedido = mem.contexto.consentimientoPedido === true && !entrada.audio && !entrada.imagen;
-    if (pedido && clase === "si") { mem.contexto.consentimiento = true; return fin(BIENVENIDA_V2); }
-    if (pedido && clase === "no") { mem.contexto.consentimiento = false; return fin("Entiendo, no guardo nada. Si cambias de idea, escríbeme «acepto»."); }
+    if (pedido && clase === "si") { mem.contexto.consentimiento = true; return entregar(BIENVENIDA_V2); }
+    if (pedido && clase === "no") { mem.contexto.consentimiento = false; return entregar("Entiendo, no guardo nada. Si cambias de idea, escríbeme «acepto»."); }
     mem.contexto.consentimientoPedido = true;
-    return fin(entrada.audio || entrada.imagen ? `${AVISO_CONSENTIMIENTO} Cuando aceptes, mándame de nuevo ${entrada.audio ? "el audio" : "la foto"}.` : AVISO_CONSENTIMIENTO, ["Sí, acepto", "No"]);
+    return entregar(entrada.audio || entrada.imagen ? `${AVISO_CONSENTIMIENTO} Cuando aceptes, mándame de nuevo ${entrada.audio ? "el audio" : "la foto"}.` : AVISO_CONSENTIMIENTO, ["Sí, acepto", "No"]);
   }
 
   if (entrada.archivoNoCompatible) {
@@ -737,18 +745,18 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const revocacionPedida = typeof mem.contexto.revocarPendiente === "number" && mem.contexto.revocarPendiente > (deps.ahora?.() ?? new Date()).getTime();
   delete mem.contexto.revocarPendiente;
   const claseRevocar = revocacionPedida ? clasificarConfirmacion(texto) : null;
-  if (claseRevocar === "no") return fin("Perfecto, sigo con tu permiso como hasta ahora.");
+  if (claseRevocar === "no") return entregar("Perfecto, sigo con tu permiso como hasta ahora.");
   if (claseRevocar !== "si" && pideRevocar(texto)) return fin(pedirRevocacion(mem, deps), ["Sí", "No"]);
   if (claseRevocar === "si") {
     if (deps.consentimientoVerificado) {
       ctx.signal.throwIfAborted();
-      if (!deps.revocar || !await deps.revocar()) return fin("No pude retirar el permiso. Inténtalo de nuevo.");
+      if (!deps.revocar || !await deps.revocar()) return entregar("No pude retirar el permiso. Inténtalo de nuevo.");
       ctx.revocacionConfirmada = true;
       return [{ tipo: "texto", texto: "Retiré tu permiso y desactivé los recordatorios pendientes. Tus tratos anteriores siguen guardados." }];
     }
     mem.contexto = { consentimiento: false };
     mem.pendientes = [];
-    return fin("Dejé de usar tus datos en esta conversación. Tus tratos anteriores siguen guardados.");
+    return entregar("Dejé de usar tus datos en esta conversación. Tus tratos anteriores siguen guardados.");
   }
   if (!mem.pendientes.length && pideApagarRecordatorios(texto) && texto.split(/\s+/).length <= 7 && !/\by\b/i.test(texto)) {
     const p = await apagarRecordatorio(ctx, mem);
@@ -797,7 +805,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       delete mem.contexto.borradorConfirmacion;
       delete mem.contexto.fotoAdjunta;
       delete mem.contexto.liquidacionPendiente;
-      return fin((adicional ? "Cancelé los dos pagos pendientes." : "Está bien, cancelé ese cambio.") + (mem.contexto.lotes ? " Si quieres revisar las otras solicitudes, dime seguir." : ""));
+      return entregar((adicional ? "Cancelé los dos pagos pendientes." : "Está bien, cancelé ese cambio.") + (mem.contexto.lotes ? " Si quieres revisar las otras solicitudes, dime seguir." : ""));
     }
     if (adicional && vencida && (clase === "si" || continuar)) {
       // Separarlos evita autorizar una versión nueva bajo el resumen anterior.
@@ -829,7 +837,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       aviso = hecha.texto + " ";
       if (compuesta) texto = compuesta[1];
       else if (!hecha.confirma && !mem.pendientes.length && mem.contexto.lotes && hecha.texto.startsWith("Listo")) continuar = true;
-      else return fin(hecha.texto, hecha.confirma ? ["Sí", "No"] : undefined);
+      else return entregar(hecha.texto, hecha.confirma ? ["Sí", "No"] : undefined);
     } else if (clase === "duda" || clase === "ambiguo" || continuar) {
       return fin(`Sin apuro, no guardé nada. ${resumen} ¿Me confirmas con un sí o un no?`, ["Sí", "No"]);
     } else recordar = `Sigue pendiente tu respuesta: ${resumen} ¿Lo confirmo? Responde sí o no.`; // va al final, una vez
@@ -848,7 +856,10 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   if (deps.temporada && !mem.pendientes.length && !entrada.imagen && texto) {
     const respuesta = await atenderTemporadaChat(texto, mem, candidatos, actor, deps.temporada, entrada.eventoId,
       deps.origenCompartir, (deps.ahora?.() ?? new Date()).getTime(), ctx.signal);
-    if (respuesta) return fin(aviso + respuesta); // El enlace compartido nunca entra al contexto del modelo.
+    if (respuesta) {
+      if (["si","no"].includes(clasificarConfirmacion(texto)) || /^(si (guardar plan|compartir)|cancelar|no (guardar|compartir))$/.test(normalizar(texto))) return entregar(aviso + respuesta);
+      return fin(aviso + respuesta);
+    }
   }
 
   // 6) Foto, o respuesta a «¿de qué trato es esa foto?».
@@ -953,16 +964,9 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   if (!lote) {
     if (continuar) return fin(aviso || "Estás al día con las solicitudes de este chat.");
     if (!texto) return fin("No te alcancé a entender. ¿Me lo cuentas de nuevo?");
-    const saludo = /^(hola|buenos dias|buenas tardes|buenas noches|como voy|como van mis ventas)$/.test(normalizar(texto));
-    // Atajos deterministas (respaldo de la IA): pasan por el mismo paso que elegiría el planificador.
-    if (esCarpetaTemporada(texto)) plan.pasos = [{ herramienta: "carpeta_temporada", args: {} }];
-    else if (esConsultaPendientes(texto) || (saludo && candidatos.length && !mem.contexto.saludoReciente)) {
-      plan.pasos = [{ herramienta: "pendientes", args: {} }];
-      mem.contexto.saludoReciente = true;
-    } else {
-      if (!saludo) delete mem.contexto.saludoReciente;
-      plan = validarPlan(await leerAntesDelLimite(ctx, () => deps.ia.planificar({ texto, hoy: ctx.hoy, contexto: contextoPlan(mem, candidatos) }, ctx.signal)));
-    }
+    plan = validarPlan(await leerAntesDelLimite(ctx, () => deps.ia.planificar({
+      texto, hoy: ctx.hoy, contexto: contextoPlan(mem, candidatos),
+    }, ctx.signal)));
     const hipotesis = plan.hipotesis || esHipotesis(texto);
     const pasos = plan.pasos.filter(p => !(hipotesis && muta(p.herramienta)));
     // Un pedido nuevo para guardar algo reemplaza la confirmación que quedó sin responder (no se guardó nada):
@@ -1059,13 +1063,15 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const prueba = hipotesis && piezas.length ? "Es solo una prueba, no guardé nada.\n" : "";
   if (pregunta && !piezas.some((p) => p.confirma || p.pregunta)) cuerpoTxt += `${cuerpoTxt ? "\n" : ""}${pregunta}`;
   ctx.respuestaMixta = ctx.respuestaMixta || Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
-  // La IA redacta con las cifras del motor (validarRedaccion exige las mismas, ni una más ni una menos); si no, plantilla.
-  const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta || respuestaIA ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
-  if (typeof contexto === "object") cuerpoTxt = contexto.completa;
-  else if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
   cuerpoTxt = prueba + cuerpoTxt;
   textoMem(cuerpoTxt);
   const confirma = piezas.some((p) => p.confirma);
   if (recordar && !confirma) cuerpoTxt += "\n" + recordar;
-  return fin(aviso + cuerpoTxt, confirma || recordar ? ["Sí", "No"] : undefined);
+  if (respuestaIA && !aviso && !recordar && !prueba) return entregar(cuerpoTxt);
+  if (confirma || recordar) {
+    const cierre = [ ...piezas.filter(p => p.confirma).map(p => p.texto), ...(recordar && !confirma ? [recordar] : []) ].join("\n");
+    const hechos = [aviso.trim(), prueba.trim(), ...piezas.filter(p => !p.confirma).map(p => p.texto)].filter(Boolean).join("\n");
+    return hechos ? fin(hechos, undefined, "\n" + cierre) : entregar(cierre, ["Sí", "No"]);
+  }
+  return fin(aviso + cuerpoTxt);
 }

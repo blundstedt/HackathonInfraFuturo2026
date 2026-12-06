@@ -31,7 +31,8 @@ begin
 
   if not public.comercial_wa_retirar(alias) then raise exception 'No retiró con formato alternativo'; end if;
   if public.comercial_actor_panel(sesion) is not null or public.comercial_corte_panel(persona) is not null
-    or public.comercial_wa_elegibilidad(numero) is distinct from '{"estado":"pausado","motivo":"sin_consentimiento","legacy":true}'::jsonb
+    or public.comercial_wa_activar(numero,false) is distinct from '{"estado":"v1","nuevo":true}'::jsonb
+    or public.canal_v2_resolver(numero) is not null
     or public.privacidad_v1_leer(numero)->>'retirada' is distinct from 'true'
     or public.privacidad_v1_leer(alias)->>'retirada' is distinct from 'true'
     or public.privacidad_v1_leer(numero)->>'estado' is not null

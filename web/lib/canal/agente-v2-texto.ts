@@ -144,11 +144,30 @@ export function leerOfertasMotor(datos: Dict): FilaMotor[] {
   });
 }
 
-const NOMBRE_FALTANTE: Record<string, string> = { liquidacion: "la liquidación", rechazo: "el rechazo", precio: "el precio", flete: "el flete", cantidad: "la cantidad", acuerdo: "el acuerdo", entrega: "la entrega", pago: "el pago" };
+const NOMBRE_FALTANTE: Record<string, string> = { liquidacion: "la liquidación", rechazo: "el rechazo", precio: "el precio", flete: "el flete", cantidad: "la cantidad", acuerdo: "el acuerdo", entrega: "la entrega", pago: "el pago", "kilos que paga el comprador": "si paga todos los kilos", "flete en pesos": "cuánto cuesta el flete", "confirmar todos los cargos": "si hay otros cobros" };
 // El motor real entrega frases completas («Falta una liquidación…»); el resto son claves cortas.
 const esFrase = (x: string) => /\s/.test(x) && /\.$/.test(x);
-const faltanteTxt = (f: string[]) => {
+const faltanteTxt = (f: string[], caso: Caso | undefined) => {
   if (!f.length) return "";
+  // El motor antepone el id de la oferta a cada condición pendiente al comparar.
+  const porOferta = new Map<string, string[]>();
+  const generales: string[] = [];
+  for (const dato of f) {
+    const separador = dato.indexOf(": ");
+    if (separador < 0) {
+      generales.push(dato);
+      continue;
+    }
+    const comprador = nombreOferta(caso, dato.slice(0, separador));
+    const campo = dato.slice(separador + 2);
+    const pendientes = porOferta.get(comprador) ?? [];
+    pendientes.push(NOMBRE_FALTANTE[campo] ?? campo);
+    porOferta.set(comprador, pendientes);
+  }
+  if (porOferta.size) {
+    const condiciones = [...porOferta].map(([nombre, campos]) => `con ${nombre} ${lista([...new Set(campos)])}`);
+    return ["falta confirmar " + condiciones.join("; "), ...generales].join(". ");
+  }
   const cortos = f.filter((x) => !esFrase(x));
   if (cortos.length) return `me falta saber ${lista(cortos.slice(0, 3).map((x) => NOMBRE_FALTANTE[x] ?? x.replace(/_/g, " ")))}`;
   return f.slice(0, 2).map((x) => x.charAt(0).toLowerCase() + x.slice(1, -1)).join("; ");
@@ -183,7 +202,7 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
 
     if (!l.length) l.push("Todavía no tengo cifras para armar el saldo.");
     if (esNumero(datos.saldoPrevistoAcuerdo) && !esNumero(datos.deudaInformada)) l.push("Ojo: es una estimación; el monto final sale de la liquidación del comprador.");
-    else if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
+    else if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes, caso) || "faltan datos"}.`);
   } else if (tipo === "precio_minimo") {
     if (esNumero(datos.precioMinimo)) {
       const objetivo = typeof datos.alternativaId === "string" ? `Para igualar la oferta de ${nombreOferta(caso, datos.alternativaId)}`
@@ -209,7 +228,7 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
     } else l.push("Todavía no tengo cifras para comparar.");
   }
   if ((m.estado === "provisional" || m.estado === "faltan_datos") && tipo !== "saldo") { // el saldo ya trae su «Ojo»
-    const motivo = faltanteTxt(m.faltantes) || (hipotesis ? "usa los supuestos de esta prueba" : "hay datos pendientes de confirmar");
+    const motivo = faltanteTxt(m.faltantes, caso) || (hipotesis ? "usa los supuestos de esta prueba" : "hay datos pendientes de confirmar");
     l.push(`Es un cálculo provisional: ${motivo}.`);
   }
   for (const a of m.advertencias.slice(0, 2)) l.push(`Ojo: ${a.replace(/[\r\n]+/g, " ").slice(0, 160)}`);
