@@ -49,11 +49,11 @@ export function TratoPrivado() {
     };
   }, []);
 
-  async function guardarPDF(acceso: AccesoTrato) {
+  async function guardarPDF(acceso: AccesoTrato, tipo: "comprobante" | "reclamo") {
     descargar(true);
     try {
       const query = acceso.tipo === "sesion" ? "?caso=" + acceso.caso : "";
-      const respuesta = await fetch("/trato/ver/reclamo" + query, opciones(acceso));
+      const respuesta = await fetch("/trato/ver/" + tipo + query, opciones(acceso));
       if (!respuesta.ok) {
         mostrar({ estado: [401, 403, 404].includes(respuesta.status) ? "denegado" : "error" });
         return;
@@ -61,7 +61,7 @@ export function TratoPrivado() {
       const url = URL.createObjectURL(await respuesta.blob());
       const enlace = document.createElement("a");
       enlace.href = url;
-      enlace.download = "reclamo-del-trato.pdf";
+      enlace.download = tipo + "-del-trato.pdf";
       enlace.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { mostrar({ estado: "error" }); }
@@ -69,7 +69,8 @@ export function TratoPrivado() {
   }
 
   if (vista.estado === "visible") return <HojaTrato trato={vista.trato} etiqueta="Trato guardado" ruta={vista.ruta}
-    descarga={<button type="button" className={s.boton} disabled={descargando} onClick={() => guardarPDF(vista.acceso)}>
+    descargaComprobante={<button type="button" className={s.boton} disabled={descargando} onClick={() => guardarPDF(vista.acceso, "comprobante")}>Descargar comprobante en PDF</button>}
+    descarga={<button type="button" className={s.boton} disabled={descargando} onClick={() => guardarPDF(vista.acceso, "reclamo")}>
       {descargando ? "Preparando PDF…" : "Descargar reclamo en PDF"}</button>} />;
   return <main className={s.hoja} aria-live="polite"><header className={s.cabeza}>Acordao AI</header>
     {vista.estado === "cargando" ? <p>Abriendo el comprobante…</p> : vista.estado === "denegado"
