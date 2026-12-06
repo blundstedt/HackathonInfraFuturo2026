@@ -1,5 +1,6 @@
 import { connection } from "next/server";
-import { respuestaSupabase, rpc } from "@/lib/db/supabase";
+import { respuestaSupabase } from "@/lib/db/supabase";
+import { retiroWhatsAppLegadoDisponible } from "@/lib/db/comercial/elegibilidad";
 import { registrar } from "@/lib/infra";
 import { servicioComercial } from "@/lib/db/comercial/composicion";
 
@@ -25,8 +26,7 @@ export async function GET() {
   let esquemaV2 = false;
   if (v2 && baseDatos) {
     try {
-      // Un sujeto nulo no corresponde a un titular. La RPC es de solo lectura.
-      esquemaV2 = await rpc("comercial_corte_panel", { p_sujeto: null }) === null;
+      esquemaV2 = await retiroWhatsAppLegadoDisponible();
     } catch {
       registrar("salud", "El esquema comercial no está disponible");
     }
