@@ -35,6 +35,7 @@ export function esConsultaPendientes(texto: string): boolean {
     .replace(/ (?:hoy|por favor|gracias)$/, "");
   return /^(?:(?:que|que cosas) (?:tengo|me queda[n]?) pendientes?|(?:tengo|hay) (?:algo |algun pago )?pendiente[s]?|(?:cuales|que) (?:son )?mis pendientes|(?:dime |muestrame |revisa )?(?:mis )?pendientes|que me falta (?:por )?cobrar|que tengo por cobrar)$/.test(consulta);
 }
+export const esCarpetaTemporada = (t: string) => /^(?:(?:hola|buenos dias|buenas tardes|buenas noches|acordao|por favor) )*(?:(?:dame|muestrame|mandame|enviame|abre|quiero|necesito|ver|revisa) )?(?:mi |la |el )?(?:carpeta|resumen|historial) de (?:la )?temporada(?: por favor| gracias)?$/.test(normalizar(t));
 export const pideRevocar = (t: string) => /(revoco|revocar|retiro (mi )?(consentimiento|permiso|autorizacion)|ya no quiero que (guarden|usen|registren|ocupen)|no quiero que (guarden|usen) mis datos|dejen de (guardar|usar|ocupar) mis datos|quiero que dejen de guardar)/.test(normalizar(t));
 export const pideApagarRecordatorios = (t: string) => /((no|sin) (me )?(mandes?|envies?|avises?|escribas?) (mas )?recordatorios?|(desactiva|desactivar|apaga|apagar|saca|sacar|quita|quitar) (los )?recordatorios?)/.test(normalizar(t));
 export const preferenciaVoz = (t: string): "texto" | "voz" | null => {

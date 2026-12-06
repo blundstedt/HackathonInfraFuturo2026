@@ -18,9 +18,9 @@ export function evidenciasAcuerdo(caso: Caso, acuerdo: Acuerdo): Evidencia[] {
   return caso.evidencias.filter(evidencia => ids.has(evidencia.id));
 }
 
-const alcance = "Registro de las condiciones declaradas. No reemplaza una factura, un contrato certificado ni un comprobante de pago.";
-const formato = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 8 });
-const enPeso = (valor: number) => "$" + formato.format(valor);
+export const alcance = "Registro de las condiciones declaradas. No reemplaza una factura, un contrato certificado ni un comprobante de pago.";
+export const formato = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 8 });
+export const enPeso = (valor: number) => "$" + formato.format(valor);
 
 function filasTrato(caso: Caso, acuerdo: Acuerdo): Fila[] {
   const { oferta } = acuerdo;
@@ -59,7 +59,7 @@ function filasTrato(caso: Caso, acuerdo: Acuerdo): Fila[] {
   return filas;
 }
 
-function celda(valor: Valor): string {
+export function celda(valor: Valor): string {
   if (typeof valor === "number") return String(valor);
   const contenido = String(valor ?? "");
   const neutra = /^[\s\p{Cf}]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(contenido) ? "'" + contenido : contenido;
@@ -75,9 +75,9 @@ export function csvComercial(caso: Caso, acuerdos: Acuerdo[]) {
     Array.from({ length: 5 }, (_, indice) => celda(fila[indice])).join(",")).join("\r\n") + "\r\n";
 }
 
-export async function pdfComercial(caso: Caso, acuerdo: Acuerdo) {
+export async function nuevoPdf(titulo: string) {
   const doc = await PDFDocument.create();
-  doc.setTitle("Comprobante del trato");
+  doc.setTitle(titulo);
   doc.setLanguage("es-CL");
   const normal = await doc.embedFont("Helvetica");
   const negrita = await doc.embedFont("Helvetica-Bold");
@@ -116,23 +116,34 @@ export async function pdfComercial(caso: Caso, acuerdo: Acuerdo) {
     y -= 5;
   }
 
+  function seccion(titulo: string) {
+    if (y < 100) { pagina = nuevaPagina(); y = 782; }
+    y -= 12;
+    parrafo(titulo, 15, negrita);
+  }
+  async function guardar() {
+    paginas.forEach((pagina, indice) => pagina.drawText((indice + 1) + " / " + paginas.length, { x: 510, y: 33, size: 10, font: normal }));
+    return doc.save();
+  }
+  return { parrafo, seccion, guardar, negrita };
+}
+
+export async function pdfComercial(caso: Caso, acuerdo: Acuerdo) {
+  const { parrafo, seccion, guardar, negrita } = await nuevoPdf("Comprobante del trato");
   parrafo("Acordao", 13, negrita);
   parrafo("Comprobante del trato", 24, negrita);
   parrafo(alcance, 11);
   let seccionAnterior = "";
-  for (const [seccion, campo, valor, certeza] of filasTrato(caso, acuerdo)) {
+  for (const [nombreSeccion, campo, valor, certeza] of filasTrato(caso, acuerdo)) {
     if (valor === undefined) continue;
-    if (seccion !== seccionAnterior) {
-      if (y < 100) { pagina = nuevaPagina(); y = 782; }
-      y -= 12;
-      parrafo(seccion, 15, negrita);
-      seccionAnterior = seccion;
+    if (nombreSeccion !== seccionAnterior) {
+      seccion(nombreSeccion);
+      seccionAnterior = nombreSeccion;
     }
     const presentado = campo === "Fracción de rechazo" && typeof valor === "number" ? formato.format(valor * 100) + " %"
       : typeof valor === "number" ? campo.endsWith("en CLP") ? enPeso(valor) : formato.format(valor)
         : typeof valor === "boolean" ? valor ? "Sí" : "No" : valor;
     parrafo((campo === "Fracción de rechazo" ? "Rechazo" : campo) + " · " + presentado + (certeza ? " (" + certeza + ")" : ""));
   }
-  paginas.forEach((pagina, indice) => pagina.drawText((indice + 1) + " / " + paginas.length, { x: 510, y: 33, size: 10, font: normal }));
-  return doc.save();
+  return guardar();
 }

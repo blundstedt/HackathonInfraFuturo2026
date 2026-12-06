@@ -16,7 +16,7 @@ import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan,
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esCarpetaTemporada, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -839,6 +839,14 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     const p = await turnoFoto(ctx, mem, candidatos);
     textoMem(p.texto);
     return fin(aviso + p.texto, p.confirma ? ["Sí", "No"] : undefined);
+  }
+
+  // Carpeta de temporada: resumen hablado más el acceso habitual a Mi historial (enlace de un uso, sesión de 24 h).
+  if (esCarpetaTemporada(texto)) {
+    const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "resumen" } });
+    if (!r.ok) return fin(falla(r));
+    ctx.acciones.push({ tipo: "enviar_enlace_panel" });
+    return fin(`Tu carpeta de temporada. ${plantillaAgregados(dict(r.datos), r.casos?.length ?? 0)} Te preparé el enlace a Mi historial: ahí filtras por fechas, producto y comprador y la descargas en PDF o Excel; te llega por este chat en un momento.`);
   }
 
   // 7) Comandos de acceso del V1 (solo frases cortas y exactas; «¿cuánto vendí este mes?» va al planificador).

@@ -2,6 +2,7 @@ import type { ServicioComercial } from "../../../../lib/comercial/contrato.ts";
 import { cuotaComercial, denegar, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
 import { leerOriginalComercial } from "../../../../lib/db/comercial/originales.ts";
 import { csvComercial, evidenciasAcuerdo, pdfComercial } from "./formatos.ts";
+import { csvTemporada, filtrosDesdeQuery, leerTemporada, pdfTemporada } from "./temporada.ts";
 
 const idValido = (id: string | null): id is string => !!id && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
 const archivo = (cuerpo: BodyInit, mime: string, nombre: string) => new Response(cuerpo, {
@@ -32,6 +33,19 @@ export async function servirDocumento(
     if (!await cuota(acceso.actor, "lectura")) return denegar(429, "rate_limited", "Espera antes de volver a intentar.");
 
     const query = new URL(req.url).searchParams;
+    const tipoTemporada = query.get("tipo");
+    if (tipoTemporada === "temporada-pdf" || tipoTemporada === "temporada-csv") {
+      const claves = [...query.keys()];
+      const filtros = filtrosDesdeQuery(query);
+      if (!filtros || !claves.every(c => ["tipo", "desde", "hasta", "producto", "comprador"].includes(c)) || new Set(claves).size !== claves.length) {
+        return denegar(400, "invalid", "Revisa las fechas y filtros de la temporada.");
+      }
+      const temporada = await leerTemporada(servicio, acceso.actor, filtros);
+      if ("error" in temporada) return denegar(503, "unavailable", temporada.error);
+      return tipoTemporada === "temporada-csv"
+        ? archivo(csvTemporada(temporada), "text/csv; charset=utf-8", "carpeta-temporada.csv")
+        : archivo(await pdfTemporada(temporada), "application/pdf", "carpeta-temporada.pdf");
+    }
     const claves = [...query.keys()];
     const { tipo, casoId, version, evidenciaId } = Object.fromEntries(query);
     if (!claves.every(clave => ["tipo", "casoId", "version", "evidenciaId"].includes(clave)) ||
