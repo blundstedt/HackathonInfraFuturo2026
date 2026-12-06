@@ -52,6 +52,6 @@ Al completar cada turno, llamar desde el canal a `registrarTurno(telefono, entra
 
 ## Vercel y pagos
 
-Configura el proyecto existente con directorio raíz `web`. Carga allí las variables de servicio documentadas en COMO_CORRER, además de `CRON_SECRET` y `VONAGE_WHATSAPP_FROM` (remitente habilitado). Usa el dominio estable del proyecto, con `/api/vonage` para Inbound y Status del sandbox. Verifica un mensaje entrante y su respuesta con Aref.
+Configura el proyecto existente con directorio raíz `web`. Carga allí las variables de servicio documentadas en COMO_CORRER, además de `SUPABASE_PUBLISHABLE_KEY` del mismo proyecto, `CRON_SECRET` y `VONAGE_WHATSAPP_FROM` (remitente habilitado). Usa el dominio estable del proyecto, con `/api/vonage` para Inbound y Status del sandbox. Verifica un mensaje entrante y su respuesta con Aref.
 
 El cron corre diariamente a las 15:00 UTC sobre el despliegue de producción. Aref o el responsable de datos registra `agricultores.recordatorios_autorizados_at` después de verificar número y autorización. Solo se envía para tratos vencidos con plazo conocido, sin liquidación. Para destinos fuera de la ventana de conversación, Vonage puede exigir una plantilla aprobada. El estado aceptado indica aceptación por el proveedor. Si aparece revisar o una reserva queda interrumpida, comprueba el envío en Vonage antes de habilitar un reintento. Los contactos de la seed quedan excluidos.

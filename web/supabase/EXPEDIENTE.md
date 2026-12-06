@@ -118,3 +118,30 @@ El acuerdo corresponde a la última versión y la liquidación a la última conf
 }
 ```
 
+## Ensayo de desarrollo
+
+Desde `web/`, con Node 22.16 o 24, ejecutar `npm ci`, `npm run build`, `npm test` y `npm run test:conversacion`. Los dobles HTTP de autenticación y de Vonage funcionan sin cuentas ni claves externas.
+
+En una base Supabase **de desarrollo vacía**, aplicar las migraciones en orden. En PowerShell con `psql` conectado a esa base mediante las variables locales de libpq:
+
+```powershell
+foreach ($archivo in (Get-ChildItem supabase/migrations/*.sql | Sort-Object Name)) {
+  psql -X -v ON_ERROR_STOP=1 -f $archivo.FullName
+  if ($LASTEXITCODE) { throw $archivo.Name }
+}
+foreach ($archivo in (Get-ChildItem supabase/tests/*.sql | Sort-Object Name)) {
+  psql -X -v ON_ERROR_STOP=1 -f $archivo.FullName
+  if ($LASTEXITCODE) { throw $archivo.Name }
+}
+node supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
+```
+
+Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. La última reproduce el guardado del bot y compara ambos lectores con los dos ejemplos publicados arriba.
+
+### Dos asesores en un preview de desarrollo
+
+1. Conectar ese despliegue a su propio proyecto Supabase de pruebas. Crear dos usuarios de email en Auth, A y B. Preparar dos agricultores sintéticos con consentimiento, con teléfonos de prueba en formato internacional y un acuerdo por persona.
+2. Desde el SQL Editor de desarrollo insertar en `panel_carteras(asesor_id, agricultor_id)` la pareja (UUID de Auth de A, UUID del agricultor A) y la pareja equivalente para B. La seed de demostración usa identificadores de teléfono no operativos y queda fuera de las métricas.
+3. Iniciar una sesión normal con cada cuenta, en perfiles de navegador separados si está disponible la UI de login. Para probar solo la API, obtener el `access_token` de cada sesión de prueba desde el cliente Supabase y enviarlo como bearer por HTTPS. Guardar las credenciales en el gestor local de secretos.
+4. Leer `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` con cada sesión. En ambos sentidos, consultar el detalle del agricultor y el expediente de la otra cartera debe dar 404. Repetir la lectura propia y verificar 200. Una sesión inválida devuelve 401.
+5. Como servidor del canal emitir un comprobante para A, consultar su API, revocar el token y repetir la lectura. Verificar el acuerdo, los importes y la respuesta 404 después de revocarlo. Los tests SQL también ajustan el vencimiento para probar caducidad sin esperar siete días.
