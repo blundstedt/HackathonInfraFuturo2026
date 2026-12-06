@@ -20,10 +20,14 @@ Antes, copia `web/.env.example` a `web/.env.local` y completa al menos `GEMINI_A
 | `VELUM_API_KEY` (+ `VELUM_BASE_URL`, `VELUM_MODEL`) | IA principal: lee las ofertas y la foto de la liquidación | Una de las dos IA |
 | `GEMINI_API_KEY` (+ `GEMINI_MODEL`) | IA de respaldo si Velum falla | Una de las dos IA |
 | `VONAGE_API_KEY`, `VONAGE_API_SECRET` | WhatsApp real por el sandbox de Vonage | Para WhatsApp |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Guarda las conversaciones. Sin esto se usa `web/.data/db.json` | Para Vercel |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Guarda las conversaciones. Sin esto, o si faltan las tablas, se usa `web/.data/db.json` | Para Vercel |
 | `CROMA_API_KEY` | Busca al comprador en fallos civiles | No |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Entiende audios de WhatsApp. Sin esto el bot pide escribir | No |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Entiende audios de WhatsApp (Scribe) y responde con nota de voz. Voz chilena: `J89aHMC2aGMPNqqiI9jg` (no es secreto). Sin esto el bot pide escribir | No |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Alternativa a Vonage (la cuenta de prueba no deja responder) | No |
+
+La IA necesita `VELUM_API_KEY` o `GEMINI_API_KEY` (basta una). `SUPABASE_ANON_KEY` no se usa. Las claves secretas se comparten por privado, nunca en el repo.
+
+Por el túnel de cloudflared, Vonage no descarga imágenes ni audios (error 1380): llega solo el texto. En Vercel deberían llegar.
 
 La IA solo extrae datos. Todos los montos los calcula `web/lib/motor`.
 

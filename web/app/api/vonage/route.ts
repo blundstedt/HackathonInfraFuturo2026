@@ -3,6 +3,7 @@
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { esMensajeNuevo } from "@/lib/db";
+import { sintetizarVoz } from "@/lib/ia";
 
 export const maxDuration = 60;
 
@@ -36,6 +37,7 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
       ? { ...base, message_type: "image", image: { url: origen + r.url, caption: r.pie } }
       : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
   const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  if (res.ok && "voz" in r && r.voz) await enviarVoz(to, from, r.voz, origen);
   if (!res.ok) {
     console.error(`[vonage] envío ${res.status}: ${(await res.text()).slice(0, 300)}`);
     if (respaldo) await enviar(to, from, { tipo: "texto", texto: respaldo }, origen);
@@ -43,6 +45,20 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
     const { message_uuid } = await res.json().catch(() => ({}));
     if (message_uuid) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
   }
+}
+
+// Nota de voz corta con ElevenLabs, después del texto. Se genera antes de avisar a Vonage para que la descarga sea rápida.
+const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
+async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
+  const audio = await sintetizarVoz(texto).catch(() => null);
+  if (!audio) return;
+  const clave = Buffer.from(texto).toString("base64url");
+  audios.set(clave, audio);
+  setTimeout(() => audios.delete(clave), 10 * 60 * 1000);
+  await new Promise((ok) => setTimeout(ok, 1100));
+  const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url: `${origen}/api/voz/${clave}.mp3` } };
+  const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  if (!res.ok) console.error(`[vonage] audio ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }
 
 async function bajarImagen(url: string) {

@@ -43,6 +43,7 @@ export interface Conversacion {
   ultimaConciliacion?: Conciliacion;
   reclamoPendiente?: { comprador: string; concepto: string; monto: number };
   ultimaRespuesta?: unknown[]; // para "repetir"
+  mensajePendiente?: string; // lo que mandó antes de aceptar el aviso
   historial: CasoCerrado[];
 }
 
@@ -58,22 +59,37 @@ async function leerTodo(): Promise<Record<string, Conversacion>> {
   }
 }
 
+// Si Supabase falla (por ejemplo, aún no se corrió la migración 0004), se usa el JSON local para que el bot no se caiga.
+let avisado = false;
+function supabaseFallo(e: unknown) {
+  if (!avisado) console.error(`[db] Supabase falló, uso el JSON local: ${e instanceof Error ? e.message : e}`);
+  avisado = true;
+}
+
 export async function obtenerConversacion(telefono: string): Promise<Conversacion> {
   if (tieneSupabase()) {
-    const filas = await supabase<{ estado: Conversacion }[]>(`/rest/v1/bot_conversaciones?select=estado&telefono=eq.${encodeURIComponent(telefono)}`);
-    return filas[0]?.estado ?? conversacionNueva(telefono);
+    try {
+      const filas = await supabase<{ estado: Conversacion }[]>(`/rest/v1/bot_conversaciones?select=estado&telefono=eq.${encodeURIComponent(telefono)}`);
+      return filas[0]?.estado ?? conversacionNueva(telefono);
+    } catch (e) {
+      supabaseFallo(e);
+    }
   }
   return (await leerTodo())[telefono] ?? conversacionNueva(telefono);
 }
 
 export async function guardarConversacion(c: Conversacion): Promise<void> {
   if (tieneSupabase()) {
-    await supabase("/rest/v1/bot_conversaciones?on_conflict=telefono", {
-      method: "POST",
-      headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ telefono: c.telefono, estado: c, actualizado_en: new Date().toISOString() }),
-    });
-    return;
+    try {
+      await supabase("/rest/v1/bot_conversaciones?on_conflict=telefono", {
+        method: "POST",
+        headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ telefono: c.telefono, estado: c, actualizado_en: new Date().toISOString() }),
+      });
+      return;
+    } catch (e) {
+      supabaseFallo(e);
+    }
   }
   const todo = await leerTodo();
   todo[c.telefono] = c;
@@ -85,12 +101,16 @@ export async function guardarConversacion(c: Conversacion): Promise<void> {
 const vistos = new Set<string>();
 export async function esMensajeNuevo(id: string): Promise<boolean> {
   if (tieneSupabase()) {
-    const filas = await supabase<{ id: string }[]>("/rest/v1/bot_mensajes?on_conflict=id&select=id", {
-      method: "POST",
-      headers: { "content-type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
-      body: JSON.stringify({ id }),
-    });
-    return filas.length > 0;
+    try {
+      const filas = await supabase<{ id: string }[]>("/rest/v1/bot_mensajes?on_conflict=id&select=id", {
+        method: "POST",
+        headers: { "content-type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
+        body: JSON.stringify({ id }),
+      });
+      return filas.length > 0;
+    } catch (e) {
+      supabaseFallo(e);
+    }
   }
   if (vistos.has(id)) return false;
   vistos.add(id);
