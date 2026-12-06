@@ -1,3 +1,4 @@
+import { conciliarLiquidacion } from "@/lib/motor";
 import type { Acuerdo, Liquidacion, Observacion } from "@/lib/tipos";
 
 // Datos sintéticos exclusivos del modo demo del panel.
@@ -179,6 +180,19 @@ export const detallesDemo = [
 export function respuestaDemo(recurso: string, offset: number, limit: number) {
   const fin = offset + limit;
   const eventos = detallesDemo.flatMap(detalle => detalle.eventos);
+  if (recurso.startsWith("expedientes/")) {
+    const caso = recurso.split("/")[1];
+    const acuerdo = eventos.find(e => e.tipo === "trato" && e.datos.casoId === caso);
+    if (acuerdo?.tipo !== "trato") return null;
+    const pago = eventos.find(e => e.tipo === "liquidacion" && e.datos.casoId === caso);
+    const liquidacion = pago?.tipo === "liquidacion" ? pago.datos : null;
+    const reclamo = eventos.find(e => e.tipo === "reclamo" && e.datos.liquidacion_id === pago?.id);
+    return {
+      caso_id: caso, acuerdo: acuerdo.datos, liquidacion,
+      conciliacion: liquidacion ? conciliarLiquidacion(acuerdo.datos, liquidacion, [], { cargosConfirmados: true }) : null,
+      reclamo: reclamo?.tipo === "reclamo" ? reclamo.datos : null,
+    };
+  }
   switch (recurso) {
     case "metricas": return metricasDemo;
     case "agricultores": return detallesDemo.map(d => d.agricultor).slice(offset, fin);

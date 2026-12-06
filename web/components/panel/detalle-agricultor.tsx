@@ -8,7 +8,7 @@ import { Avatar, Etiqueta, Fecha, IconoTono, montoDisponible, numero, pesos } fr
 
 type Expediente = NonNullable<Awaited<ReturnType<typeof leerExpediente>>>;
 
-function CondicionesTrato({ acuerdo }: { acuerdo: Acuerdo }) {
+export function CondicionesTrato({ acuerdo }: { acuerdo: Pick<Acuerdo, "oferta" | "fecha" | "version" | "volumenKg"> }) {
   const { oferta } = acuerdo;
   return (
     <>

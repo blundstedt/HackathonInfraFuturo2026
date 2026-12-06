@@ -1,4 +1,5 @@
 import "server-only";
+import type { Acuerdo, Conciliacion, Liquidacion } from "@/lib/tipos";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -77,21 +78,32 @@ export async function listarAgricultores(pagina: number) {
 
 async function comprobantesDeTratos(eventos: Evento[]): Promise<Record<string, string>> {
   const versiones = new Set(eventos.filter(e => e.tipo === "trato").map(e => e.id));
-  if (versiones.size === 0 || modoDemo()) return {};
+  if (versiones.size === 0) return {};
   const tratos = (await todas<Trato>("tratos")).filter(t => versiones.has(t.id));
-  const enlaces = new Map<string, string>();
-  await Promise.all([...new Set(tratos.map(t => t.caso_id))].map(async casoId => {
-    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(casoId)) return;
-    const expediente = await consultar<{ comprobante_url?: string } | null>(`expedientes/${casoId}`);
-    // El nombre final del campo del enlace está pendiente de la respuesta del preview.
-    const url = expediente?.comprobante_url;
-    if (typeof url === "string" && /^\/trato\/[A-Za-z0-9_~-]+(?:\?[^#\\\s]*)?$/.test(url)) enlaces.set(casoId, url);
-  }));
-  return Object.fromEntries(tratos.filter(t => enlaces.has(t.caso_id)).map(t => [t.id, enlaces.get(t.caso_id)!]));
+  return Object.fromEntries(tratos.filter(t => esUuid(t.caso_id)).map(t => [
+    t.id, `/panel/expedientes/${t.caso_id}`,
+  ]));
+}
+
+const esUuid = (id: string) => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
+
+interface ComprobanteAsesor {
+  caso_id: string;
+  acuerdo: Pick<Acuerdo, "oferta" | "volumenKg" | "fecha" | "version">;
+  liquidacion: Omit<Liquidacion, "id" | "casoId" | "compradorRut"> | null;
+  conciliacion: Conciliacion | null;
+  reclamo: Pick<Reclamo, "concepto" | "monto" | "texto" | "recuperado"> | null;
+}
+
+export async function leerComprobante(id: string) {
+  if (!esUuid(id)) return null;
+  const expediente = await consultar<ComprobanteAsesor | null>(`expedientes/${id}`);
+  if (expediente && expediente.caso_id !== id) throw new Error("Respuesta de expediente inconsistente");
+  return expediente;
 }
 
 export async function leerExpediente(id: string, pagina: number) {
-  if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return null;
+  if (!esUuid(id)) return null;
   const detalle = await consultar<DetalleAgricultor | null>(`agricultores/${id}`, (pagina - 1) * TAMANO, TAMANO + 1);
   if (!detalle) return null;
   if (detalle.agricultor.id !== id || detalle.eventos.some(e => e.agricultor_id !== id)) {
