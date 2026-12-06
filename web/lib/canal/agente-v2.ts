@@ -110,7 +110,8 @@ class Fin extends Error {}
 const TOPE_SINTESIS_MS = 4000;
 async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<string> {
   const sintetizar = ctx.deps.ia.sintetizar;
-  if (typeof sintetizar !== "function" || !hechos.trim() || ctx.signal.aborted || ctx.limite - Date.now() < TOPE_SINTESIS_MS + 5000) return "";
+  const fallo = /no pude|no guard[eé]|no anot[eé]|no entend|me lo repites|repites|vuelve a intentar|conserv[eé] d|dime «seguir»|sin interpretar|error/i;
+  if (typeof sintetizar !== "function" || !hechos.trim() || fallo.test(hechos) || ctx.signal.aborted || ctx.limite - Date.now() < TOPE_SINTESIS_MS + 5000) return "";
   const corte = new AbortController();
   const reloj = setTimeout(() => corte.abort(), TOPE_SINTESIS_MS);
   try {
