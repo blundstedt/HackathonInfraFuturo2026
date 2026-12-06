@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { buscarComprobante, cobrosParaReclamar } from "./trato/datos";
+import { ejemploDeComprobante, cobrosParaReclamar } from "./trato/datos";
 import { clp } from "@/lib/motor";
 import s from "./portada.module.css";
 
@@ -15,7 +15,7 @@ const pasos = [
 ];
 
 export default function Home() {
-  const demo = buscarComprobante("demo-cebolla");
+  const demo = ejemploDeComprobante("demo-cebolla");
   const embalaje = cobrosParaReclamar(demo?.conciliacion)[0];
   return <main className={s.sitio}>
     <header className={s.cabecera}><span className={s.firma}><span className="brote" aria-hidden="true" />Acordao AI</span>
@@ -24,14 +24,15 @@ export default function Home() {
       <div><h1>Acordao AI</h1>
         <h2>¿Te pagaron lo que acordaste?</h2>
         <p>Compara ofertas por tu cosecha y revisa el pago con audios y fotos por WhatsApp.</p>
-        <Link className={s.accion} href="/simulador">Probar el simulador <span aria-hidden="true">↗</span></Link>
+        <p className={s.canal}><strong>WhatsApp de prueba</strong><br />Acceso pendiente de confirmación.</p>
+        <Link className={s.accion} href="/simulador">Abrir el simulador web <span aria-hidden="true">↗</span></Link>
       </div>
       {demo?.conciliacion && embalaje && <aside className={s.recibo}>
         <p className={s.etiqueta}>Caso de ejemplo · Cebolla</p>
         <h2>Liquidación de venta</h2>
         <dl><div><dt>Pago acordado para los kilos aceptados</dt><dd>{clp(demo.conciliacion.netoEsperado)}</dd></div>
           <div><dt>Pagado por el comprador</dt><dd>{clp(demo.conciliacion.netoPagado)}</dd></div></dl>
-        <div className={s.hallazgo}><strong>{clp(embalaje.encontrado ?? 0)}</strong><span>Descuento por embalaje que el agricultor confirmó que nunca pactó.</span></div>
+        <div className={s.hallazgo}><strong>{clp(embalaje.encontrado ?? 0)}</strong><span>Cobro detectado en el ejemplo. El agricultor confirmó que nunca pactó el embalaje.</span></div>
         <Link href="/trato/demo-cebolla">Ver el comprobante de ejemplo <span aria-hidden="true">→</span></Link>
       </aside>}
     </section>
