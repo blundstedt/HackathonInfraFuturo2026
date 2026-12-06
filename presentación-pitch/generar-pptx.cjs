@@ -153,13 +153,13 @@ async function addSlides() {
   label(reconcile, 'Total pagado', 1.45, 5.17, 3.15, { color: muted });
   label(reconcile, '$2.851.200', 4.5, 5.17, 1.59, { color: muted, align: 'right' });
   shape(reconcile, roundRect, 7.16, 1.91, 5.45, 4.87, sand, 'Interfaz de chat dibujada');
-  label(reconcile, 'Chat ilustrado', 7.49, 2.22, 4.81, { color: muted });
-  shape(reconcile, roundRect, 7.49, 2.76, 4.79, 0.76, white, 'Confirmación de lectura');
-  text(reconcile, '¿Leí bien el descuento?', 7.68, 2.89, 4.39, 0.45, 20, { bold: true });
+  label(reconcile, 'Lectura confirmada · Chat ilustrado', 7.49, 2.22, 4.81, { color: muted });
+  shape(reconcile, roundRect, 7.49, 2.76, 4.79, 0.76, white, 'Confirmación del cargo');
+  text(reconcile, '¿Acordaste pagar embalaje?', 7.68, 2.89, 4.39, 0.45, 20, { bold: true });
 
   const buttons = [
-    { text: 'Sí', x: 7.49, w: 1.04, fill: ink, color: paper },
-    { text: 'No', x: 8.68, w: 1.08, fill: white, color: ink },
+    { text: 'Sí', x: 7.49, w: 1.04, fill: white, color: ink },
+    { text: 'No', x: 8.68, w: 1.08, fill: ink, color: paper },
     { text: 'Repetir', x: 9.91, w: 1.46, fill: white, color: ink },
   ];
   for (const button of buttons) {
@@ -170,7 +170,7 @@ async function addSlides() {
   audio(reconcile, 7.68, 4.89, 0.43, ink, paper);
   text(reconcile, 'El embalaje quedó\nfuera del trato.', 8.30, 4.69, 3.71, 0.87, 20, { bold: true });
   text(reconcile, 'Con ese cobro, A dejaba más.', 8.30, 5.64, 3.71, 0.38, 14, { color: muted });
-  reconcile.addNotes('1:20–2:07. Dar dos segundos para que el jurado lea la línea. El descuento de $86.400 cambia cuál oferta convenía. El agricultor puede reenviar una solicitud de revisión. La liquidación y el chat son ilustraciones.');
+  reconcile.addNotes('1:20–2:07. Dar dos segundos para que el jurado lea la línea. El agricultor confirma la lectura y después responde que nunca pactó el embalaje. El cobro detectado en este ejemplo es de $86.400. Solo se registra una recuperación con devolución acreditada. El agricultor puede reenviar una solicitud de revisión. La liquidación y el chat son ilustraciones.');
 
   pptx.addSection({ title: 'Adopción y visión' });
   const roles = pptx.addSlide({ masterName: 'Papel', sectionTitle: 'Adopción y visión' });

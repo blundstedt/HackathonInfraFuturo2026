@@ -24,30 +24,31 @@ Acordao AI
 
 [ Sí ]   [ No ]   [ Repetir ]
 
-Después de confirmar
-[Audio] El embalaje quedó fuera del trato.
+¿Habías acordado pagar embalaje?
+[ No ]
+Cobro detectado en el ejemplo: $86.400 por embalaje.
 [Consulta lista para copiar o reenviar]
 ```
 
-- **Lectura clara.** Se ofrece confirmar el descuento leído. Tras confirmar, el chat muestra el hallazgo y la consulta lista para compartir.
+- **Lectura clara.** Se ofrece confirmar el descuento leído. Después, el agricultor aclara si había pactado el cargo. Si responde que no, muestra el comprobante y el PDF. Registra una recuperación solo ante una devolución acreditada.
 - **Faltan datos.** El chat pregunta por el dato pendiente. Si falta el acuerdo, pide confirmarlo antes de revisar la liquidación.
 - **Foto ilegible o lectura incorrecta.** Pedir otra foto de la línea de embalaje, tomada de frente y con luz. La opción No vuelve a la corrección. Repetir vuelve a emitir el audio de la pregunta.
 - **Falla del servicio.** Continuar en la lámina ilustrada que corresponda y explicitar el cambio con «Retomo desde el mismo ejemplo ilustrado».
 
 ## En mesa y en escenario
 
-**Mesa, frente a uno o dos jueces.** Abrir el deck local en el computador. Si WhatsApp se verificó, acercar un teléfono del equipo con el chat abierto y el audio a volumen moderado. Reservar el dictado de un juez para preguntas. Tener preparada la fotografía sintética y los dos audios, y conservar la lámina 4 con el botón Sí visible.
+**Mesa, frente a uno o dos jueces.** Abrir el deck local en el computador. Si WhatsApp se verificó, acercar un teléfono del equipo con el chat abierto y el audio a volumen moderado. Reservar el dictado de un juez para preguntas. Tener preparada la fotografía sintética y los dos audios, y conservar la lámina 4 con el botón No visible.
 
 **Final en escenario.** Usar el deck local en pantalla completa. Si el flujo y la proyección se verificaron juntos, mostrar el teléfono reflejado con el chat ya abierto. Desactivar las notificaciones y probar la salida de audio en sala. El operador mantiene el deck en la lámina 4 para volver al hallazgo si falla el reflejo, el envío o el audio. [Formato de evaluación del evento](https://hackinfrafuturo.cl/welcome#17)
 
 ## Cuándo usar WhatsApp en vivo
 
-Sustituir las láminas 3 y 4 solo si el equipo ejecuta antes el caso completo en el dispositivo y la conexión que va a usar. Cronometrar la transición y el recorrido con el guion de la ronda. Mostrar los audios enviados, la comparación, el acuerdo guardado, la foto, la confirmación y el hallazgo. Decir «WhatsApp en vivo con un caso simulado». Si el equipo verifica una grabación del flujo, puede reproducirla diciendo «grabación del flujo con el mismo caso».
+Sustituir las láminas 3 y 4 solo si el equipo ejecuta antes el caso completo en el dispositivo y la conexión que va a usar. Cronometrar la transición y el recorrido con el guion de la ronda. Mostrar los audios enviados, la comparación, el acuerdo guardado, la foto, la confirmación y el hallazgo. Decir «WhatsApp en vivo con un caso simulado». Para usar el [video de respaldo](../docs/respaldo-cebolla.mp4), anuncia «Grabación del simulador con el caso sintético de cebolla».
 
 | Tiempo en el pitch de 3:00 | Deck ilustrado | WhatsApp, si el equipo lo valida |
 |---|---|---|
 | 0:45–1:20 | Lámina 3. Señalar las dos ofertas, el umbral y la elección B. | Mostrar el intercambio ya preparado en el chat, reproducir o enviar un audio y señalar el acuerdo guardado. |
-| 1:20–2:07 | Lámina 4. Pausar dos segundos en la línea de embalaje y señalar Sí. | Enviar la foto, tocar Sí si se leyó bien, leer el hallazgo y mostrar la consulta reenviable. |
+| 1:20–2:07 | Lámina 4. Pausar dos segundos en la línea de embalaje y señalar No al cargo. | Enviar la foto, confirmar la lectura, responder No al embalaje y leer el hallazgo y mostrar la consulta reenviable. |
 | 2:07 | Pasar a la lámina 5. | Volver al deck en la lámina 5. |
 
 Si el acuerdo está guardado pero la foto tarda, pasar directamente a la lámina 4. Si la comparación tampoco aparece, volver a la lámina 3 y avanzar por orden. En ambos casos se mantiene el mismo relato, los mismos números y la misma pausa para leer el cargo.
