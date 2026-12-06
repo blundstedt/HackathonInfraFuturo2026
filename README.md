@@ -2,7 +2,7 @@
 
 Acordao acompaña al pequeño agricultor por WhatsApp. El bot revisa ofertas, guarda lo acordado y compara la liquidación con el trato para detectar cobros fuera de lo pactado. El agricultor puede llevar todo el proceso diario en ese chat, con audios y fotos.
 
-En la portada, **Mi historial** abre el panel privado del mismo agricultor. Se ingresa con el número que usa con el bot y una contraseña. Para crearla o recuperarla se confirma el número con un código por SMS. El historial muestra los tratos y mensajes que Acordao guardó para ese número con el consentimiento vigente. Si aún no hay actividad, el historial aparece vacío.
+En la portada, **Mi historial** abre el panel privado del mismo agricultor. Se ingresa con el número que usa con el bot y una contraseña. Al crear la primera contraseña se confirma el número con un código por SMS. Si la olvidas, el equipo de Acordao verifica tu identidad por una vía independiente del teléfono. El historial muestra los tratos y mensajes que Acordao guardó para ese número con el consentimiento vigente. Si aún no hay actividad, el historial aparece vacío.
 
 ## Desarrollo local
 

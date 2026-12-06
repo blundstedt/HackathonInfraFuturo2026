@@ -2,6 +2,7 @@ import { modoDemo } from "@/lib/modo";
 import { NextRequest, NextResponse } from "next/server";
 import type { SetAllCookies } from "@supabase/ssr";
 import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, esUsuarioAsesor, opcionesCookieAsesor, tokenCookieAsesor } from "@/lib/auth/asesor";
+import { bearerIncluyeClave } from "@/lib/auth/bearer";
 import { consultarPanelConToken } from "@/lib/db/consultar-panel";
 
 const privado = { "Cache-Control": "private, no-store" };
@@ -67,7 +68,9 @@ export async function proxy(request: NextRequest) {
       token = bearer(data.session?.access_token ? `Bearer ${data.session.access_token}` : null);
       if (pathname === "/panel/acceso" && token && !searchParams.has("aviso")) {
         const { data } = await supabase.auth.getUser(token);
-        if (esUsuarioAsesor(data.user)) respuesta = NextResponse.redirect(new URL("/panel", request.url));
+        if (esUsuarioAsesor(data.user) && data.user && bearerIncluyeClave(token, data.user.id)) {
+          respuesta = NextResponse.redirect(new URL("/panel", request.url));
+        }
       }
     } catch {
       return pagina ? htmlError(503) : noDisponible();
@@ -89,7 +92,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (!respuesta && panel && pagina && pathname !== "/panel/acceso" && !token) {
+  if (!respuesta && panel && pagina && pathname !== "/panel/acceso" && (!token || !bearerIncluyeClave(token))) {
     respuesta = pedirSesion(request, teniaCookie);
   }
 

@@ -53,7 +53,7 @@ La idea original de Benja tiene **tres etapas** que acompañan una misma cosecha
   - INDAP y Fundación Telefónica tienen un programa ("Renacer Digital en el Agro") para enseñar a usar el smartphone a pequeños agricultores, lo que confirma la brecha.
   - Un testimonio de campo ayuda a entender cómo se usan los audios de WhatsApp en la práctica.
 - **Diseño del chat.** El bot es el asesor. Resume en audio y una línea con la cifra clave y admite confirmaciones simples como **Sí**, **No** y **Repetir**.
-- **Mi historial.** El mismo agricultor puede abrir su historial privado en la web con el número que usa en WhatsApp y una contraseña. Confirma el número por SMS al crear o recuperar la contraseña. Ve sus tratos y los mensajes guardados con consentimiento.
+- **Mi historial.** El mismo agricultor puede abrir su historial privado en la web con el número que usa en WhatsApp y una contraseña. Confirma el número por SMS al crear la primera contraseña. Si la olvida, el equipo comprueba su identidad por una vía independiente del número. Ve sus tratos y los mensajes guardados con consentimiento.
 - **Quién paga (hipótesis).** Municipios, programas como PRODESAL/INDAP o cooperativas podrían financiar el acceso para agricultores.
 
 ## 5. Flujo principal (lo que se construye)

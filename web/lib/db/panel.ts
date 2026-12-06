@@ -1,3 +1,4 @@
+import { bearerIncluyeClave } from "../auth/bearer.ts";
 import { leerAdjunto } from "../media/privados.ts";
 import { rpc } from "./supabase.ts";
 
@@ -27,7 +28,8 @@ async function verificarSesionPanel(autorizacion: string | null): Promise<string
   if (typeof usuario?.id !== "string" || !uuidPanel.test(usuario.id)) {
     throw new Error("Supabase Auth devolvió una identidad inválida.");
   }
-  return usuario.role === "authenticated" && usuario.is_anonymous === false ? usuario.id : null;
+  return usuario.role === "authenticated" && usuario.is_anonymous === false &&
+    bearerIncluyeClave(token, usuario.id) ? usuario.id : null;
 }
 
 const recursos = new Set(["agricultores", "tratos", "liquidaciones", "reclamos", "cargos", "precios", "metricas"]);

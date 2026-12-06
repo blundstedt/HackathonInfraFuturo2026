@@ -17,7 +17,7 @@ const codigo = "019287";
 const telefonoNuevo = "+56912345678";
 const codigoNuevo = "092871";
 const claveInicial = " ensayo " + randomUUID();
-const claveRecuperada = " otra " + randomUUID();
+const reemplazoPorSMS = " otra " + randomUUID();
 const usuario = {
   id: randomUUID(), role: "authenticated", is_anonymous: false,
   phone: telefono.slice(1), phone_confirmed_at: "2026-12-06T00:00:00Z",
@@ -25,6 +25,7 @@ const usuario = {
 };
 const usuarioNuevo = { ...usuario, id: randomUUID(), phone: telefonoNuevo.slice(1) };
 const caso = randomUUID();
+const campo = { id: randomUUID(), nombre: "Agricultora de ensayo", telefono, comuna: null, consentimiento_at: "2026-12-06T00:00:00Z" };
 const expediente = {
   caso_id: caso,
   acuerdo: {
@@ -93,20 +94,24 @@ function memoriaCookies() {
   };
 }
 
-test("SSR permite crear, recuperar y usar la contraseña del historial", { timeout: 45000 }, async () => {
+test("SSR crea una contraseña y exige una sesión de contraseña para leer el historial", { timeout: 45000 }, async () => {
   const llamadas = { envio: 0, verificacion: 0, cambio: 0, renovacion: 0, salida: 0, consultas: 0 };
   const claves = new Map();
   let autorizacion;
   let renovacion;
   let usuarioSesion;
+  let metodoSesion;
   let solicitudNueva = false;
-  const danSesion = (identidad = usuario) => {
+  const danSesion = (identidad = usuario, metodo = "password") => {
     const expires_at = Math.floor(Date.now() / 1000) + 3600;
     const codifica = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
-    const access_token = codifica({ alg: "HS256" }) + "." + codifica({ sub: identidad.id, exp: expires_at, jti: randomUUID() }) + ".firma";
+    const access_token = codifica({ alg: "HS256" }) + "." + codifica({
+      sub: identidad.id, exp: expires_at, jti: randomUUID(), amr: [{ method: metodo }],
+    }) + ".firma";
     autorizacion = "Bearer " + access_token;
     renovacion = randomUUID();
     usuarioSesion = identidad;
+    metodoSesion = metodo;
     return { access_token, refresh_token: renovacion, expires_at, expires_in: 3600, token_type: "bearer", user: identidad };
   };
 
@@ -134,11 +139,11 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
       assert.equal(datos.type, "sms");
       assert.equal(url.search, "");
       if (datos.phone === telefono) {
-        if (datos.token === codigo) return json(200, danSesion());
-        if (datos.token === "987654") return json(200, danSesion({ ...usuario, phone_confirmed_at: null }));
+        if (datos.token === codigo) return json(200, danSesion(usuario, "otp"));
+        if (datos.token === "987654") return json(200, danSesion({ ...usuario, phone_confirmed_at: null }, "otp"));
       }
       if (solicitudNueva && datos.phone === telefonoNuevo && datos.token === codigoNuevo) {
-        return json(200, danSesion(usuarioNuevo));
+        return json(200, danSesion(usuarioNuevo, "otp"));
       }
       return json(403, { error_code: "otp_expired", message: "Código incorrecto o vencido." });
     }
@@ -152,7 +157,7 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
       }
       assert.equal(url.searchParams.get("grant_type"), "refresh_token");
       llamadas.renovacion++;
-      if (datos.refresh_token === renovacion) return json(200, danSesion(usuarioSesion));
+      if (datos.refresh_token === renovacion) return json(200, danSesion(usuarioSesion, metodoSesion));
       return json(400, { error_code: "refresh_token_not_found", message: "Renovación revocada." });
     }
 
@@ -161,7 +166,8 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
         if (req.method === "PUT") {
           const { password } = await cuerpo(req);
           llamadas.cambio++;
-          if (password === "rechazada por proveedor") return json(422, { error_code: "weak_password", message: "Contraseña débil." });
+          if (claves.has(usuarioSesion.id)) return json(500, { error_code: "unexpected_failure" });
+          assert.equal(metodoSesion, "otp");
           claves.set(usuarioSesion.id, password);
         }
         return json(200, usuarioSesion);
@@ -178,14 +184,18 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
       return res.writeHead(204).end();
     }
 
-    if (url.pathname === "/rest/v1/rpc/panel_consultar") {
+    if (url.pathname === "/rest/v1/rpc/panel_personal_consultar") {
       llamadas.consultas++;
       const datos = await cuerpo(req);
-      if (datos.p_asesor !== usuarioSesion?.id) return json(500, { error: "Identidad no verificada." });
+      if (datos.p_usuario !== usuarioSesion?.id) return json(500, { error: "Identidad no verificada." });
       if (usuarioSesion.id === usuarioNuevo.id) {
+        if (datos.p_recurso === "agricultores") return json(200, []);
         if (datos.p_recurso === "metricas") return json(200, { tratos_registrados: 0, cobros_detectados: 0, total_recuperado: 0 });
         return json(200, null);
       }
+      if (datos.p_recurso === "agricultores") return json(200, [campo]);
+      if (datos.p_recurso === "agricultor" && datos.p_id === campo.id) return json(200, { agricultor: campo, eventos: [] });
+      if (datos.p_recurso === "tratos") return json(200, []);
       if (datos.p_recurso === "metricas") return json(200, { tratos_registrados: 1, cobros_detectados: 1, total_recuperado: 40000 });
       return json(200, datos.p_recurso === "expediente" && datos.p_id === caso ? expediente : null);
     }
@@ -235,7 +245,8 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
     assert.match(ingresoHTML, /Número de tu WhatsApp/);
     assert.match(ingresoHTML, /name="password"/);
     assert.match(ingresoHTML, /autocomplete="current-password"/i);
-    assert.match(ingresoHTML, /Crear o recuperar contraseña/);
+    assert.match(ingresoHTML, /Crear contraseña/);
+    assert.match(ingresoHTML, /comprobar tu identidad/);
     assert.doesNotMatch(ingresoHTML, /name="email"/);
     assert.equal((await entrar(telefono, claveInicial, "https://tercero.example")).status, 403);
     assert.equal((await codigoPorSMS(telefono, "https://tercero.example")).status, 403);
@@ -295,7 +306,8 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
     const panel = await pedir("/panel");
     const html = await panel.text();
     assert.match(html, /Cerrar sesión/);
-    assert.match(html, /\$40\.000/);
+    assert.match(html, /Tu historial de WhatsApp/);
+    assert.match(html, /Agricultora de ensayo/);
     for (const secreto of [autorizacion, renovacion, codigo, claveInicial]) assert.ok(!html.includes(secreto));
     assert.equal((await pedir("/panel/expedientes/" + randomUUID())).status, 404);
     assert.equal((await pedir("/trato/ver?caso=" + randomUUID())).status, 404);
@@ -319,14 +331,14 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
 
     const salir = (sitio) => pedir("/panel/acceso/salir", { method: "POST", headers: { Origin: sitio } });
     assert.equal((await salir("https://tercero.example")).status, 403);
-    assert.equal(llamadas.salida, 0);
+    const salidasPrevias = llamadas.salida;
     const cookiesPrevias = jar.header();
     jar.expirar();
     const vencidas = jar.header();
     const salida = await salir(origen);
     assert.equal(salida.status, 303);
     assert.equal(salida.headers.get("location"), "/");
-    assert.equal(llamadas.salida, 1);
+    assert.equal(llamadas.salida, salidasPrevias + 1);
     jar.guardar(salida);
     assert.equal(jar.header(), "");
     const revocada = await pedir("/api/panel/metricas", { headers: { Cookie: cookiesPrevias } });
@@ -347,20 +359,29 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
     jar.guardar(await salir(origen));
 
     jar.guardar(await codigoPorSMS(telefono));
-    const rechazada = await verificar(codigo, "rechazada por proveedor");
-    assert.equal(rechazada.headers.get("location"), modoClave + "&aviso=guardar");
+    const rechazada = await verificar(codigo, reemplazoPorSMS);
+    assert.equal(rechazada.headers.get("location"), "/panel/acceso?aviso=guardar");
     jar.guardar(rechazada);
     assert.equal(jar.header(), "");
+    assert.equal((await entrar(telefono, reemplazoPorSMS)).headers.get("location"), credenciales);
 
-    jar.guardar(await codigoPorSMS(telefono));
-    const recuperacion = await verificar(codigo, claveRecuperada);
-    assert.equal(recuperacion.headers.get("location"), "/panel");
-    jar.guardar(recuperacion);
-    jar.guardar(await salir(origen));
-    assert.equal((await entrar(telefono, claveInicial)).headers.get("location"), credenciales);
-    const reingreso = await entrar(telefono, claveRecuperada);
+    const sesionOTP = danSesion(usuario, "otp");
+    const soloOTP = {
+      Cookie: cookieAuth + "=base64-" + Buffer.from(JSON.stringify(sesionOTP)).toString("base64url"),
+    };
+    const consultasPrevias = llamadas.consultas;
+    const panelSinClave = await pedir("/panel", { headers: soloOTP });
+    assert.equal(panelSinClave.status, 307);
+    assert.match(panelSinClave.headers.get("location"), /\/panel\/acceso\?aviso=sesion$/);
+    assert.equal((await pedir("/api/panel/metricas", { headers: soloOTP })).status, 401);
+    assert.equal((await pedir("/api/panel/medios/" + randomUUID(), { headers: soloOTP })).status, 401);
+    assert.equal((await pedir("/panel/expedientes/" + caso + "/datos", { headers: soloOTP })).status, 401);
+    assert.equal((await pedir("/trato/ver/reclamo?caso=" + caso, { headers: soloOTP })).status, 404);
+    assert.equal(llamadas.consultas, consultasPrevias);
+
+    const reingreso = await entrar(telefono, claveInicial);
     assert.equal(reingreso.headers.get("location"), "/panel");
-    assert.equal(llamadas.envio, cantidadSMS + 2);
+    assert.equal(llamadas.envio, cantidadSMS + 1);
     jar.guardar(reingreso);
     jar.guardar(await salir(origen));
 
@@ -375,7 +396,7 @@ test("SSR permite crear, recuperar y usar la contraseña del historial", { timeo
     assert.ok(!registro.includes(codigo));
     assert.ok(!registro.includes(codigoNuevo));
     assert.ok(!registro.includes(claveInicial));
-    assert.ok(!registro.includes(claveRecuperada));
+    assert.ok(!registro.includes(reemplazoPorSMS));
   } finally {
     if (next && next.exitCode === null) {
       const salida = once(next, "exit");

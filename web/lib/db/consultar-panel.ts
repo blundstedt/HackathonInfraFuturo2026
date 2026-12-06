@@ -1,7 +1,9 @@
+import { bearerIncluyeClave } from "../auth/bearer.ts";
 import { servirPanel } from "./panel.ts";
 
 export async function consultarPanelConToken(token: string, recurso: string, offset = 0, limit = 250) {
   const origen = process.env.PANEL_API_ORIGIN;
+  if (origen && !bearerIncluyeClave(token)) return new Response(null, { status: 401 });
   const url = new URL(`/api/panel/${recurso}`, origen || "http://localhost");
   url.searchParams.set("limit", String(limit));
   url.searchParams.set("offset", String(offset));

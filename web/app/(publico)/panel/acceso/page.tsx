@@ -13,9 +13,10 @@ const avisos: Record<string, string> = {
   credenciales: "El número o la contraseña son incorrectos.",
   telefono: "Revisa tu número e incluye el código de país si corresponde.",
   codigo: "El código es incorrecto o venció. Revisa el SMS o pide otro código.",
-  solicitar: "Pide un código para crear o recuperar tu contraseña.",
+  solicitar: "Pide un código para crear tu primera contraseña.",
   clave: `Usa al menos ${minimoClaveAcceso} caracteres. Si ya los usaste, prueba una contraseña más corta.`,
-  guardar: "No pudimos guardar tu contraseña. Pide otro código e inténtalo de nuevo.",
+  guardar: "No pudimos crear la contraseña. Si ya tenías una, ingresa con ella o contacta al equipo de Acordao para recuperarla.",
+  creada: "Tu contraseña se guardó. Ingresa con tu número y contraseña.",
   sesion: "Tu sesión terminó. Vuelve a ingresar para consultar tu historial.",
   servicio: "El servicio de acceso no está disponible. Intenta de nuevo.",
   cierre: "La sesión se cerró en este navegador. El servicio no pudo confirmar el cierre remoto.",
@@ -69,9 +70,10 @@ async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
     </form>
     <div className={a.opciones}>
       <Link href={preparandoClave ? "/panel/acceso" : "/panel/acceso?modo=clave"}>
-        {preparandoClave ? "Volver a ingresar" : "Crear o recuperar contraseña"}
+        {preparandoClave ? "Volver a ingresar" : "Crear contraseña"}
       </Link>
     </div>
+    {!preparandoClave && <p className={a.ayuda}>Si olvidaste tu contraseña, contacta al equipo de Acordao para comprobar tu identidad.</p>}
   </>;
 }
 

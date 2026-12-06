@@ -17,6 +17,8 @@ Aplica en el proyecto Supabase del entorno los archivos de `web/supabase/migrati
 | 0009 | Emisión, caducidad y revocación de comprobantes |
 | 0010 | Proyección del retiro de consentimiento, borrado de trato y confirmación de cifras |
 | 0011 | Identidad por teléfono verificado y lectura del historial propio. Retira la API de asignaciones. |
+| 0012 | Referencias privadas a audios y fotos registrados en el historial |
+| 0013 | Protección de las contraseñas existentes y autorización de un solo uso para la recuperación asistida |
 
 La escritura del estado del bot y su proyección comercial comparten la misma transacción. Una liquidación confirmada se conserva aun cuando el bot vacía la lectura pendiente. Cada cambio del acuerdo conserva la versión anterior. El total recuperado suma devoluciones registradas en `reclamos.recuperado`. Para registrar un abono, el responsable de datos verifica el comprobante y actualiza el acumulado de ese reclamo.
 

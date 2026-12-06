@@ -16,7 +16,7 @@ const tokens = new Map(["titular", "sin-historial"].map((persona) => {
   const codificar = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
   const cabecera = codificar({ alg: "HS256", typ: "JWT" });
   const cuerpo = codificar({
-    sub: randomUUID(), role: "authenticated", aud: "authenticated",
+    sub: randomUUID(), role: "authenticated", aud: "authenticated", amr: [{ method: "password" }],
     exp: Math.floor(Date.now() / 1000) + 3600,
   });
   const firma = createHmac("sha256", clavePrueba).update(cabecera + "." + cuerpo).digest("base64url");

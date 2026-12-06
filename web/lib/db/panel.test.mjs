@@ -24,6 +24,17 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
     }
   });
 
+  const jwt = (sub, metodo) => "cabecera." + Buffer.from(JSON.stringify({
+    sub, ...(metodo ? { amr: [{ method: metodo }] } : {}),
+  })).toString("base64url") + ".firma";
+  const tokens = {
+    "usuario-a": jwt(usuario, "password"),
+    "usuario-b": jwt(otroUsuario, "password"),
+    "anonimo": jwt(usuario, "anonymous"),
+    "otp": jwt(usuario, "otp"),
+    "sin-amr": jwt(usuario, null),
+    "otro-sub": jwt("otro-id-del-token", "password"),
+  };
   let parametros;
   let descargas = 0;
   const mensaje = "c0150000-0000-4000-8000-000000000001";
@@ -33,8 +44,11 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
       assert.equal(opciones.headers.apikey, entorno.SUPABASE_PUBLISHABLE_KEY);
       const token = opciones.headers.Authorization.slice("Bearer ".length);
       if (token === "auth-caida") return new Response(null, { status: 502 });
-      if (!["usuario-a", "usuario-b", "anonimo"].includes(token)) return new Response(null, { status: 403 });
-      return Response.json({ id: token === "usuario-b" ? otroUsuario : usuario, role: "authenticated", is_anonymous: token === "anonimo" });
+      if (!Object.values(tokens).includes(token)) return new Response(null, { status: 403 });
+      return Response.json({
+        id: token === tokens["usuario-b"] ? otroUsuario : usuario,
+        role: "authenticated", is_anonymous: token === tokens.anonimo,
+      });
     }
     if (url.pathname === "/rest/v1/rpc/panel_personal_medio") {
       const datos = JSON.parse(opciones.body);
@@ -60,7 +74,7 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
   });
   const solicitar = (ruta, token, query = "", cabeceras = {}) => servirPanel(
     new Request("https://acordao.example/api/panel/" + ruta.join("/") + query, {
-      headers: token ? { authorization: "Bearer " + token, "x-asesor-id": usuario, ...cabeceras } : {},
+      headers: token ? { authorization: "Bearer " + (tokens[token] ?? token), "x-asesor-id": usuario, ...cabeceras } : {},
     }), ruta,
   );
 
@@ -70,6 +84,11 @@ test("panel valida la sesión y consulta el expediente en la historia personal",
     assert.equal((await solicitar(["agricultores"], token)).status, 401);
   }
   assert.equal(red.mock.callCount(), 3);
+  for (const token of ["otp", "sin-amr", "otro-sub"]) {
+    assert.equal((await solicitar(["expedientes", caso], token)).status, 401);
+  }
+  assert.equal((await solicitar(["medios", mensaje], "otp")).status, 401);
+  assert.equal(red.mock.callCount(), 7, "Una sesión sin contraseña solo consulta a Auth.");
 
   const propio = await solicitar(["expedientes", caso], "usuario-a", "?asesor_id=" + otroUsuario);
   assert.equal(propio.status, 200);

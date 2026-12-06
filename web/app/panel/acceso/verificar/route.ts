@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { bearerIncluyeClave } from "@/lib/auth/bearer";
 import { esUsuarioTelefono } from "@/lib/auth/asesor";
 import { cookieTelefonoAcceso, maximoBytesClaveAcceso, minimoClaveAcceso, normalizarTelefonoAcceso } from "@/lib/auth/telefono";
 import { bloquearAcceso, clienteAcceso, fijarTelefonoAcceso, redirigirAcceso } from "../sesion";
@@ -29,13 +30,21 @@ export async function POST(request: NextRequest) {
       !esUsuarioTelefono(verificacion.data.user, telefono)) return invalido();
 
   const cambio = await auth.cliente.auth.updateUser({ password }).catch(() => null);
-  if (cambio && !cambio.error && esUsuarioTelefono(cambio.data.user, telefono)) {
-    fijarTelefonoAcceso(request, respuesta, null);
-    return respuesta;
+  await auth.cliente.auth.signOut({ scope: "local" }).catch(() => null);
+
+  const guardada = cambio && !cambio.error && esUsuarioTelefono(cambio.data.user, telefono);
+  if (guardada) {
+    const ingreso = await auth.cliente.auth.signInWithPassword({ phone: telefono, password }).catch(() => null);
+    if (ingreso && !ingreso.error && ingreso.data.session && ingreso.data.user &&
+        esUsuarioTelefono(ingreso.data.user, telefono) &&
+        bearerIncluyeClave(ingreso.data.session.access_token, ingreso.data.user.id)) {
+      fijarTelefonoAcceso(request, respuesta, null);
+      return respuesta;
+    }
   }
 
-  await auth.cliente.auth.signOut({ scope: "local" }).catch(() => null);
-  const fallida = redirigirAcceso("/panel/acceso?modo=clave&aviso=guardar");
+  const destino = guardada ? "creada" : "guardar";
+  const fallida = redirigirAcceso("/panel/acceso?aviso=" + destino);
   fijarTelefonoAcceso(request, fallida, null);
   return fallida;
 }

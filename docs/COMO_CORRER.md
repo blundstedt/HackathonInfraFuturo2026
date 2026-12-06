@@ -31,9 +31,9 @@ Usa el gestor de secretos del entorno o `web/.env.local`. La IA extrae y redacta
 
 ## Base y acceso privado
 
-1. Aplica las migraciones de `web/supabase/migrations/` en orden hasta `0011_panel_personal.sql`. Revisa cuáles existen si el proyecto ya tiene datos. [Datos de Acordao](DATOS.md)
-2. Habilita el alta por teléfono en Supabase Auth y configura el proveedor de SMS de ese proyecto. Prueba que llegue el código de seis dígitos desde el dominio de pruebas. El canal de WhatsApp procesa la conversación comercial. Supabase Auth verifica el teléfono al crear o recuperar la contraseña.
-3. Entra por `/panel/acceso`. Usa el mismo número que habla con el bot. En **Crear o recuperar contraseña**, verifica el código y elige una contraseña de ocho caracteres o más. En los siguientes ingresos usa número y contraseña.
+1. Aplica las migraciones de `web/supabase/migrations/` en orden hasta `0013_proteger_clave_personal.sql`. Revisa cuáles existen si el proyecto ya tiene datos. [Datos de Acordao](DATOS.md)
+2. Habilita el alta por teléfono en Supabase Auth, exige confirmación del número y configura el proveedor SMS del proyecto. Prueba un primer ingreso en HTTPS con un código de seis dígitos. El canal de WhatsApp procesa la conversación comercial. [Recuperación asistida](../web/supabase/EXPEDIENTE.md#recuperación-asistida-de-contraseña)
+3. Entra por `/panel/acceso`. Usa el mismo número que habla con el bot. En **Crear contraseña**, verifica el código y elige una contraseña de ocho caracteres o más. La aplicación valida la contraseña para iniciar la primera sesión del historial. En los siguientes ingresos usa número y contraseña.
 4. Comprueba que una cuenta sin actividad vea el historial vacío. Luego registra un trato desde el WhatsApp de ese número, con consentimiento, y revisa que aparezca solo en su cuenta.
 
 ## Desplegar en Vercel

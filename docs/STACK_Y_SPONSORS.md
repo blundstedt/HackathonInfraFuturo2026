@@ -5,7 +5,7 @@
 | Pieza | Implementación | Uso |
 | --- | --- | --- |
 | Web y API | Next.js en Vercel, con `web/` como directorio raíz | Sirve el panel privado, los comprobantes y el webhook del bot. |
-| Datos e identidad | Supabase Postgres y Auth | Guarda expedientes y mensajes. Verifica el número por SMS durante el alta o la recuperación y admite el ingreso por teléfono y contraseña. |
+| Datos e identidad | Supabase Postgres y Auth | Guarda expedientes y mensajes. Confirma por SMS el número durante el alta y admite el ingreso por teléfono y contraseña. La recuperación de una contraseña existente requiere una comprobación de identidad independiente. |
 | Canal diario | Vonage Messages para WhatsApp | Recibe texto, audio y foto en `/api/vonage` y entrega la respuesta del bot. |
 | Extracción y voz | Velum o Gemini para extracción. ElevenLabs para audio. | La IA identifica condiciones y líneas de liquidación y ayuda a redactar. Los importes se calculan en `web/lib/motor`. |
 

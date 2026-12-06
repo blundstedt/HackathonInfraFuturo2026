@@ -25,7 +25,9 @@ export async function abrirEnsayo() {
   let estado = "pendiente";
   const caso = "22222222-2222-4222-8222-222222222222";
   const titular = "11111111-1111-4111-8111-111111111111";
-  const sesion = randomBytes(16).toString("hex");
+  const codifica = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
+  const sesion = codifica({ alg: "HS256" }) + "." +
+    codifica({ sub: titular, amr: [{ method: "password" }] }) + "." + randomBytes(16).toString("hex");
   const usuario = { id: titular, phone: "12025550152", phone_confirmed_at: "2026-12-01T00:00:00Z", role: "authenticated", is_anonymous: false };
   const cookie = "sb-127-auth-token=base64-" + Buffer.from(JSON.stringify({
     access_token: sesion, refresh_token: randomBytes(16).toString("hex"),
