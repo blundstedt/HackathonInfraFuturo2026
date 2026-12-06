@@ -149,7 +149,7 @@ test("evento repetido de Vonage: se responde y se guarda una sola vez", { timeou
   assert.ok(primeraVez > 0, "el primer evento debe recibir respuesta");
   assert.match(textos().join("\n"), /¿Aceptas\?/);
   const filas = db.tabla("mensajes").length;
-  assert.equal(entrantes("dup-hola").length, 1, "el mensaje entrante se guarda");
+  assert.equal(entrantes("dup-hola").length, 0, "sin consentimiento en la conversación no se registra el turno");
 
   await postear(e); // reintento de Vonage, ya procesado
   await esperarTareas();
@@ -526,7 +526,10 @@ test("la copia a la persona de confianza autorizada se envía de verdad, una sol
   assert.match(copias[0].text, /^Hola Ana, soy Acordao\. Quien te tiene de confianza anotó un trato de cebolla con /);
   assert.match(copias[0].text, /«quitar persona de confianza»/);
   const alAgricultor = enviados.slice(desde).filter((m) => m.to === telefono);
-  assert.ok(alAgricultor.some((m) => /Le mandé una copia corta de este trato a Ana/.test(m.text ?? m.image?.caption ?? "")));
+  const dicho = alAgricultor.map((m) => m.text ?? m.image?.caption ?? "").join("\n");
+  assert.match(dicho, /Voy a mandarle una copia corta de este trato a Ana/);
+  assert.doesNotMatch(dicho, /Le mandé una copia/, "no se promete un envío que todavía no confirmó el proveedor");
+  assert.match(dicho, /Le envié la copia a Ana: WhatsApp la recibió para entregarla\. Todavía no sé si ya la leyó\./);
   assert.doesNotMatch(JSON.stringify(enviados.slice(desde)), /\[SIMULADO\]|contacto ficticio/);
 
   const guardada = db.tabla("mensajes").find((f) => f.detalle?.copia_confianza && f.wa_message_id.startsWith("vonage:copia-real-cierre:"));
@@ -556,7 +559,11 @@ test("autorizar por WhatsApp guarda la persona de confianza y el recordatorio en
   assert.equal(ficha().confianza_telefono, undefined);
   assert.match(dicho(await decir("aut-2", "sí")), /¿Cómo se llama esa persona\?/);
   assert.match(dicho(await decir("aut-3", "Ana")), /WhatsApp de Ana/);
-  const numero = await decir("aut-4", "9 1111 2222");
+  const confirmacion = await decir("aut-4", "9 1111 2222");
+  assert.match(dicho(confirmacion), /Confírmame: le aviso a Ana al \+56 9 1111 2222/);
+  assert.equal(confirmacion.filter((m) => m.to === "56911112222").length, 0, "antes de confirmar no sale nada hacia la otra persona");
+  assert.equal(ficha().confianza_telefono, undefined);
+  const numero = await decir("aut-4b", "sí");
   assert.match(dicho(numero), /Anotado: le aviso a Ana \(\+56 9 1111 2222\)/);
   assert.match(dicho(numero), /Este trato se paga a 7 días/);
   assert.equal(numero.filter((m) => m.to === "56911112222").length, 1, "la copia del trato sale al confirmar el número");
