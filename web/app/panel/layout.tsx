@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { cookies, headers } from "next/headers";
 import { cookieSesionWhatsApp, tokenSesionWhatsApp } from "@/lib/auth/bearer";
 import { modoDemo } from "@/components/panel/lecturas";
+import { panelComercialActivo } from "@/components/panel/v2/modo";
 import "./panel.css";
 
 export const metadata: Metadata = {
@@ -31,6 +32,17 @@ async function CerrarSesion() {
   </form>;
 }
 
+async function NavegacionPanel() {
+  if (await panelComercialActivo()) return <nav className="panel-nav" aria-label="Área personal">
+    <Link href="/panel/comercial" prefetch={false}>Ventas y pagos</Link>
+    <Link href="/panel/historial" prefetch={false}>Historial anterior de WhatsApp</Link>
+  </nav>;
+  return <nav className="panel-nav" aria-label="Mi historial">
+    <Link href="/panel#ventas" prefetch={false}>Mis ventas</Link>
+    <Link href="/panel#conversacion" prefetch={false}>Conversación</Link>
+  </nav>;
+}
+
 export default function LayoutPanel({ children }: { children: ReactNode }) {
   return (
     <div className="panel-app">
@@ -40,10 +52,7 @@ export default function LayoutPanel({ children }: { children: ReactNode }) {
           <span className="panel-marca-icono" aria-hidden="true"><span className="brote" /></span>
           <span>Acordao <span className="panel-marca-ai">AI</span></span>
         </Link>
-        <nav className="panel-nav" aria-label="Mi historial">
-          <Link href="/panel#ventas" prefetch={false}>Mis ventas</Link>
-          <Link href="/panel#conversacion" prefetch={false}>Conversación</Link>
-        </nav>
+        <Suspense><NavegacionPanel /></Suspense>
         <Link className="panel-inicio" href="/"><Icono nombre="volver" size={16} /> Inicio de Acordao</Link>
       </header>
       <div className="panel-area">
