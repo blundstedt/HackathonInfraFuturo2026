@@ -186,7 +186,7 @@ export async function sintetizarVoz(texto: string): Promise<ArrayBuffer | null> 
   const res = await fetch(`${VOZ}/text-to-speech/${encodeURIComponent(process.env.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_64`, {
     method: "POST",
     headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY!, "content-type": "application/json" },
-    body: JSON.stringify({ text: texto, model_id: "eleven_multilingual_v2", language_code: "es" }),
+    body: JSON.stringify({ text: texto, model_id: "eleven_flash_v2_5", language_code: "es" }),
     signal: AbortSignal.timeout(25000),
   });
   if (!res.ok || !res.headers.get("content-type")?.startsWith("audio/")) return null;

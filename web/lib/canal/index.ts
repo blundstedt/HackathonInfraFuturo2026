@@ -176,23 +176,24 @@ const nuevoFlete = (s: string) => {
   return m[2] ? n * 1000 : n;
 };
 
-const SI = /^(s[ií]|si+|ya|dale|ok|acepto)$/i;
-const NO = /^no$/i;
+const SI = /^(s[ií]|si+|ya|dale|ok|acepto)[.!]?$/i;
+const NO = /^no[.!]?$/i;
 
 export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
   let texto = (e.texto ?? "").trim();
-  const respuesta = (e.boton ?? texto).trim();
   let out: Respuesta[];
 
   // Audio: ElevenLabs lo transcribe si hay ELEVENLABS_API_KEY; si no, se pide escribir.
   if (e.audio) {
     try {
-      texto = await transcribirAudio(Buffer.from(e.audio.base64, "base64").buffer as ArrayBuffer, e.audio.mimeType);
+      const bytes = Buffer.from(e.audio.base64, "base64");
+      texto = await transcribirAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer, e.audio.mimeType);
     } catch {
       return [{ tipo: "texto", texto: "Pronto podré escuchar tus audios. Por ahora escríbeme o mándame una foto.", voz: "Pronto podré escuchar tus audios." }];
     }
   }
+  const respuesta = (e.boton ?? texto).trim();
 
   if (/^reiniciar$/i.test(texto)) {
     await guardarConversacion(conversacionNueva(e.telefono));
@@ -208,11 +209,20 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     if (c.estado === "consentir" && SI.test(respuesta)) {
       c.consentimiento = true;
       c.estado = "inicio";
+      const pendiente = c.mensajePendiente;
+      c.mensajePendiente = undefined;
+      if (pendiente) {
+        // Lo que mandó antes de aceptar (por ejemplo un audio con las ofertas) se atiende ahora.
+        await guardarConversacion(c);
+        return [{ tipo: "texto", texto: "Gracias. Ahora reviso lo que me mandaste." }, ...(await procesarMensaje({ telefono: e.telefono, texto: pendiente }))];
+      }
       out = [{ tipo: "texto", texto: "Gracias. Mándame las ofertas que tienes por tu cosecha: quién compra, cuántos kilos, a qué precio y quién paga el flete.", voz: "Gracias. Mándame las ofertas que tienes por tu cosecha." }];
     } else if (c.estado === "consentir" && NO.test(respuesta)) {
       out = [{ tipo: "texto", texto: "Bueno, no guardo nada. Si cambias de idea, escríbeme.", voz: "Bueno, no guardo nada." }];
     } else {
       c.estado = "consentir";
+      // Un mensaje largo antes de aceptar se guarda para atenderlo apenas diga que sí.
+      if (texto.length > 40) c.mensajePendiente = texto;
       out = [{ tipo: "botones", texto: AVISO_CONSENTIMIENTO, botones: ["Sí", "No"], voz: AVISO_CONSENTIMIENTO }];
     }
   } else if (/(cu[aá]nto me (pagaron|han pagado)|historial|c[oó]mo me fue)/i.test(texto)) {
@@ -240,7 +250,9 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     c.reclamoPendiente = undefined;
   } else if (c.estado === "esperando_rechazo" && texto) {
     const n = texto.match(/(\d+[.,]?\d*)/);
-    c.rechazoSupuesto = n ? Number(n[1].replace(",", ".")) / 100 : 0.04;
+    // En un audio el número puede venir escrito ("cuatro de cada cien").
+    const palabra = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte"].findIndex((p) => new RegExp(`\\b${p}\\b`, "i").test(texto));
+    c.rechazoSupuesto = n ? Number(n[1].replace(",", ".")) / 100 : palabra >= 0 ? palabra / 100 : 0.04;
     c.rechazoConfirmado = true;
     out = await respuestaComparacion(c);
   } else if (e.boton && c.estado === "confirmando_liquidacion") {
