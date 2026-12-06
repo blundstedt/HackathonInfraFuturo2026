@@ -26,7 +26,7 @@ test("caso de la cebolla de punta a punta", { timeout: 180000 }, async () => {
 
   const comparacion = await enviar({ texto: "4" });
   assert.match(comparacion, /Te conviene Valle Sur: te deja \$2\.757\.600/);
-  assert.match(comparacion, /más de 520 kilos/);
+  assert.match(comparacion, /más de unos 530 kilos/);
 
   assert.match(await enviar({ boton: "Sí" }), /Anotado el trato con Valle Sur/);
   assert.match(await enviar({ texto: "mi acuerdo" }), /Valle Sur.*9\.000 kg/);

@@ -2,7 +2,7 @@
 // Regla de diseño: audio corto + una línea con la cifra clave, botones en vez de escribir.
 import { obtenerConversacion, guardarConversacion, conversacionNueva, type Conversacion } from "@/lib/db";
 import { verificarComprador } from "@/lib/fuentes";
-import { extraerLiquidacion, extraerOfertas, transcribirAudio } from "@/lib/ia";
+import { extraerLiquidacion, extraerOfertas, interpretarMensaje, transcribirAudio, type Interpretacion } from "@/lib/ia";
 import { clp, compararOfertas, conciliarLiquidacion } from "@/lib/motor";
 
 export type Respuesta =
@@ -22,8 +22,8 @@ export interface Entrada {
 const PERSONA_CONFIANZA = "Carla (hija)"; // MOCK: en el producto la agrega el agricultor reenviando un contacto
 
 const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
-// Redondea los kilos del umbral hacia abajo, a la decena, para no prometer de más.
-const kgUmbral = (r: number, vol: number) => Math.floor((r * vol) / 10) * 10;
+// Kilos del umbral redondeados a la decena (se dice "unos"): con 9.000 kg y 5,88% son 529 kg, "unos 530 kilos".
+const kgUmbral = (r: number, vol: number) => Math.round((r * vol) / 10) * 10;
 
 // Croma: busca al comprador en fallos civiles. Sin CROMA_API_KEY (o si falla) no se dice nada.
 async function revisarComprador(nombre: string): Promise<string | null> {
@@ -55,15 +55,15 @@ async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
     const limite = kgUmbral(comp.umbralRechazo, c.volumenKg!);
     partes.push(
       sensible.id === mejor.id
-        ? `Calculé con ${kg(c.rechazoSupuesto * c.volumenKg!)} rechazados. Ojo: si te rechazan más de ${kg(limite)}, te conviene más ${otro.comprador.nombre}.`
-        : `${sensible.comprador.nombre} te convendría solo si te rechazan menos de ${kg(limite)}.`,
+        ? `Calculé con ${kg(c.rechazoSupuesto * c.volumenKg!)} rechazados. Ojo: si te rechazan más de unos ${kg(limite)}, te conviene más ${otro.comprador.nombre}.`
+        : `${sensible.comprador.nombre} te convendría solo si te rechazan menos de unos ${kg(limite)}.`,
     );
   }
   else if (s && (m.neto - s.neto) / m.neto < 0.03) partes.push("La diferencia es chica: si tienes dudas del comprador, cualquiera de las dos sirve.");
   const revision = await revisarComprador(mejor.comprador.nombre);
   if (revision) partes.push(revision);
   partes.push(`¿Cierras el trato con ${mejor.comprador.nombre}?`);
-  return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz: `${partes[0]} ¿Cierras el trato con ${mejor.comprador.nombre}?` }];
+  return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz: `Te conviene ${mejor.comprador.nombre}: te deja ${clp(m.neto)}. ¿Cierras el trato?` }];
 }
 
 // Pregunta el rechazo solo si alguna oferta paga solo lo aceptado (ahí el rechazo cambia la cuenta).
@@ -176,8 +176,86 @@ const nuevoFlete = (s: string) => {
   return m[2] ? n * 1000 : n;
 };
 
-const SI = /^(s[ií]|si+|ya|dale|ok|acepto)[.!]?$/i;
-const NO = /^no[.!]?$/i;
+const SI = /^(s[ií]+|ya( po)?|dale( nom[aá]s)?|ok(ey)?|bueno( ya)?|claro|de acuerdo|acepto|obvio|s[ií],? po)[.!]*$/i;
+const NO = /^(no+( po)?|nada|para nada|todav[ií]a no)[.!]*$/i;
+const ESPERA_BOTON = ["consentir", "esperando_trato", "confirmando_cargo", "ofreciendo_reclamo", "confirmando_liquidacion", "confirmando_borrado"];
+const EMPEZAR_DE_NUEVO = { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined } as const;
+
+// Busca la oferta por el nombre que dijo la persona ("Don Pato", "don pato", "Pato").
+function buscarOferta(c: Conversacion, nombre?: string) {
+  if (!nombre) return undefined;
+  const n = nombre.toLowerCase();
+  return c.ofertas.find((o) => o.comprador.nombre.toLowerCase() === n) ?? c.ofertas.find((o) => n.includes(o.comprador.nombre.toLowerCase()) || o.comprador.nombre.toLowerCase().includes(n));
+}
+
+// Lo que la IA necesita saber para interpretar: el paso actual, la última pregunta y las cifras del motor.
+function contextoParaIa(c: Conversacion) {
+  const ultima = (c.ultimaRespuesta as Respuesta[] | undefined)?.map((r) => ("texto" in r ? r.texto : r.tipo === "imagen" ? r.pie : "")).join("\n");
+  return {
+    estado: c.estado,
+    ultimaPreguntaDelBot: ultima?.slice(-600),
+    volumenKg: c.volumenKg,
+    ofertas: c.ofertas.map((o) => ({ comprador: o.comprador.nombre, modalidad: o.modalidad, precio: o.precioUnitario, kgPorCaja: o.kgPorCaja, flete: o.fleteCargoAgricultor, pagaSoloAceptado: o.pagaSoloAceptado })),
+    resultados: c.comparacion?.resultados.map((r) => ({ comprador: c.ofertas.find((o) => o.id === r.ofertaId)?.comprador.nombre, teDeja: r.neto })),
+    rechazoSupuestoPorcentaje: c.comparacion ? Math.round(c.rechazoSupuesto * 1000) / 10 : undefined,
+    trato: c.acuerdo ? { comprador: c.acuerdo.oferta.comprador.nombre, volumenKg: c.acuerdo.volumenKg } : undefined,
+    totalPagadoLeido: c.lecturaPendiente?.totalPagado ?? c.ultimaConciliacion?.netoPagado,
+  };
+}
+
+// Cifras que la IA puede usar en una respuesta libre: solo las del contexto. Si inventa otra, no se manda.
+function cifrasPermitidas(c: Conversacion): Set<number> {
+  const s = new Set<number>();
+  const agregar = (n?: number) => n != null && s.add(Math.round(n));
+  agregar(c.volumenKg);
+  c.ofertas.forEach((o) => [o.precioUnitario, o.kgPorCaja, o.fleteCargoAgricultor].forEach(agregar));
+  c.comparacion?.resultados.forEach((r) => agregar(r.neto));
+  const [a, b] = [...(c.comparacion?.resultados ?? [])].sort((x, y) => y.neto - x.neto);
+  if (a && b) agregar(a.neto - b.neto);
+  if (c.comparacion) [c.rechazoSupuesto * 100, c.rechazoSupuesto * (c.volumenKg ?? 0)].forEach(agregar);
+  if (c.comparacion?.umbralRechazo != null && c.volumenKg) [c.comparacion.umbralRechazo * c.volumenKg, Math.round((c.comparacion.umbralRechazo * c.volumenKg) / 10) * 10].forEach(agregar);
+  agregar(c.lecturaPendiente?.totalPagado);
+  agregar(c.ultimaConciliacion?.netoPagado);
+  c.historial.forEach((h) => [h.netoPagado, h.cobrosNoAcordados, h.volumenKg].forEach(agregar));
+  [100, 18].forEach(agregar);
+  return s;
+}
+
+const cifrasDe = (t: string) => [...t.matchAll(/\d[\d.]*(?:,\d+)?/g)].map((m) => Math.round(Number(m[0].replace(/\./g, "").replace(",", "."))));
+
+// Intenciones que no dependen del paso: pregunta libre, empezar de nuevo, pedir a una persona.
+async function responderIntencion(c: Conversacion, i: Interpretacion): Promise<Respuesta[] | null> {
+  if (i.intencion === "pregunta_libre" && i.respuesta) {
+    const permitidas = cifrasPermitidas(c);
+    const segura = cifrasDe(i.respuesta).every((n) => n < 10 || permitidas.has(n));
+    const texto = segura ? i.respuesta : "Esa cifra no la tengo calculada. Mándame los datos y te la saco.";
+    const out: Respuesta[] = [{ tipo: "texto", texto, voz: texto }];
+    // Si estaba esperando un sí o no, se vuelve a dejar la pregunta.
+    const pendiente = ESPERA_BOTON.includes(c.estado) ? (c.ultimaRespuesta as Respuesta[] | undefined)?.findLast((r) => r.tipo === "botones") : undefined;
+    if (pendiente?.tipo === "botones") {
+      const pregunta = pendiente.texto.split("\n\n").at(-1)!;
+      out.push({ tipo: "botones", texto: pregunta, botones: pendiente.botones, voz: pregunta });
+    }
+    return out;
+  }
+  if (i.intencion === "empezar_de_nuevo" && i.confianza >= 0.6) {
+    if (c.acuerdo) {
+      // Un trato anotado no se borra sin preguntar.
+      c.estado = "confirmando_borrado";
+      const texto = `¿Borro también el trato con ${c.acuerdo.oferta.comprador.nombre}?`;
+      return [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+    }
+    Object.assign(c, EMPEZAR_DE_NUEVO);
+    return [{ tipo: "texto", texto: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes.", voz: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes." }];
+  }
+  if (i.intencion === "hablar_con_persona" && i.confianza >= 0.6) {
+    return [
+      { tipo: "texto", texto: `Le aviso a ${PERSONA_CONFIANZA} para que te ayude. Mientras, puedes decir "repetir".`, voz: `Le aviso a ${PERSONA_CONFIANZA} para que te ayude.` },
+      { tipo: "aviso", texto: `[SIMULADO] Aviso enviado por WhatsApp a tu persona de confianza: ${PERSONA_CONFIANZA}.` },
+    ];
+  }
+  return null;
+}
 
 export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
@@ -193,16 +271,51 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
       return [{ tipo: "texto", texto: "Pronto podré escuchar tus audios. Por ahora escríbeme o mándame una foto.", voz: "Pronto podré escuchar tus audios." }];
     }
   }
-  const respuesta = (e.boton ?? texto).trim();
-
   if (/^reiniciar$/i.test(texto)) {
     await guardarConversacion(conversacionNueva(e.telefono));
     return [{ tipo: "aviso", texto: "Conversación reiniciada." }];
   }
 
+  // Lo escrito o hablado se interpreta: un "ya po" vale como el botón "Sí", "con Don Pato" elige comprador, etc.
+  let boton = e.boton;
+  let interp: Interpretacion | undefined;
+  const esperaBoton = ESPERA_BOTON.includes(c.estado);
+  if (!boton && texto) {
+    if (SI.test(texto)) boton = "Sí";
+    else if (NO.test(texto)) boton = "No";
+    else if (/^repet\w*$/i.test(texto)) boton = "Repetir";
+    else if (esperaBoton || c.estado === "esperando_rechazo" || texto.length <= 200) {
+      try {
+        interp = await interpretarMensaje(texto, contextoParaIa(c));
+      } catch (err) {
+        console.error(`[canal] interpretar: ${String(err).slice(0, 200)}`); // sin IA se sigue con las reglas de siempre
+      }
+    }
+  }
+  if (interp && esperaBoton && interp.confianza >= 0.6) {
+    if (interp.intencion === "aceptar") boton = "Sí";
+    else if (interp.intencion === "rechazar") boton = "No";
+    else if (interp.intencion === "elegir_comprador" && c.estado === "esperando_trato") {
+      const o = buscarOferta(c, interp.comprador);
+      if (o) boton = `Cerrar con ${o.id}`;
+    }
+  }
+  const respuesta = (boton ?? texto).trim();
+
   // "repetir": vuelve a mandar la última respuesta (salvo al confirmar la foto, donde relee lo leído).
-  if (/^repetir$/i.test(respuesta) && c.estado !== "confirmando_liquidacion" && c.ultimaRespuesta?.length) {
+  if ((/^repetir$/i.test(respuesta) || interp?.intencion === "repetir") && c.estado !== "confirmando_liquidacion" && c.ultimaRespuesta?.length) {
     return c.ultimaRespuesta as Respuesta[];
+  }
+
+  const especial = c.consentimiento && interp && !boton ? await responderIntencion(c, interp) : null;
+  if (especial) {
+    await guardarConversacion(c);
+    return especial;
+  }
+  // Duda en un paso que espera sí o no: se pregunta de nuevo, sin avanzar.
+  if (interp && esperaBoton && c.estado !== "consentir" && !boton && nuevoFlete(texto) === null && ["aceptar", "rechazar", "elegir_comprador", "no_entendi"].includes(interp.intencion)) {
+    const ultima = (c.ultimaRespuesta as Respuesta[] | undefined)?.findLast((r) => r.tipo === "botones");
+    return [{ tipo: "botones", texto: "Para estar seguro, ¿me dices sí o no?", botones: ultima?.tipo === "botones" ? ultima.botones : ["Sí", "No"], voz: "Para estar seguro, ¿me dices sí o no?" }];
   }
 
   if (!c.consentimiento) {
@@ -231,33 +344,44 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     out = c.acuerdo
       ? [{ tipo: "texto", texto: `Tu trato con ${c.acuerdo.oferta.comprador.nombre} (${new Date(c.acuerdo.fecha).toLocaleDateString("es-CL")}): ${detalleTrato(c.acuerdo.oferta, c.acuerdo.volumenKg)}. Sin otros descuentos.`, voz: `Tu trato es con ${c.acuerdo.oferta.comprador.nombre}.` }]
       : [{ tipo: "texto", texto: "Todavía no tienes un trato anotado. Mándame las ofertas y te ayudo a elegir.", voz: "Todavía no tienes un trato anotado." }];
-  } else if (e.boton && c.estado === "esperando_trato") {
-    if (e.boton === "Sí") out = cerrarTrato(c, c.comparacion!.mejorOfertaId);
-    else if (e.boton === "No") out = [{ tipo: "botones", texto: "¿Con quién cierras entonces?", botones: c.ofertas.map((o) => `Cerrar con ${o.id}`) }];
-    else out = cerrarTrato(c, e.boton.replace("Cerrar con ", ""));
-  } else if (e.boton && c.estado === "confirmando_cargo") {
-    if (e.boton === "Sí") {
+  } else if (boton && c.estado === "esperando_trato") {
+    if (boton === "Sí") out = cerrarTrato(c, c.comparacion!.mejorOfertaId);
+    else if (boton === "No") out = [{ tipo: "botones", texto: "¿Con quién cierras entonces?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
+    else {
+      const elegido = boton.replace("Cerrar con ", "");
+      const id = c.ofertas.find((o) => o.id === elegido)?.id ?? buscarOferta(c, elegido)?.id;
+      out = id ? cerrarTrato(c, id) : [{ tipo: "botones", texto: "¿Con quién cierras?", botones: c.ofertas.map((o) => o.comprador.nombre) }];
+    }
+  } else if (boton && c.estado === "confirmando_borrado") {
+    if (boton === "Sí") Object.assign(c, EMPEZAR_DE_NUEVO, { acuerdo: undefined });
+    else c.estado = "acordado";
+    out = boton === "Sí"
+      ? [{ tipo: "texto", texto: "Listo, borré el trato. Cuéntame las ofertas que tienes.", voz: "Listo, borré el trato. Cuéntame las ofertas que tienes." }]
+      : [{ tipo: "texto", texto: "Bueno, dejo el trato como estaba.", voz: "Bueno, dejo el trato como estaba." }];
+  } else if (boton && c.estado === "confirmando_cargo") {
+    if (boton === "Sí") {
       // Estaba acordado: se suma al trato y se vuelve a revisar.
       const a = c.acuerdo!;
       a.oferta = { ...a.oferta, cargosDeclarados: [...a.oferta.cargosDeclarados, ...c.cargosEnDuda!.map((x) => ({ concepto: x.concepto, montoFijo: x.monto }))] };
       out = auditar(c, true);
     } else out = auditar(c, true);
-  } else if (e.boton && c.estado === "ofreciendo_reclamo") {
+  } else if (boton && c.estado === "ofreciendo_reclamo") {
     c.estado = "inicio";
-    out = e.boton === "Sí"
+    out = boton === "Sí"
       ? [{ tipo: "texto", texto: "Aquí va el mensaje. Reenvíaselo tal cual al comprador:" }, { tipo: "texto", texto: mensajeReclamo(c), voz: "Te dejé el mensaje de reclamo listo para reenviar." }]
       : [{ tipo: "texto", texto: "Bueno. Si cambias de idea, la tarjeta del reclamo te sirve igual.", voz: "Bueno." }];
     c.reclamoPendiente = undefined;
   } else if (c.estado === "esperando_rechazo" && texto) {
-    const n = texto.match(/(\d+[.,]?\d*)/);
+    const n = interp?.rechazoPorcentaje != null ? [, String(interp.rechazoPorcentaje)] : texto.match(/(\d+[.,]?\d*)/);
     // En un audio el número puede venir escrito ("cuatro de cada cien").
     const palabra = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte"].findIndex((p) => new RegExp(`\\b${p}\\b`, "i").test(texto));
-    c.rechazoSupuesto = n ? Number(n[1].replace(",", ".")) / 100 : palabra >= 0 ? palabra / 100 : 0.04;
+    c.rechazoSupuesto = n ? Number(n[1]!.replace(",", ".")) / 100 : palabra >= 0 ? palabra / 100 : 0.04;
     c.rechazoConfirmado = true;
     out = await respuestaComparacion(c);
-  } else if (e.boton && c.estado === "confirmando_liquidacion") {
-    if (e.boton === "Sí") out = auditar(c);
-    else if (e.boton === "Repetir") out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"] }];
+    if (!n && palabra < 0) out = [{ tipo: "texto", texto: "Calculé con 4 de cada 100 kilos rechazados, que es lo normal." }, ...out];
+  } else if (boton && c.estado === "confirmando_liquidacion") {
+    if (boton === "Sí") out = auditar(c);
+    else if (boton === "Repetir") out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"] }];
     else {
       c.estado = "acordado";
       out = [{ tipo: "texto", texto: "Ok. Mándame otra foto, más cerca y con buena luz.", voz: "Mándame otra foto, más cerca y con buena luz." }];
@@ -269,8 +393,11 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
       c.estado = "confirmando_liquidacion";
       out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"], voz: `Leí que te pagaron ${clp(c.lecturaPendiente.totalPagado)}. ¿Está bien?` }];
     }
-  } else if (c.ofertas.length >= 2 && nuevoFlete(texto) !== null) {
-    const nuevo = nuevoFlete(texto)!;
+  } else if (c.ofertas.length >= 2 && interp?.intencion === "corregir_dato" && interp.volumenKg && !interp.fleteNuevo) {
+    c.volumenKg = interp.volumenKg;
+    out = [{ tipo: "aviso", texto: `Kilos actualizados a ${c.volumenKg.toLocaleString("es-CL")}.` }, ...(await respuestaComparacion(c))];
+  } else if (c.ofertas.length >= 2 && (nuevoFlete(texto) !== null || (interp?.intencion === "corregir_dato" && interp.fleteNuevo))) {
+    const nuevo = interp?.fleteNuevo || nuevoFlete(texto)!;
     c.ofertas = c.ofertas.map((o) => (o.fleteCargoAgricultor > 0 ? { ...o, fleteCargoAgricultor: nuevo } : o));
     out = [{ tipo: "aviso", texto: `Flete actualizado a ${clp(nuevo)}.` }, ...(await respuestaComparacion(c))];
   } else if (texto.length <= 80 && /rechaz/i.test(texto) && c.ofertas.length >= 2 && /(\d+[.,]?\d*)\s*%/.test(texto)) {

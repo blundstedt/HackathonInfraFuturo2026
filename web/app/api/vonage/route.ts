@@ -3,7 +3,10 @@
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { esMensajeNuevo } from "@/lib/db";
+import { registrarTurno } from "@/lib/db/mensajes";
 import { sintetizarVoz } from "@/lib/ia";
+import { subirNotaDeVoz, subirTarjeta, usarStorage } from "@/lib/media";
+import { GET as tarjeta } from "../tarjeta/route";
 
 export const maxDuration = 60;
 
@@ -26,15 +29,19 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
   if (r.tipo === "imagen") {
     // El pie va como leyenda de la imagen. Si WhatsApp rechaza la imagen, se reenvía como texto (salvo que sea solo una etiqueta).
     if (!r.pieOpcional) respaldo = r.pie;
-    // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
-    const query = r.url.split("?")[1] ?? "";
-    const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
-    if (!process.env.VERCEL) tarjetas.set(id, query);
-    r = { ...r, url: `/api/tarjeta/${id}.png` };
+    const publica = usarStorage() ? await tarjetaEnStorage(r.url) : null;
+    if (publica) r = { ...r, url: publica };
+    else {
+      // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
+      const query = r.url.split("?")[1] ?? "";
+      const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
+      if (!process.env.VERCEL) tarjetas.set(id, query);
+      r = { ...r, url: `${origen}/api/tarjeta/${id}.png` };
+    }
   }
   const cuerpo =
     r.tipo === "imagen"
-      ? { ...base, message_type: "image", image: { url: origen + r.url, caption: r.pie } }
+      ? { ...base, message_type: "image", image: { url: r.url, caption: r.pie } }
       : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
   const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
   if (res.ok && "voz" in r && r.voz) await enviarVoz(to, from, r.voz, origen);
@@ -50,15 +57,35 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
 // Nota de voz corta con ElevenLabs, después del texto. Se genera antes de avisar a Vonage para que la descarga sea rápida.
 const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
 async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
+  if (usarStorage()) {
+    const url = await subirNotaDeVoz(texto).catch((e) => (console.error(`[media] voz: ${e instanceof Error ? e.message : e}`), null));
+    if (url) return enviarAudio(to, from, url);
+  }
   const audio = await sintetizarVoz(texto).catch(() => null);
   if (!audio) return;
   const clave = Buffer.from(texto).toString("base64url");
   audios.set(clave, audio);
   setTimeout(() => audios.delete(clave), 10 * 60 * 1000);
+  await enviarAudio(to, from, `${origen}/api/voz/${clave}.mp3`);
+}
+
+async function enviarAudio(to: string, from: string, url: string): Promise<void> {
   await new Promise((ok) => setTimeout(ok, 1100));
-  const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url: `${origen}/api/voz/${clave}.mp3` } };
+  const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url } };
   const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
   if (!res.ok) console.error(`[vonage] audio ${res.status}: ${(await res.text()).slice(0, 300)}`);
+}
+
+// Con MEDIA_STORAGE=1: genera la tarjeta acá mismo y la sube a Supabase. Si algo falla, se usa el link de siempre.
+async function tarjetaEnStorage(url: string): Promise<string | null> {
+  try {
+    const res = await tarjeta(new Request(`http://local${url}`));
+    if (!res.ok) throw new Error(`tarjeta ${res.status}`);
+    return await subirTarjeta(await res.arrayBuffer());
+  } catch (e) {
+    console.error(`[media] tarjeta: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
 }
 
 async function bajarImagen(url: string) {
@@ -98,6 +125,16 @@ export async function POST(request: Request) {
     } catch (e) {
       respuestas = [{ tipo: "texto", texto: `Tuve un problema: ${e instanceof Error ? e.message : String(e)}` }];
     }
+    // Historial para el panel: lo que mandó el agricultor y lo que respondió el bot (también "Repetir").
+    // El ID del mensaje de Vonage evita duplicados si Vonage reintenta.
+    const entrada = { direccion: "entrante" as const, tipo: String(m.message_type), contenido: cuerpo || null, detalle: m.message_type === "text" ? null : { url: m.image?.url ?? m.audio?.url ?? null } };
+    const salidas = respuestas.map((r) => ({
+      direccion: "saliente" as const,
+      tipo: r.tipo,
+      contenido: r.tipo === "imagen" ? r.pie : r.texto,
+      detalle: r.tipo === "botones" ? { botones: r.botones } : r.tipo === "imagen" ? { url: r.url } : null,
+    }));
+    await registrarTurno(m.from, entrada, salidas, `vonage:${m.message_uuid ?? Date.now()}`).catch((e) => console.error(`[vonage] registrarTurno: ${String(e).slice(0, 200)}`));
     for (const r of respuestas) {
       if (r.tipo === "aviso" && r.texto.startsWith("[SIMULADO]")) continue; // la copia a la persona de confianza sigue simulada
       await enviar(m.from, m.to, r, origen);
