@@ -23,6 +23,10 @@ process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-webhook-")));
 
 const db = crearSupabaseFalso();
 const objetos = new Map();
+const firmasSalientes = new Map();
+let bucketPublico = false;
+let firmaNoDisponible = false;
+let subidasSalientes = 0;
 const emisiones = [];
 let impedirGuardado = false;
 let rechazarComprobante = false;
@@ -43,6 +47,21 @@ globalThis.fetch = async (url, init = {}) => {
       emisiones.push(parametros);
       return Response.json({ caso_id: "86d00000-0000-4000-8000-000000000001", expira_en: "2026-12-13T00:00:00Z" });
     }
+    if (u.pathname === "/storage/v1/bucket/medios") return Response.json({ public: bucketPublico });
+    if (u.pathname.startsWith("/storage/v1/object/sign/medios/salientes/")) {
+      assert.deepEqual(JSON.parse(init.body), { expiresIn: 300 });
+      if (firmaNoDisponible) return new Response(null, { status: 503 });
+      const signedURL = u.pathname.slice("/storage/v1".length) + "?token=firma-solo-para-vonage";
+      firmasSalientes.set(u.pathname, signedURL);
+      return Response.json({ signedURL });
+    }
+    if (u.pathname.startsWith("/storage/v1/object/medios/salientes/")) {
+      subidasSalientes++;
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.get("cache-control"), "0");
+      assert.match(init.headers.get("content-type"), /^(image\/png|audio\/ogg)$/);
+      return Response.json({});
+    }
     if (u.pathname.startsWith("/storage/v1/object/medios/")) {
       assert.equal(init.method, "POST");
       assert.equal(init.headers.get("cache-control"), "0");
@@ -51,6 +70,10 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (u.pathname === "/rest/v1/rpc/expediente_resolver") return Response.json("86d00000-0000-4000-8000-000000000001");
     return db.atender(u, init);
+  }
+  if (u.hostname === "api.elevenlabs.io") {
+    assert.equal(u.searchParams.get("output_format"), "opus_48000_32");
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/ogg" } });
   }
   if (u.hostname === "api-us.nexmo.com" && u.pathname === "/v3/media/audio") {
     return new Response(contenidoAudio, { headers: { "content-type": "audio/ogg" } });
@@ -72,6 +95,8 @@ globalThis.fetch = async (url, init = {}) => {
 register("./cargador.mjs", import.meta.url);
 register("./cargador-rutas.mjs", import.meta.url);
 const { POST } = await import("../../app/api/vonage/route.ts");
+const { GET: obtenerTarjetaLocal } = await import("../../app/api/tarjeta/[archivo]/route.ts");
+const { GET: obtenerVozLocal } = await import("../../app/api/voz/[archivo]/route.ts");
 
 const { POST: postTwilio } = await import("../../app/api/twilio/route.ts");
 
@@ -288,4 +313,106 @@ test("Twilio rechaza una petición sin su firma aun con la cuenta configurada", 
   const canonico = url + [...body].sort(([a], [b]) => a.localeCompare(b)).flat().join("");
   const firma = createHmac("sha1", token).update(canonico).digest("base64");
   assert.equal((await solicitar(firma)).status, 200);
+});
+
+test("Vercel entrega tarjeta y voz con firmas cortas del bucket privado", { timeout: 15000 }, async () => {
+  const desde = enviados.length;
+  process.env.VERCEL = "1";
+  process.env.ELEVENLABS_API_KEY = "voz-de-prueba";
+  process.env.ELEVENLABS_VOICE_ID = "voz-de-prueba";
+  try {
+    prepararCierre();
+    await postear(evento("medios-firmados", "sí"));
+    await esperarTareas();
+    await postear(evento("voz-firmada", "mi acuerdo"));
+    await esperarTareas();
+  } finally {
+    delete process.env.VERCEL;
+    delete process.env.ELEVENLABS_API_KEY;
+    delete process.env.ELEVENLABS_VOICE_ID;
+  }
+
+  const entregas = enviados.slice(desde);
+  const imagen = new URL(entregas.find(m => m.message_type === "image")?.image.url);
+  const audio = new URL(entregas.find(m => m.message_type === "audio")?.audio.url);
+  for (const url of [imagen, audio]) {
+    assert.equal(url.origin, SUPABASE_URL);
+    assert.equal(url.searchParams.get("token"), "firma-solo-para-vonage");
+    assert.equal(firmasSalientes.get(url.pathname), url.pathname.slice("/storage/v1".length) + url.search);
+  }
+  assert.match(imagen.pathname, /^\/storage\/v1\/object\/sign\/medios\/salientes\/tarjetas\/[0-9a-f]{64}\.png$/);
+  assert.match(audio.pathname, /^\/storage\/v1\/object\/sign\/medios\/salientes\/voz\/[0-9a-f]{64}\.ogg$/);
+  assert.doesNotMatch(JSON.stringify(db.tabla("mensajes")), /firma-solo-para-vonage/);
+});
+
+test("si falla la firma de Storage, Vonage envía la descripción y omite los medios", { timeout: 15000 }, async () => {
+  const desde = enviados.length;
+  process.env.VERCEL = "1";
+  process.env.ELEVENLABS_API_KEY = "voz-de-prueba";
+  process.env.ELEVENLABS_VOICE_ID = "voz-de-prueba";
+  firmaNoDisponible = true;
+  try {
+    prepararCierre();
+    await postear(evento("tarjeta-sin-firma", "sí"));
+    await esperarTareas();
+    await postear(evento("voz-sin-firma", "mi acuerdo"));
+    await esperarTareas();
+  } finally {
+    delete process.env.VERCEL;
+    delete process.env.ELEVENLABS_API_KEY;
+    delete process.env.ELEVENLABS_VOICE_ID;
+    firmaNoDisponible = false;
+  }
+  const entregas = enviados.slice(desde);
+  assert.ok(entregas.some(m => /Anotado el trato/.test(m.text)));
+  assert.ok(entregas.every(m => !m.text.includes("Guarda esta tarjeta")));
+  assert.ok(entregas.some(m => /Tu trato con/.test(m.text)));
+  assert.ok(entregas.every(m => m.message_type === "text"));
+});
+
+test("Vonage no sube una tarjeta si el bucket está público", { timeout: 10000 }, async () => {
+  const subidasAntes = subidasSalientes;
+  const desde = enviados.length;
+  process.env.VERCEL = "1";
+  bucketPublico = true;
+  try {
+    prepararCierre();
+    await postear(evento("bucket-publico", "sí"));
+    await esperarTareas();
+  } finally {
+    delete process.env.VERCEL;
+    bucketPublico = false;
+  }
+  assert.equal(subidasSalientes, subidasAntes);
+  assert.ok(enviados.slice(desde).some(m => /Anotado el trato/.test(m.text)));
+  assert.ok(enviados.slice(desde).every(m => m.message_type === "text"));
+});
+
+test("los respaldos locales sólo sirven claves existentes y en Vercel responden 404", async () => {
+  const id = crypto.randomUUID();
+  const pedir = archivo => obtenerVozLocal(new Request("http://localhost/api/voz/" + archivo), {
+    params: Promise.resolve({ archivo }),
+  });
+  const pedirTarjeta = archivo => obtenerTarjetaLocal(new Request("http://localhost/api/tarjeta/" + archivo), {
+    params: Promise.resolve({ archivo }),
+  });
+  globalThis.__audios.set(id, new Uint8Array([1, 2, 3]).buffer);
+  globalThis.__tarjetas.set(id, "tipo=trato");
+  try {
+    const local = await pedir(id + ".mp3");
+    assert.equal(local.status, 200);
+    assert.equal(local.headers.get("cache-control"), "private, no-store");
+    assert.equal((await pedir(Buffer.from("texto de prueba").toString("base64url") + ".mp3")).status, 404);
+    const tarjeta = await pedirTarjeta(id + ".png");
+    assert.equal(tarjeta.status, 200);
+    assert.equal(tarjeta.headers.get("cache-control"), "private, no-store");
+    assert.equal((await pedirTarjeta(Buffer.from("tipo=trato").toString("base64url") + ".png")).status, 404);
+    process.env.VERCEL = "1";
+    assert.equal((await pedir(id + ".mp3")).status, 404);
+    assert.equal((await pedirTarjeta(id + ".png")).status, 404);
+  } finally {
+    delete process.env.VERCEL;
+    globalThis.__audios.delete(id);
+    globalThis.__tarjetas.delete(id);
+  }
 });

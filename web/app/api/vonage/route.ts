@@ -1,5 +1,6 @@
 // Webhook de WhatsApp vía el Messages Sandbox de Vonage. Usa la misma lógica del bot que el simulador.
 // Vonage exige un 200 rápido: se responde al tiro y el bot contesta después con la API de mensajes.
+import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
 import { enlaceComprobante } from "@/lib/canal/expediente";
@@ -32,26 +33,33 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
   let respaldo: string | undefined;
   if (r.tipo === "imagen") {
     // El pie va como leyenda de la imagen. Si WhatsApp rechaza la imagen, se reenvía como texto (salvo que sea solo una etiqueta).
-    if (!r.pieOpcional) respaldo = r.pie;
-    const publica = usarStorage() ? await tarjetaEnStorage(r.url) : null;
-    if (publica) r = { ...r, url: publica };
-    else {
-      // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
+    if (!r.pieOpcional) respaldo = r.pie.split("\n\n", 1)[0];
+    if (usarStorage()) {
+      const firmada = await tarjetaEnStorage(r.url);
+      if (!firmada) return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
+      r = { ...r, url: firmada };
+    } else {
       const query = r.url.split("?")[1] ?? "";
-      const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
-      if (!process.env.VERCEL) tarjetas.set(id, query);
-      r = { ...r, url: `${origen}/api/tarjeta/${id}.png` };
+      const id = randomUUID();
+      tarjetas.set(id, query);
+      setTimeout(() => tarjetas.delete(id), 10 * 60 * 1000).unref();
+      r = { ...r, url: origen + "/api/tarjeta/" + id + ".png" };
     }
   }
   const cuerpo =
     r.tipo === "imagen"
       ? { ...base, message_type: "image", image: { url: r.url, caption: r.pie } }
       : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
-  const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-  if (res.ok && "voz" in r && r.voz) await enviarVoz(to, from, r.voz, origen);
-  if (!res.ok) {
-    console.error("[vonage] Vonage rechazó el envío.", res.status);
+  const res = await fetch(API, {
+    method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  }).catch(() => null);
+  if (!res?.ok) {
+    console.error("[vonage] No se pudo entregar el mensaje.", res?.status);
     return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
+  }
+  if ("voz" in r && r.voz) {
+    await enviarVoz(to, from, r.voz, origen).catch(() => console.error("[vonage] No se pudo enviar la nota de voz."));
   }
   const { message_uuid } = (await res.json().catch(() => ({}))) as { message_uuid?: string };
   if (message_uuid && respaldo) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
@@ -63,24 +71,25 @@ const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string
 async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
   if (usarStorage()) {
     const url = await subirNotaDeVoz(texto).catch(() => (console.error("[vonage] No se pudo preparar el adjunto saliente."), null));
-    if (url) return enviarAudio(to, from, url);
+    if (url) await enviarAudio(to, from, url);
+    return;
   }
   const audio = await sintetizarVoz(texto).catch(() => null);
   if (!audio) return;
-  const clave = Buffer.from(texto).toString("base64url");
+  const clave = randomUUID();
   audios.set(clave, audio);
-  setTimeout(() => audios.delete(clave), 10 * 60 * 1000);
+  setTimeout(() => audios.delete(clave), 10 * 60 * 1000).unref();
   await enviarAudio(to, from, `${origen}/api/voz/${clave}.mp3`);
 }
 
 async function enviarAudio(to: string, from: string, url: string): Promise<void> {
   await new Promise((ok) => setTimeout(ok, 1100));
   const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url } };
-  const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
   if (!res.ok) console.error("[vonage] Vonage rechazó el envío.", res.status);
 }
 
-// Con MEDIA_STORAGE=1: genera la tarjeta acá mismo y la sube a Supabase. Si algo falla, se usa el link de siempre.
+// Renderiza la tarjeta en el servidor y devuelve un enlace temporal al objeto privado.
 async function tarjetaEnStorage(url: string): Promise<string | null> {
   try {
     const res = await tarjeta(new Request(`http://local${url}`));
