@@ -18,6 +18,8 @@ test("la identidad del comando procede de la cookie resuelta y el origen se vali
   const servicio = { ejecutar(a) { assert.deepEqual(a, actor); llamadas++; return { ok: true }; } };
   for (const [request, sesion, cuota, esperado] of [
     [solicitud(consultar, { origin: "https://otro.invalid" }), session, disponible, 403],
+    [solicitud(consultar, { origin: "https://publico.invalid", host: "publico.invalid", "sec-fetch-site": "cross-site" }), session, disponible, 403],
+    [solicitud(consultar, { origin: "https://publico.invalid", host: "publico.invalid", "sec-fetch-site": "same-origin" }), session, disponible, 200],
     [solicitud(consultar), async () => null, disponible, 401],
     [solicitud(consultar), session, async () => false, 429],
     [solicitud({ ...consultar, actor }), session, disponible, 400],
@@ -28,7 +30,7 @@ test("la identidad del comando procede de la cookie resuelta y el origen se vali
     assert.equal(r.status, esperado);
     assert.match(r.headers.get("cache-control"), /no-store/);
   }
-  assert.equal(llamadas, 1);
+  assert.equal(llamadas, 2);
 });
 
 test("el servicio comprueba visibilidad, CAS y disponibilidad del motor", async () => {

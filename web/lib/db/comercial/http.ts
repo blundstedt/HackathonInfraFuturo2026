@@ -21,13 +21,20 @@ export async function cuotaComercial(actor: Actor) {
 }
 
 const estados = { invalid: 400, no_auth: 401, not_found: 404, conflict: 409, needs_confirmation: 409, unavailable: 503 };
+export function origenComercialValido(req: Request) {
+  if (![null, "same-origin"].includes(req.headers.get("sec-fetch-site"))) return false;
+  const destino = new URL(req.url);
+  // Next puede usar localhost internamente. Host conserva el destino solicitado por el navegador.
+  const protocolo = process.env.VERCEL === "1" ? "https:" : destino.protocol;
+  return req.headers.get("origin") === protocolo + "//" + (req.headers.get("host") ?? destino.host);
+}
 export function responder(resultado: Resultado) {
   return Response.json(resultado, { status: resultado.ok ? 200 : estados[resultado.codigo], headers: privado });
 }
 
 export async function servirComando(req: Request, servicio: ServicioComercial, sesion = sesionComercial, cuota = cuotaComercial) {
   try {
-    if (req.headers.get("origin") !== new URL(req.url).origin || ![null, "same-origin"].includes(req.headers.get("sec-fetch-site"))) return denegar(403, "no_auth", "Origen no autorizado.");
+    if (!origenComercialValido(req)) return denegar(403, "no_auth", "Origen no autorizado.");
     if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return denegar(400, "invalid", "Se requiere JSON.");
     const acceso = await sesion(req);
     if (!acceso) return denegar(401, "no_auth", "Se necesita una sesión vigente.");

@@ -1,6 +1,6 @@
 import { cookieSesionWhatsApp } from "../../../../lib/auth/bearer.ts";
 import { leerCuerpo } from "../../../../lib/auth/cuerpo.ts";
-import { cuotaComercial, denegar, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
+import { cuotaComercial, denegar, origenComercialValido, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
 import { confirmarPrivacidad, prepararPrivacidad } from "../../../../lib/db/confianza.ts";
 import type { Privacidad } from "../../../../lib/db/confianza.ts";
 
@@ -31,7 +31,7 @@ export async function servirPrivacidad(req: Request, {
 } = {}) {
   try {
     const url = new URL(req.url);
-    if (req.headers.get("origin") !== url.origin || ![null, "same-origin"].includes(req.headers.get("sec-fetch-site"))) {
+    if (!origenComercialValido(req)) {
       return denegar(403, "no_auth", "Origen no autorizado.");
     }
     if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {

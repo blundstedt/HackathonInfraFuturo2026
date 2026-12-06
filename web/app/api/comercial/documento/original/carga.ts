@@ -1,6 +1,6 @@
 import type { ServicioComercial } from "../../../../../lib/comercial/contrato.ts";
 import { leerCuerpo } from "../../../../../lib/auth/cuerpo.ts";
-import { cuotaComercial, denegar, responder, sesionComercial } from "../../../../../lib/db/comercial/http.ts";
+import { cuotaComercial, denegar, origenComercialValido, responder, sesionComercial } from "../../../../../lib/db/comercial/http.ts";
 import { registrarOriginalComercial } from "../../../../../lib/db/comercial/originales.ts";
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -14,7 +14,7 @@ export async function servirCargaOriginal(req: Request, servicio: ServicioComerc
 } = {}) {
   try {
     const url = new URL(req.url);
-    if (req.headers.get("origin") !== url.origin || ![null, "same-origin"].includes(req.headers.get("sec-fetch-site"))) {
+    if (!origenComercialValido(req)) {
       return denegar(403, "no_auth", "Origen no autorizado.");
     }
     const acceso = await sesion(req);
