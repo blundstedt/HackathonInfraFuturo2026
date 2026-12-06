@@ -145,3 +145,15 @@ Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. 
 3. Iniciar una sesión normal con cada cuenta, en perfiles de navegador separados si está disponible la UI de login. Para probar solo la API, obtener el `access_token` de cada sesión de prueba desde el cliente Supabase y enviarlo como bearer por HTTPS. Guardar las credenciales en el gestor local de secretos.
 4. Leer `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` con cada sesión. En ambos sentidos, consultar el detalle del agricultor y el expediente de la otra cartera debe dar 404. Repetir la lectura propia y verificar 200. Una sesión inválida devuelve 401.
 5. Como servidor del canal emitir un comprobante para A, consultar su API, revocar el token y repetir la lectura. Verificar el acuerdo, los importes y la respuesta 404 después de revocarlo. Los tests SQL también ajustan el vencimiento para probar caducidad sin esperar siete días.
+
+## Identidad futura del agricultor
+
+La identidad estable será `agricultores.id`. Registrar la asociación con el teléfono verificado en E.164, su vigencia y la evidencia del consentimiento en WhatsApp. La proyección actual usa el valor exacto guardado por el proveedor. Para los históricos con y sin prefijo +, inventariar y revisar coincidencias antes de imponer unicidad sobre el número normalizado.
+
+Supabase Auth por OTP comprobará el control actual del teléfono. Vincular el UUID de Auth al agricultor después de verificar su identidad. En teléfonos compartidos o reasignados, el asesor debe confirmar a qué persona corresponde el acceso. Cerrar el vínculo anterior y revocar sus sesiones y comprobantes antes de una reasignación. Mantener el consentimiento para recordatorios independiente del consentimiento comercial y del acceso al expediente.
+
+## Habilitación del canal
+
+Aref debe verificar el mensaje entrante antes de identificar al agricultor o descargar medios. En el entorno conectado, habilitar únicamente webhooks autenticados. Emitir después de que `guardarConversacion` complete la proyección, y añadir el enlace a la entrega de WhatsApp después de registrar el turno, para que el bearer quede fuera de `ultimaRespuesta` y de la cronología. Un enlace nuevo es una credencial independiente para el mismo trato. Para retirarlo usar `revocarComprobante`; la pérdida del consentimiento inhabilita también la lectura.
+
+Benjamín abre el comprobante con la sesión del asesor en `/trato/ver?caso=<UUID>`. Maxi usa `/api/comprobante` para la lectura del agricultor por fragmento, y el adaptador autenticado del panel para el asesor. Cada descarga de PDF vuelve a verificar el acceso.
