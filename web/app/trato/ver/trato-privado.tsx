@@ -10,7 +10,7 @@ type Vista = { estado: "cargando" | "denegado" | "error" }
   | { estado: "visible"; trato: Comprobante; acceso: AccesoTrato; ruta: string };
 
 function opciones(acceso: AccesoTrato): RequestInit {
-  return { cache: "no-store", redirect: "error", credentials: acceso.tipo === "asesor" ? "same-origin" : "omit",
+  return { cache: "no-store", redirect: "error", credentials: "same-origin",
     headers: acceso.tipo === "agricultor" ? { Authorization: "Bearer " + acceso.token } : {} };
 }
 

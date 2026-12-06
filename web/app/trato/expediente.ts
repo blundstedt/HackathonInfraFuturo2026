@@ -17,9 +17,13 @@ export async function leerParaDescarga(id: string, request: Request): Promise<{
 
   const headers = new Headers();
   if (acceso.tipo === "agricultor") headers.set("Authorization", "Bearer " + acceso.token);
-  else headers.set("Cookie", request.headers.get("cookie") ?? "");
-  // Las credenciales solo se reenvían al despliegue configurado, nunca al Host de la petición.
-  const origen = process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "http://127.0.0.1:" + (process.env.PORT || 3000);
+  const cookie = request.headers.get("cookie");
+  if (cookie) headers.set("Cookie", cookie);
+  // La sesión de Vercel está ligada al dominio. Solo se admiten dominios de este despliegue.
+  const solicitado = new URL(request.url).host;
+  const dominios = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL];
+  const dominio = dominios.includes(solicitado) ? solicitado : process.env.VERCEL_URL;
+  const origen = dominio ? "https://" + dominio : "http://127.0.0.1:" + (process.env.PORT || 3000);
   try {
     const respuesta = await fetch(new URL(destinoExpediente(acceso), origen), {
       headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
