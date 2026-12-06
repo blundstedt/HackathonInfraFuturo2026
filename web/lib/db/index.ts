@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Acuerdo, ComparacionOfertas, Conciliacion, Oferta } from "@/lib/tipos";
 import type { LecturaLiquidacion } from "@/lib/ia";
-import { supabase, tieneSupabase } from "./supabase.ts";
+import { respuestaSupabase, supabase, tieneSupabase } from "./supabase.ts";
 
 export type Estado =
   | "consentir"
@@ -59,6 +59,36 @@ export interface Conversacion {
 
 export const conversacionNueva = (telefono: string): Conversacion => ({ telefono, estado: "consentir", rechazoSupuesto: 0.04, ofertas: [], historial: [] });
 
+type AccesoV1 = { bloqueada: boolean; retirada: boolean; generacion: string | null; estado: Conversacion | null };
+const generaciones = new WeakMap<Conversacion, string | null>();
+
+let privacidadInstalada = false;
+async function privacidadV1Disponible(): Promise<boolean> {
+  if (privacidadInstalada) return true;
+  const res = await respuestaSupabase("/rest/v1/rpc/privacidad_v1_capacidad");
+  const filas = await res.json().catch(() => null);
+  if (res.ok && Array.isArray(filas) && filas.length === 1 && filas[0]?.version === 1) {
+    privacidadInstalada = true;
+    return true;
+  }
+  // Una instalación anterior a 0018 carece de la capacidad. Con el corte V2
+  // activo o una instalación de privacidad obligatoria se exige la migración.
+  const ausente = (res.status === 404 && filas?.code === "PGRST202") ||
+    (res.ok && Array.isArray(filas) && !filas.length);
+  if (ausente && process.env.COMERCIAL_V2 !== "1" && process.env.PRIVACIDAD_V1_REQUERIDA !== "1") return false;
+  throw new Error("No se pudo verificar la autorización de la conversación.");
+}
+
+async function leerPrivacidadV1(telefono: string): Promise<AccesoV1> {
+  const res = await respuestaSupabase("/rest/v1/rpc/privacidad_v1_leer?p_telefono=" + encodeURIComponent(telefono));
+  const datos = await res.json().catch(() => null);
+  if (!res.ok || !datos || typeof datos.bloqueada !== "boolean" || typeof datos.retirada !== "boolean" ||
+      (datos.generacion !== null && typeof datos.generacion !== "string")) {
+    throw new Error("No se pudo verificar la autorización de la conversación.");
+  }
+  return datos as AccesoV1;
+}
+
 const ARCHIVO = process.env.VERCEL ? "/tmp/acordao-db.json" : path.join(process.cwd(), ".data", "db.json");
 
 async function leerTodo(): Promise<Record<string, Conversacion>> {
@@ -79,6 +109,13 @@ function supabaseFallo(e: unknown) {
 
 export async function obtenerConversacion(telefono: string): Promise<Conversacion> {
   if (tieneSupabase()) {
+    if (await privacidadV1Disponible()) {
+      const acceso = await leerPrivacidadV1(telefono);
+      if (acceso.bloqueada || acceso.retirada) throw new Error("La conversación V1 no está habilitada.");
+      const conversacion = acceso.estado ?? conversacionNueva(telefono);
+      generaciones.set(conversacion, acceso.generacion);
+      return conversacion;
+    }
     try {
       const filas = await supabase<{ estado: Conversacion }[]>(`/rest/v1/bot_conversaciones?select=estado&telefono=eq.${encodeURIComponent(telefono)}`);
       return filas[0]?.estado ?? conversacionNueva(telefono);
@@ -91,6 +128,15 @@ export async function obtenerConversacion(telefono: string): Promise<Conversacio
 
 export async function guardarConversacion(c: Conversacion): Promise<void> {
   if (tieneSupabase()) {
+    if (generaciones.has(c) || await privacidadV1Disponible()) {
+      const respuesta = await supabase<string>("/rest/v1/rpc/privacidad_v1_guardar", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          p_telefono: c.telefono, p_generacion: generaciones.get(c) ?? null, p_estado: c,
+        }),
+      });
+      if (respuesta !== "ok") throw new Error("La conversación V1 ya no se puede guardar.");
+      return;
+    }
     try {
       await supabase("/rest/v1/bot_conversaciones?on_conflict=telefono", {
         method: "POST",
