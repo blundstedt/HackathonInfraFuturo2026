@@ -163,7 +163,12 @@ function MensajeWhatsApp({ id, mensaje, fecha }: { id: string; mensaje: Mensaje;
 export function HistorialPersonal({ historial }: { historial: Historial }) {
   const { eventos, tratos, cargos, reclamos } = historial;
   const liquidaciones = eventos.filter(({ tipo, datos }) => tipo === "liquidacion" && datos);
-  const mensajes = eventos.filter(({ tipo, datos }) => tipo === "mensaje" && datos);
+  const mensajes = eventos.filter(({ tipo, datos }) => {
+    if (tipo !== "mensaje" || !datos || !("direccion" in datos)) return false;
+    const simulado = datos.estado === "simulada" || datos.detalle?.simulado === true ||
+      (datos.tipo === "aviso" && datos.contenido?.startsWith("[SIMULADO]"));
+    return datos.direccion !== "saliente" || !simulado;
+  });
   return (
     <div className="panel-expediente-grilla">
       <section className="panel-tarjeta" id="conversacion" aria-labelledby="titulo-conversacion">

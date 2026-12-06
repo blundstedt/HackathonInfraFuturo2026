@@ -26,7 +26,7 @@
 
 ### 2:07–2:33 · Quién lo usa
 
-«El agricultor hace todo por WhatsApp. Recibe un audio corto y una línea con la cifra. La IA lee la foto y entiende la voz. Las cuentas las hace un programa con reglas fijas. Para el asesor proponemos este panel, donde podría revisar el mismo caso. Queremos probar si una cooperativa o un municipio pagaría por ese apoyo.»
+«El agricultor vende y revisa el pago por WhatsApp. Recibe un audio corto y una línea con la cifra. La IA lee y un programa hace las cuentas. Si quiere volver al trato, puede abrir Mi historial con su número de WhatsApp. Queremos probar si una cooperativa o un municipio financiaría ese apoyo.»
 
 ### 2:33–3:00 · La próxima temporada
 
@@ -50,5 +50,5 @@ Usarlo si la organización asigna 2:00. Avanzar en las marcas siguientes. Manten
 | 0:13–0:29 | «El papá de Benja, agrónomo en la muni, quería saber qué se estaba sembrando en su zona. Esa es nuestra visión. Hoy estamos construyendo el apoyo para vender la cosecha y revisar el pago.» |
 | 0:29–0:55 | «Este caso es simulado. Por nueve mil kilos de cebolla, un comprador ofrece pagar por malla y retira en el campo. El otro paga por kilo aceptado y el agricultor paga el flete. El límite de rechazo está cerca del cinco coma nueve por ciento. Por debajo del límite conviene la segunda. El agricultor guarda ese acuerdo por WhatsApp.» |
 | 0:55–1:28 | «Rechazaron cuatro por ciento. En principio, eligió bien. Ahora manda la foto de la liquidación. Miren la línea de embalaje.» **Pausa de dos segundos.** «Confirma la lectura y responde que nunca pactó el embalaje. El comprobante y el PDF muestran ochenta y seis mil cuatrocientos pesos de cobro detectado en el ejemplo. Con ese cobro le habría convenido la primera oferta. Ya sabe qué pedirle al comprador que revise.» |
-| 1:28–1:43 | «El agricultor recibe un audio y la cifra. La IA lee, un programa calcula. Proponemos este panel para el asesor y queremos probar si a una cooperativa le sirve financiarlo.» |
+| 1:28–1:43 | «El agricultor recibe un audio y la cifra. La IA lee y un programa calcula. Puede volver a sus tratos en Mi historial. Buscamos una cooperativa para probarlo.» |
 | 1:43–2:00 | «Con suficientes productores dispuestos a compartir qué piensan sembrar, podríamos darles una señal local para la próxima temporada. Buscamos una cooperativa para empezar con liquidaciones reales y medir cuánta plata se corrige después de una revisión.» |

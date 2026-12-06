@@ -170,6 +170,25 @@ test("un mensaje nuevo después de los reintentos sí se procesa", { timeout: 30
   assert.equal(entrantes("nuevo-1").length, 1);
 });
 
+test("pedir ayuda o repetir no envía ni vuelve a guardar avisos de contactos ficticios", { timeout: 15_000 }, async () => {
+  const fila = db.tabla("bot_conversaciones").find((f) => f.telefono === TELEFONO);
+  fila.estado.ultimaRespuesta = [
+    { tipo: "texto", texto: "Última respuesta del trato." },
+    { tipo: "texto", texto: 'Le aviso a un contacto ficticio para que te ayude. Mientras, puedes decir "repetir".' },
+    { tipo: "aviso", texto: "[SIMULADO] Copia enviada por WhatsApp." },
+  ];
+  const desde = enviados.length;
+  await postear(evento("repetir-sin-aviso", "Repetir"));
+  await esperarTareas();
+  assert.deepEqual(textos(desde), ["Última respuesta del trato."]);
+
+  await postear(evento("pedir-ayuda", "Quiero hablar con una persona"));
+  await esperarTareas();
+  assert.match(textos(desde).at(-1), /puedes reenviarle el mensaje/);
+  assert.doesNotMatch(JSON.stringify(db.tabla("mensajes")), /\[SIMULADO\]|contacto ficticio|Copia enviada/);
+  assert.doesNotMatch(JSON.stringify(fila.estado.ultimaRespuesta), /\[SIMULADO\]|contacto ficticio|Copia enviada/);
+});
+
 function prepararCierre() {
   const fila = db.tabla("bot_conversaciones").find((f) => f.telefono === TELEFONO);
   fila.estado = {

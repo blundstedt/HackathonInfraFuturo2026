@@ -66,8 +66,8 @@ export async function POST(request: Request) {
     respuestas = await procesarMensaje(
       imagen?.mimeType.startsWith("audio/") ? { telefono, audio: imagen } : imagen ? { telefono, imagen } : BOTON.test(cuerpo) ? { telefono, boton: normalizarBoton(cuerpo) } : { telefono, texto: cuerpo },
     );
-  } catch (e) {
-    respuestas = [{ tipo: "texto", texto: `Tuve un problema: ${e instanceof Error ? e.message : String(e)}` }];
+  } catch {
+    respuestas = [{ tipo: "texto", texto: "Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo." }];
   }
   return new Response(twiml(respuestas, origen), { headers: { "Content-Type": "text/xml; charset=utf-8" } });
 }

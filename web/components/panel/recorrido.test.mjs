@@ -104,6 +104,7 @@ function crearDatos() {
       direccion: "saliente", tipo: "texto", contenido: "Respuesta privada de Acordao",
       detalle: { url: "https://privado.invalid/adjunto" },
     }),
+    evento("mensaje", { direccion: "saliente", tipo: "aviso", contenido: "[SIMULADO] Copia sin enviar", estado: "simulada" }),
     evento("mensaje", {
       direccion: "entrante", tipo: "image", contenido: "Foto de la liquidación", adjunto: true,
       interpretacion: "Lectura privada de la liquidación",
@@ -219,6 +220,7 @@ test("El historial de WhatsApp y sus comprobantes son personales", { timeout: 45
   assert.match(htmlInicial, /href="\/panel\?pagina=2">Siguiente/);
   assert.match(htmlInicial, /data-direccion="entrante"[\s\S]+?<strong>Tú<\/strong>[\s\S]+?Mensaje anterior a cualquier trato/);
   assert.match(htmlInicial, /data-direccion="saliente"[\s\S]+?<strong>Acordao AI<\/strong>[\s\S]+?Respuesta privada de Acordao/);
+  assert.doesNotMatch(htmlInicial, /Copia sin enviar/);
   assert.match(htmlInicial, /<p class="panel-tipo-mensaje">Foto<\/p>/);
   assert.match(htmlInicial, /<p class="panel-tipo-mensaje">Audio<\/p>/);
   assert.match(htmlInicial, /<audio[^>]+src="\/api\/panel\/medios\/[0-9a-f-]{36}"/);

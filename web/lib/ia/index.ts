@@ -1,5 +1,5 @@
 // IA: Gemini (con visión) extrae datos estructurados. La IA nunca calcula montos: eso lo hace lib/motor.
-// Voz: ElevenLabs todavía es un MOCK (ver transcribirAudio / sintetizarVoz).
+// Voz: ElevenLabs transcribe el audio y genera las notas de voz.
 import { GoogleGenAI } from "@google/genai";
 import type { LineaLiquidacion, Oferta } from "@/lib/tipos";
 
@@ -192,7 +192,7 @@ Reglas:
 - Si dice cuánto le rechazan ("cinco de cada cien"), es dar_rechazo con rechazoPorcentaje (5). Si no sabe, dar_rechazo sin número.
 - Números hablados: "nueve mil"=9000, "cinco cuatro la malla"=5400, "lucas"=mil, "un palo"=1000000. Si la cifra es dudosa, no la adivines: confianza baja.
 - "no te entendí", "otra vez", "cómo" son repetir. "empecemos de nuevo", "me equivoqué en todo" es empezar_de_nuevo. Pedir a una persona o a un familiar es hablar_con_persona. Ruido o frases sin sentido son no_entendi.
-- Una pregunta ("¿por qué no Don Pato?", "¿qué es el rechazo?") es pregunta_libre: escribe "respuesta" en máximo 2 frases simples, tuteando, sin jerga. Usa SOLO cifras que estén en el contexto; si el dato no está, dilo.
+- Una pregunta ("¿por qué no Don Pato?", "¿qué es el rechazo?") es pregunta_libre: escribe "respuesta" en máximo 2 frases simples, tuteando, sin jerga. Usa solo hechos y cifras del contexto. Describe lo que puede hacer el agricultor y evita afirmar que Acordao avisó a terceros o realizó otras acciones fuera de este chat.
 
 Mensaje:
 ${texto}` }],

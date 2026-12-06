@@ -10,7 +10,7 @@ export type Respuesta =
   | { tipo: "texto"; texto: string; voz?: string }
   | { tipo: "botones"; texto: string; botones: string[]; voz?: string }
   | { tipo: "imagen"; url: string; pie: string; pieOpcional?: boolean } // pieOpcional: el pie no se manda solo si la imagen no llega
-  | { tipo: "aviso"; texto: string }; // mensajes de sistema / mocks marcados
+  | { tipo: "aviso"; texto: string }; // mensajes de sistema
 
 export interface Entrada {
   telefono: string;
@@ -20,8 +20,6 @@ export interface Entrada {
   audio?: { base64: string; mimeType: string };
 }
 
-const PERSONA_CONFIANZA = "Carla (hija)"; // MOCK: en el producto la agrega el agricultor reenviando un contacto
-
 const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
 // Kilos del umbral redondeados a la decena (se dice "unos"): con 9.000 kg y 5,88% son 529 kg, "unos 530 kilos".
 const kgUmbral = (r: number, vol: number) => Math.round((r * vol) / 10) * 10;
@@ -30,10 +28,11 @@ const kgUmbral = (r: number, vol: number) => Math.round((r * vol) / 10) * 10;
 async function revisarComprador(nombre: string): Promise<string | null> {
   const v = await verificarComprador("", nombre);
   if (!v) return null;
-  const total = Number(v.fuente.match(/(\d+) coincidencias/)?.[1] ?? 0);
-  return total === 0
-    ? `✅ Busqué a ${nombre} en fallos civiles y no aparece.`
-    : `🔎 ${nombre} aparece en ${total} fallo(s) civil(es). Puede ser otra empresa con el mismo nombre.`;
+  const coincidencias = v.fuente.match(/(\d+) coincidencias de texto por nombre/);
+  if (!coincidencias) return null;
+  const total = Number(coincidencias[1]);
+  if (total === 0) return `No encontré coincidencias para el nombre ${nombre} en los fallos civiles que consulté.`;
+  return `Encontré ${total === 1 ? "una coincidencia" : `${total} coincidencias`} por nombre en fallos civiles. El nombre puede corresponder a otra persona o empresa.`;
 }
 
 const AVISO_CONSENTIMIENTO =
@@ -156,7 +155,6 @@ function auditar(c: Conversacion, cargosConfirmados = false): Respuesta[] {
   return [
     { tipo: "imagen", url: `/api/tarjeta?tipo=reclamo&comprador=${encodeURIComponent(comprador)}&concepto=${encodeURIComponent(principal.concepto)}&monto=${Math.round(totalCobros)}&esperado=${Math.round(conc.netoEsperado)}&pagado=${Math.round(conc.netoPagado)}`, pie: "Tarjeta del reclamo.", pieOpcional: true },
     { tipo: "botones", texto: `${aviso}\n\n¿Te preparo un mensaje de reclamo para mandarle a ${comprador}?`, botones: ["Sí", "No"], voz: `Ojo. ${principal.mensaje} ¿Te preparo un mensaje de reclamo?` },
-    { tipo: "aviso", texto: `[SIMULADO] Copia enviada por WhatsApp a tu persona de confianza: ${PERSONA_CONFIANZA}.` },
   ];
 }
 function responderHistorial(c: Conversacion): Respuesta[] {
@@ -250,12 +248,15 @@ async function responderIntencion(c: Conversacion, i: Interpretacion): Promise<R
     return [{ tipo: "texto", texto: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes.", voz: "Bueno, empecemos de nuevo. Cuéntame las ofertas que tienes." }];
   }
   if (i.intencion === "hablar_con_persona" && i.confianza >= 0.6) {
-    return [
-      { tipo: "texto", texto: `Le aviso a ${PERSONA_CONFIANZA} para que te ayude. Mientras, puedes decir "repetir".`, voz: `Le aviso a ${PERSONA_CONFIANZA} para que te ayude.` },
-      { tipo: "aviso", texto: `[SIMULADO] Aviso enviado por WhatsApp a tu persona de confianza: ${PERSONA_CONFIANZA}.` },
-    ];
+    const texto = "Si quieres pedir ayuda a alguien de confianza, puedes reenviarle el mensaje del trato.";
+    return [{ tipo: "texto", texto, voz: texto }];
   }
   return null;
+}
+
+function eraAvisoFicticio(respuesta: Respuesta) {
+  return "texto" in respuesta && (respuesta.texto.startsWith("[SIMULADO]") ||
+    /^Le aviso a .+ para que te ayude\. Mientras, puedes decir "repetir"\.$/.test(respuesta.texto));
 }
 
 export async function procesarMensaje(
@@ -264,6 +265,10 @@ export async function procesarMensaje(
   acuerdoGuardado?: (claveTrato: string) => void,
 ): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
+  const guardadas = c.ultimaRespuesta as Respuesta[] | undefined;
+  const ultimas = guardadas?.filter((r) => !eraAvisoFicticio(r));
+  const depuradas = ultimas?.length !== guardadas?.length;
+  if (depuradas) c.ultimaRespuesta = ultimas;
   const tratoPrevio = c.acuerdo?.casoId;
   let texto = (e.texto ?? "").trim();
   let out: Respuesta[];
@@ -275,7 +280,8 @@ export async function procesarMensaje(
       texto = await transcribirAudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer, e.audio.mimeType);
       guardarLectura?.(texto, c.acuerdo?.casoId);
     } catch {
-      return [{ tipo: "texto", texto: "Pronto podré escuchar tus audios. Por ahora escríbeme o mándame una foto.", voz: "Pronto podré escuchar tus audios." }];
+      const aviso = "No pude leer ese audio. Puedes volver a enviarlo o mandarme un mensaje escrito.";
+      return [{ tipo: "texto", texto: aviso, voz: aviso }];
     }
   }
   if (/^reiniciar$/i.test(texto)) {
@@ -310,8 +316,8 @@ export async function procesarMensaje(
   const respuesta = (boton ?? texto).trim();
 
   // "repetir": vuelve a mandar la última respuesta (salvo al confirmar la foto, donde relee lo leído).
-  if ((/^repetir$/i.test(respuesta) || interp?.intencion === "repetir") && c.estado !== "confirmando_liquidacion" && c.ultimaRespuesta?.length) {
-    return c.ultimaRespuesta as Respuesta[];
+  if ((/^repetir$/i.test(respuesta) || interp?.intencion === "repetir") && c.estado !== "confirmando_liquidacion" && guardadas?.length) {
+    return ultimas?.length ? ultimas : [{ tipo: "texto", texto: "Dime qué parte quieres que repita." }];
   }
 
   const especial = c.consentimiento && interp && !boton ? await responderIntencion(c, interp) : null;
@@ -338,7 +344,9 @@ export async function procesarMensaje(
       }
       out = [{ tipo: "texto", texto: "Gracias. Mándame las ofertas que tienes por tu cosecha: quién compra, cuántos kilos, a qué precio y quién paga el flete.", voz: "Gracias. Mándame las ofertas que tienes por tu cosecha." }];
     } else if (c.estado === "consentir" && NO.test(respuesta)) {
-      out = [{ tipo: "texto", texto: "Bueno, no guardo nada. Si cambias de idea, escríbeme.", voz: "Bueno, no guardo nada." }];
+      c.mensajePendiente = undefined;
+      const aviso = "De acuerdo. Si cambias de idea, escríbeme.";
+      out = [{ tipo: "texto", texto: aviso, voz: aviso }];
     } else {
       c.estado = "consentir";
       // Un mensaje largo antes de aceptar se guarda para atenderlo apenas diga que sí.
@@ -388,7 +396,7 @@ export async function procesarMensaje(
     c.rechazoSupuesto = n ? Number(n[1]!.replace(",", ".")) / 100 : palabra >= 0 ? palabra / 100 : 0.04;
     c.rechazoConfirmado = true;
     out = await respuestaComparacion(c);
-    if (!n && palabra < 0) out = [{ tipo: "texto", texto: "Calculé con 4 de cada 100 kilos rechazados, que es lo normal." }, ...out];
+    if (!n && palabra < 0) out = [{ tipo: "texto", texto: "Para comparar, supuse un rechazo de 4 de cada 100 kilos." }, ...out];
   } else if (boton && c.estado === "confirmando_liquidacion") {
     if (boton === "Sí") out = auditar(c);
     else if (boton === "Repetir") out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"] }];

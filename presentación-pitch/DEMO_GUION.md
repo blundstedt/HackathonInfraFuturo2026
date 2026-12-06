@@ -63,4 +63,4 @@ Si el acuerdo está guardado pero la foto tarda, pasar directamente a la lámina
 | 2:30–3:45 | Enviar la liquidación, oír el descuento, confirmar y revisar el resultado. |
 | 3:45–5:00 | Si preguntan por un flete de $250.000, probarlo antes del cargo de embalaje. A queda en $2.700.000 y B en $2.687.600 con el 4% de rechazo. El umbral baja a 3,59%. Ensayar la vuelta inmediata a la lámina 4 como respaldo. |
 
-En el pitch se puede prescindir de la variante de flete, el historial por voz, la copia a la persona de confianza y las consultas de compradores. Se conserva la comparación, el acuerdo, la confirmación de lectura y el hallazgo.
+En el pitch se puede prescindir de la variante de flete, el historial por voz y las consultas de compradores. Se conserva la comparación, el acuerdo, la confirmación de lectura y el hallazgo.

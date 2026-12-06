@@ -40,6 +40,7 @@ export const INTERPRETACIONES = {
   "otra vez": { intencion: "repetir", confianza: 0.9 },
   "empecemos de nuevo": { intencion: "empezar_de_nuevo", confianza: 0.9 },
   "con don pato": { intencion: "elegir_comprador", confianza: 0.9, comprador: "Don Pato" },
+  "quiero hablar con una persona": { intencion: "hablar_con_persona", confianza: 1 },
 };
 
 // Un "audio" de prueba es el texto de su transcripción guardado como bytes.

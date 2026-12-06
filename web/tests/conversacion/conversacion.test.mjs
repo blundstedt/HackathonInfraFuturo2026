@@ -65,6 +65,16 @@ test("cebolla: comparación con 4% de rechazo y umbral de unos 530 kilos (5,88%)
   assert.match(comp, /más de unos 530 kilos, te conviene más Don Pato/);
 });
 
+test("rechazo desconocido: presenta el 4% como un supuesto para comparar", TIEMPO, async () => {
+  const enviar = chat();
+  await enviar("hola");
+  await enviar({ boton: "Sí" });
+  await enviar(OFERTAS);
+  const resultado = await enviar("no sé");
+  assert.match(resultado, /supuse un rechazo de 4 de cada 100 kilos/);
+  assert.match(resultado, /Te conviene Valle Sur/);
+});
+
 test("cebolla: con flete de $250.000 conviene Don Pato y el umbral baja a unos 320 kilos (3,59%)", TIEMPO, async () => {
   const enviar = chat();
   await hastaComparacion(enviar);
@@ -87,7 +97,7 @@ test("cebolla: foto de la liquidación, cobro de embalaje de $86.400 y reclamo",
   const revision = await enviar({ boton: "No" });
   assert.match(revision, /\$86\.400/);
   assert.match(revision, /te habría convenido más Don Pato: te habría dejado \$2\.700\.000, y con Valle Sur te quedan \$2\.671\.200/);
-  assert.match(revision, /\[SIMULADO\] Copia enviada/);
+  assert.doesNotMatch(revision, /\[SIMULADO\]|Copia enviada|persona de confianza/);
 
   const reclamo = await enviar({ boton: "Sí" });
   assert.match(reclamo, /descuento de \$86\.400 por "(Descuento )?Embalaje"/);
@@ -118,7 +128,7 @@ test("consentimiento: el primer mensaje pide aceptar y nada avanza sin el sí", 
   const enviar = chat();
   assert.match(await enviar("hola"), /¿Aceptas\?/);
   assert.match(await enviar("mi acuerdo"), /¿Aceptas\?/);
-  assert.match(await enviar({ boton: "No" }), /no guardo nada/);
+  assert.match(await enviar({ boton: "No" }), /Si cambias de idea/);
   assert.match(await enviar({ boton: "Sí" }), /Mándame las ofertas/);
 });
 
@@ -144,8 +154,9 @@ test("consentimiento escrito: \"ya po\"", TIEMPO, async () => {
 
 test("consentimiento escrito: \"no po\"", TIEMPO, async () => {
   const enviar = chat();
-  await enviar("hola");
-  assert.match(await enviar("no po"), /no guardo nada/);
+  await enviar(OFERTAS);
+  assert.match(await enviar("no po"), /Si cambias de idea/);
+  assert.match(await enviar("sí"), /Mándame las ofertas/);
 });
 
 // ---------- Sí / no en lenguaje natural ----------
