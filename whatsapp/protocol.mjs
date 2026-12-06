@@ -7,7 +7,7 @@ const MAX_TEXT = 4000;
 const TYPES = {
   audioMessage: ["audio", ["audio/ogg", "audio/mpeg", "audio/mp4"]],
   imageMessage: ["imagen", ["image/jpeg", "image/png", "image/webp"]],
-  documentMessage: ["documento", ["application/pdf"]],
+  documentMessage: ["documento", ["application/pdf", "image/jpeg", "image/png", "image/webp"]],
 };
 const PERSONAL = /^\d{1,20}@(s\.whatsapp\.net|lid)$/;
 

@@ -11,7 +11,7 @@ const mode = process.argv.includes("--pair") ? "pair" : process.argv.includes("-
 const allowed = allowlist(process.env.BAILEYS_ALLOWED_SENDERS);
 const backend = mode === "backend" ? backendConfig(process.env) : undefined;
 if (mode !== "pair" && !allowed.size) throw new Error("Configura BAILEYS_ALLOWED_SENDERS con los contactos de prueba.");
-if (process.env.BAILEYS_SESSION_ID && !/^[A-Za-z0-9_-]{1,64}$/.test(process.env.BAILEYS_SESSION_ID)) throw new Error("BAILEYS_SESSION_ID inválida.");
+if (process.env.BAILEYS_SESSION_ID && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(process.env.BAILEYS_SESSION_ID)) throw new Error("BAILEYS_SESSION_ID inválida.");
 
 process.umask(0o077);
 const dir = resolve(process.env.BAILEYS_AUTH_DIR || ".auth");

@@ -47,6 +47,8 @@ test("limita formatos, tamaño declarado y real, y evita procesar medios en eco"
   assert.ok(capture(msg({ mimetype: "image/jpeg" }), "eco").aviso);
   const image = capture(msg({ mimetype: "image/jpeg", directPath: "/m", mediaKey: Buffer.alloc(32) }), "backend");
   assert.equal(image.tipo, "imagen");
+  const doc = capture({ message: { documentMessage: { mimetype: "image/png", directPath: "/m", mediaKey: Buffer.alloc(32) } } }, "backend");
+  assert.equal(doc.tipo, "documento");
   assert.ok(image.descriptor);
   assert.equal(matchesMedia(Buffer.from("%PDF-1.4"), "application/pdf"), true);
   assert.equal(matchesMedia(Buffer.from("%PDF-1.4"), "image/png"), false);
