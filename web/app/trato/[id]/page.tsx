@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { productosDemo } from "@/components/datos-demo";
 import { ejemploDeComprobante } from "../datos";
 import { HojaTrato } from "../comprobante";
 import s from "../trato.module.css";
 
 export const metadata: Metadata = { title: "Comprobante de ejemplo | Acordao AI", robots: { index: false, follow: false } };
 export function generateStaticParams() {
-  return [{ id: "demo-cebolla" }, { id: "demo-cebolla-pendiente" }];
+  return productosDemo.flatMap(producto => [{ id: "demo-" + producto }, { id: "demo-" + producto + "-pendiente" }]);
 }
 
 export default async function PaginaEjemplo({ params }: PageProps<"/trato/[id]">) {
