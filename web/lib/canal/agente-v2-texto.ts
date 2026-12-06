@@ -70,7 +70,17 @@ const esNumero = (v: Json | undefined): v is number => typeof v === "number" && 
 
 export function plantillaOferta(o: Oferta): string {
   const precio = o.precio ? `${precioTxt(o.precio.valor)}${o.unidad ? ` por ${o.unidad}` : ""}` : null;
-  return `Anoté la oferta de ${o.comprador}${precio ? `: ${precio}` : ""}.`;
+  // Se repiten los detalles anotados para que la persona vea que se entendió lo que agregó.
+  const detalles = [
+    o.cantidadMaxKg ? `${Math.round(o.cantidadMaxKg).toLocaleString("es-CL")} kilos` : null,
+    o.retiro ? `retiro en ${o.retiro}` : null,
+    o.flete ? (o.flete.valor > 0 ? `flete de ${clp(o.flete.valor)} a tu cargo` : "sin flete a tu cargo") : null,
+    o.plazoDias !== undefined ? `pago a ${o.plazoDias} días` : null,
+    o.fechaPago ? `pago el ${o.fechaPago}` : null,
+    o.rechazo ? `${porcentaje(o.rechazo.valor)} de rechazo` : null,
+    o.cargos?.length ? `${o.cargos.length} cargo${o.cargos.length === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  return `Anoté la oferta de ${o.comprador}${precio ? `: ${precio}` : ""}${detalles.length ? `, ${detalles.join(", ")}` : ""}.`;
 }
 
 export function plantillaCaso(c: Caso): string {
