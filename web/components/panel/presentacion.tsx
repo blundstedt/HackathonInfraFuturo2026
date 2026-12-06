@@ -10,6 +10,7 @@ export const numero = new Intl.NumberFormat("es-CL").format;
 const fechaBreve = new Intl.DateTimeFormat("es-CL", {
   day: "numeric",
   month: "short",
+  year: "numeric",
   timeZone: "America/Santiago",
 });
 const horaLocal = new Intl.DateTimeFormat("es-CL", {
@@ -28,21 +29,12 @@ export function Fecha({ value, conHora = false }: { value: string; conHora?: boo
   );
 }
 
-export function rutaAgricultor(id: string) {
-  return `/panel/agricultores/${encodeURIComponent(id)}`;
-}
-
 type Tono = "verde" | "arcilla" | "ambar" | "neutro";
 
 export function Etiqueta({ tono, children }: { tono: Tono; children: ReactNode }) {
   return <span className={`panel-etiqueta panel-tono-${tono}`}>{children}</span>;
 }
 
-
-export function Avatar({ nombre, tono = "verde" }: { nombre: string; tono?: Tono }) {
-  const iniciales = nombre.trim().split(/\s+/).slice(0, 2).map((palabra) => palabra[0]).join("");
-  return <span className={`panel-avatar panel-tono-${tono}`} aria-hidden="true">{iniciales}</span>;
-}
 
 export function IconoTono({ nombre, tono = "verde" }: { nombre: NombreIcono; tono?: Tono }) {
   return (

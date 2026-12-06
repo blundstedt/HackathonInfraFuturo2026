@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cobrosParaReclamar } from "@/app/trato/datos";
 import { ActualizarPanel } from "@/components/panel/actualizar-panel";
 import { CondicionesTrato } from "@/components/panel/detalle-agricultor";
-import { leerComprobante } from "@/components/panel/lecturas";
+import { leerComprobante, modoDemo } from "@/components/panel/lecturas";
 import { Etiqueta, montoDisponible, numero, pesos } from "@/components/panel/presentacion";
 
 export const metadata: Metadata = { title: "Comprobante del trato", robots: { index: false, follow: false } };
@@ -13,7 +14,7 @@ export default async function ComprobantePanel({ params }: { params: Promise<{ i
   if (!expediente) notFound();
   const { acuerdo, liquidacion, conciliacion, reclamo } = expediente;
   return <>
-    <Link className="panel-enlace" href="/panel/agricultores">Volver a agricultores</Link>
+    <Link className="panel-enlace" href="/panel" prefetch={false}>Volver a mi historial</Link>
     <header className="panel-titulo"><h1>Comprobante del trato</h1></header>
     <div className="panel-expediente-secciones">
       <section className="panel-tarjeta panel-subtarjeta"><h2>Acuerdo</h2><CondicionesTrato acuerdo={acuerdo} /></section>
@@ -43,6 +44,11 @@ export default async function ComprobantePanel({ params }: { params: Promise<{ i
           <div><dt>Monto recuperado</dt><dd>{pesos(reclamo.recuperado)}</dd></div>
         </dl>{reclamo.texto && <blockquote className="panel-reclamo">{reclamo.texto}</blockquote>}
       </section>}
+      {!modoDemo() && liquidacion?.confirmadaPorAgricultor &&
+        cobrosParaReclamar(conciliacion).length > 0 &&
+        <a className="panel-boton panel-boton-contorno" href={"/trato/ver/reclamo?caso=" + expediente.caso_id}>
+          Descargar reclamo en PDF
+        </a>}
       <ActualizarPanel />
     </div>
   </>;

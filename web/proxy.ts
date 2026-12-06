@@ -10,11 +10,25 @@ const rutaDetallePanel = /^\/panel\/(agricultores|expedientes)\/([^/]+)$/;
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   const panel = pathname === "/panel" || pathname.startsWith("/panel/");
+  if (pathname === "/panel/agricultores" || pathname === "/panel/compradores") {
+    return NextResponse.redirect(new URL("/panel", request.url), { headers: privado });
+  }
+
+  const rutaPanel = rutaDetallePanel.exec(pathname);
   const apiPanel = pathname.startsWith("/api/panel/");
   const pagina = (panel && !pathname.endsWith("/datos")) || pathname === "/trato/ver";
   if (pathname.startsWith("/panel/acceso/") ||
-      (pathname.startsWith("/trato/ver") && !searchParams.has("caso")) ||
-      (panel && (process.env.PANEL_MODO ?? "demo") === "demo")) {
+      (pathname.startsWith("/trato/ver") && !searchParams.has("caso"))) {
+    return NextResponse.next({ headers: privado });
+  }
+
+  if (panel && process.env.PANEL_MODO === "demo") {
+    if (rutaPanel) {
+      const { agricultorDemo, casoDemo } = await import("@/components/panel/respuestas-demo");
+      const id = rutaPanel[1] === "agricultores" ? agricultorDemo : casoDemo;
+      if (rutaPanel[2] !== id) return htmlError(404);
+      if (rutaPanel[1] === "agricultores") return redirigirHistorial(request);
+    }
     return NextResponse.next({ headers: privado });
   }
 
@@ -52,22 +66,22 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  const rutaPanel = rutaDetallePanel.exec(pathname);
+  // La API externa valida la credencial si el proyecto solo delega la lectura en ese origen.
+  if (!token && !auth && autorizacionEntrante === null && process.env.PANEL_API_ORIGIN) {
+    token = await tokenCookieAsesor((nombre) => request.cookies.get(nombre)?.value);
+  }
+
   const caso = pathname === "/trato/ver" ? searchParams.get("caso") : null;
   if (rutaPanel || caso !== null) {
     const [recurso, id] = rutaPanel ? rutaPanel.slice(1) : ["expedientes", caso!];
     if (!uuid.test(id)) respuesta = htmlError(404);
     else {
-      // La API externa valida la credencial si el proyecto solo delega la lectura en ese origen.
-      if (!token && !auth && autorizacionEntrante === null && process.env.PANEL_API_ORIGIN) {
-        token = await tokenCookieAsesor((nombre) => request.cookies.get(nombre)?.value);
-      }
       respuesta = await verificarDetalle(request, recurso + "/" + id, token, teniaCookie || token !== null);
+      if (!respuesta && recurso === "agricultores") respuesta = redirigirHistorial(request);
     }
   }
 
-  if (!respuesta && panel && pagina && pathname !== "/panel/acceso" && !token &&
-      autorizacionEntrante === null && (teniaCookie || !process.env.PANEL_API_ORIGIN)) {
+  if (!respuesta && panel && pagina && pathname !== "/panel/acceso" && !token) {
     respuesta = pedirSesion(request, teniaCookie);
   }
 
@@ -84,6 +98,12 @@ export async function proxy(request: NextRequest) {
   for (const [nombre, valor] of cabeceras) respuesta.headers.set(nombre, valor);
   for (const { name, value, options } of cambiosCookie) respuesta.cookies.set(name, value, { ...options, ...opciones });
   return respuesta;
+}
+
+function redirigirHistorial(request: NextRequest) {
+  const destino = new URL("/panel", request.url);
+  for (const pagina of request.nextUrl.searchParams.getAll("pagina")) destino.searchParams.append("pagina", pagina);
+  return NextResponse.redirect(destino, { headers: privado });
 }
 
 function bearer(autorizacion: string | null) {
@@ -110,8 +130,8 @@ async function verificarDetalle(request: NextRequest, recurso: string, token: st
 
 function htmlError(status: 404 | 503) {
   const titulo = status === 404 ? "Expediente no encontrado" : "No se pudo cargar el panel";
-  const destino = status === 404 ? "/panel/agricultores" : "";
-  const enlace = status === 404 ? "Ver agricultores" : "Reintentar";
+  const destino = status === 404 ? "/panel" : "";
+  const enlace = status === 404 ? "Volver a mi historial" : "Reintentar";
   return new NextResponse(
     `<!doctype html><html lang="es-CL"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>${titulo} · Acordao AI</title><main><h1>${titulo}</h1><p><a href="${destino}">${enlace}</a></p></main></html>`,
     { status, headers: { ...privado, "Content-Type": "text/html; charset=utf-8" } },
