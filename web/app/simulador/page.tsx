@@ -26,6 +26,7 @@ export default function Simulador() {
   const [producto, setProducto] = useState<ProductoDemo>(productoDemoInicial);
   const [aviso, setAviso] = useState("");
   const enviando = useRef(false);
+  const solicitud = useRef<AbortController | null>(null);
   const fotos = useRef(new Set<string>());
   const fin = useRef<HTMLDivElement>(null);
   const archivo = useRef<HTMLInputElement>(null);
@@ -36,6 +37,7 @@ export default function Simulador() {
   useEffect(() => {
     const urls = fotos.current;
     return () => {
+      solicitud.current?.abort();
       urls.forEach(url => URL.revokeObjectURL(url));
       urls.clear();
       window.speechSynthesis?.cancel();
@@ -45,6 +47,8 @@ export default function Simulador() {
   async function enviar(datos: Envio) {
     if (enviando.current) return;
     enviando.current = true;
+    const control = new AbortController();
+    solicitud.current = control;
     setCargando(true);
     setAviso("");
 
@@ -57,7 +61,7 @@ export default function Simulador() {
     try {
       let imagen: Blob | undefined;
       if ("ejemplo" in datos) {
-        const res = await fetch(`/api/demo/liquidacion?producto=${datos.ejemplo}`, { signal: AbortSignal.timeout(10000) });
+        const res = await fetch(`/api/demo/liquidacion?producto=${datos.ejemplo}`, { signal: AbortSignal.any([control.signal, AbortSignal.timeout(10000)]) });
         if (!res.ok || !res.headers.get("Content-Type")?.startsWith("image/")) throw new Error();
         imagen = await res.blob();
         if (!imagen.size) throw new Error();
@@ -81,7 +85,11 @@ export default function Simulador() {
       if ("boton" in datos) form.set("boton", mensaje);
       if (imagen) form.set("imagen", imagen, imagen instanceof File ? imagen.name : "liquidacion.png");
 
-      const res = await fetch("/api/chat", { method: "POST", body: form, signal: AbortSignal.timeout(70000) });
+      const res = await fetch("/api/chat", { method: "POST", body: form, signal: AbortSignal.any([control.signal, AbortSignal.timeout(70000)]) });
+      if (res.status === 429) {
+        setAviso("Llegaste al límite de mensajes del simulador. Espera unos minutos antes de volver a enviar.");
+        return;
+      }
       if (res.status === 413) {
         setAviso("La foto es muy grande. Elige una que pese hasta 8 MB.");
         return;
@@ -105,15 +113,18 @@ export default function Simulador() {
         if (imagenUrl) fotos.current.add(imagenUrl);
         setMensajes(m => imagenUrl ? [...m, { de: "yo", imagenUrl }, ...recibidos] : [...m, ...recibidos]);
         if (voz) hablar(respuestas.map(r => ("voz" in r ? r.voz : "")).filter(Boolean).join(" "));
+        if ("texto" in datos) setTexto(actual => actual.trim() === mensaje ? "" : actual);
       }
     } catch {
       setAviso(
-        preparandoEjemplo ? "No pudimos cargar la liquidación de ejemplo. Inténtalo de nuevo."
+        control.signal.aborted ? "Dejaste de esperar. Si el mensaje llegó, Acordao puede haberlo procesado."
+          : preparandoEjemplo ? "No pudimos cargar la liquidación de ejemplo. Inténtalo de nuevo."
           : reiniciar ? "No pudimos reiniciar la conversación. Inténtalo de nuevo."
           : esFoto ? "No pudimos procesar la foto. Inténtalo de nuevo o envía otra."
           : "No pudimos obtener una respuesta. Inténtalo de nuevo.",
       );
     } finally {
+      solicitud.current = null;
       enviando.current = false;
       setCargando(false);
     }
@@ -130,14 +141,14 @@ export default function Simulador() {
             <div className="text-xs opacity-80">Simulador de WhatsApp · chat de prueba</div>
           </div>
           <label className="text-xs flex items-center gap-1">
-            <input type="checkbox" disabled={cargando} checked={voz} onChange={(e) => setVoz(e.target.checked)} /> voz
+            <input type="checkbox" disabled={cargando} checked={voz} onChange={(e) => { setVoz(e.target.checked); if (!e.target.checked) window.speechSynthesis?.cancel(); }} /> Leer con voz del navegador
           </label>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-3 space-y-2">
+        <main aria-label="Conversación de ensayo" className="flex-1 overflow-y-auto p-3 space-y-2">
           {(mensajes.length === 0 || (mensajes.length === 1 && mensajes[0].de === "bot")) && (
             <div className="text-center text-sm text-neutral-600 bg-white/70 rounded p-3">
-              Prueba: 1) escribe &quot;hola&quot; y acepta · 2) &quot;Pegar ofertas de ejemplo&quot; y enviar · 3) responde &quot;4&quot; · 4) Sí · 5) &quot;Liquidación de ejemplo&quot; · 6) Sí · 7) No (el cobro no estaba acordado) · 8) Sí al reclamo · 9) &quot;¿cuánto me pagaron este mes?&quot;. Extras: &quot;mi acuerdo&quot;, &quot;repetir&quot;, &quot;el flete subió a 250 mil&quot;.
+              Cuéntale a Acordao sobre una venta ficticia o hazle una pregunta. También puedes probar con las ofertas de ejemplo.
             </div>
           )}
           {mensajes.map((m, i) =>
@@ -162,7 +173,7 @@ export default function Simulador() {
                     </>
                   ) : (
                     <>
-                      {"voz" in m.r && m.r.voz && <div className="text-xs text-emerald-700 mb-1">🔊 Nota de voz del simulador</div>}
+                      {"voz" in m.r && m.r.voz && <div className="text-sm text-emerald-700 mb-1">Lectura del navegador</div>}
                       {m.r.texto}
                       {m.r.tipo === "botones" && (
                         <div className="flex gap-2 mt-2">
@@ -180,7 +191,9 @@ export default function Simulador() {
             ),
           )}
           {aviso && <div role="alert" className="text-sm bg-amber-100 text-amber-950 rounded px-3 py-2">{aviso}</div>}
-          {cargando && <div role="status" className="text-xs text-neutral-500">Un momento…</div>}
+          {cargando && <div><span role="status">Esperando la respuesta… </span>
+            <button type="button" className="min-h-11 underline" onClick={() => solicitud.current?.abort()}>Cancelar espera</button>
+          </div>}
           <div ref={fin} />
         </main>
 
@@ -208,10 +221,9 @@ export default function Simulador() {
             e.preventDefault();
             if (!texto.trim() || enviando.current) return;
             enviar({ texto });
-            if (!/^reiniciar$/i.test(texto.trim())) setTexto("");
           }}
         >
-          <button type="button" disabled={cargando} onClick={() => archivo.current?.click()} className="bg-white rounded-full w-10 h-10" title="Enviar foto">📎</button>
+          <button type="button" disabled={cargando} onClick={() => archivo.current?.click()} className="bg-white rounded-full w-11 h-11" aria-label="Enviar foto" title="Enviar foto">📎</button>
           <input ref={archivo} type="file" accept="image/*" disabled={cargando} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) enviar({ imagen: f }); e.target.value = ""; }} />
           <input aria-label="Mensaje" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Mensaje" className="flex-1 rounded-full px-4 bg-white text-sm" />
           <button type="submit" aria-label="Enviar mensaje" disabled={cargando} className="bg-[#075e54] text-white rounded-full w-10 h-10">➤</button>
