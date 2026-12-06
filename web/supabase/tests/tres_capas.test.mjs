@@ -90,4 +90,8 @@ test("la venta y el abono de WhatsApp son los mismos que lee y edita el panel", 
   assert.match(sinLiquidacion.respuestas.map(x => x.texto).join(" "), /10[.]000/);
   const comprobante = await hablar("comprobante");
   assert.ok(comprobante.acciones.some(a => a.tipo === "enviar_comprobante" && a.casoId === casoId));
+  const previo = (await detalle()).revision;
+  const referencia = await hablar("¿Hay una referencia mayorista para peras?", [paso("precio_mayorista", { producto: "peras" })]);
+  assert.match(referencia.respuestas.map(x => x.texto).join(" "), /referencia mayorista/);
+  assert.equal((await detalle()).revision, previo);
 });
