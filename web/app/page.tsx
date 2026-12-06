@@ -19,7 +19,11 @@ async function AbrirWhatsApp() {
   await connection();
   const numero = (process.env.VONAGE_WHATSAPP_FROM ?? "").trim();
   if (!/^[+]?[1-9]\d{7,14}$/.test(numero)) return null;
-  return <a className={s.accion} href={`https://wa.me/${numero.replace(/^\+/, "")}`}>Abrir WhatsApp</a>;
+  const enPruebas = new URL(process.env.VONAGE_MESSAGES_URL || "https://messages-sandbox.nexmo.com/v1/messages").hostname === "messages-sandbox.nexmo.com";
+  return <>
+    <a className={s.accion} href={`https://wa.me/${numero.replace(/^\+/, "")}`}>Abrir WhatsApp</a>
+    {enPruebas && <p>Este número de WhatsApp está en pruebas. Si es tu primera vez, pídele al equipo de Acordao el código para conectar tu celular.</p>}
+  </>;
 }
 
 export default function Home() {
