@@ -622,3 +622,37 @@ test("fallo transitorio al transcribir permite reentregar el evento sin pedir ot
   assert.equal((await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps)).estado, "procesado");
   assert.equal(mutaciones(t.svc).length, 1);
 });
+
+test("audio «Hola, ¿qué tengo pendiente?» consulta ventas aun con IA caída y la reentrega no contesta otra vez", async () => {
+  const t = armar({ transcribir: async () => "Hola, ¿qué tengo pendiente?", planes: () => { throw new Error("IA sin disponibilidad"); } });
+  const original = t.svc.ejecutar.bind(t.svc);
+  const consultados = [];
+  t.svc.ejecutar = async (actor, cmd) => {
+    if (cmd.tipo !== "consultar" || cmd.consulta.tipo !== "pendientes") return original(actor, cmd);
+    consultados.push(cmd.consulta.cursor);
+    if (!cmd.consulta.cursor) return { ok: true, casos: [], cursor: "pagina2" };
+    return { ok: true, casos: [{ id: "caso1", diferencias: [], ofertas: [] }],
+      datos: { alcance: "página", saldoConocido: 700000, pagosInformados: 200000, pagosDocumentados: 0 } };
+  };
+  const entrada = { eventoId: "audio-pendientes", audio: { base64: "AAAA", mimeType: "audio/ogg" } };
+  const r = await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps);
+  assert.equal(r.estado, "procesado");
+  assert.equal(r.respuestas.length, 1);
+  assert.match(r.respuestas[0].voz, /700\.000 por cobrar/);
+  assert.match(r.respuestas[0].texto, /respaldar un pago/);
+  assert.deepEqual(consultados, [undefined, "pagina2"]);
+  assert.equal(t.ia.llamadas.planificar.length, 0);
+  const repetido = await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps);
+  assert.equal(repetido.estado, "duplicado");
+  assert.deepEqual(repetido.respuestas, []);
+});
+
+test("consulta explícita sin ventas responde que no hay pendientes incluso después de otro saludo", async () => {
+  const t = armar({ planes: () => { throw new Error("IA sin disponibilidad"); } });
+  for (const texto of ["Buenos días, ¿tengo algo pendiente?", "¿Qué tengo por cobrar?"]) {
+    const respuesta = await t.hablar(texto);
+    assert.equal(respuesta.estado, "procesado");
+    assert.match(respuesta.voz, /No tienes cobros ni diferencias pendientes/);
+  }
+  assert.equal(t.ia.llamadas.planificar.length, 0);
+});

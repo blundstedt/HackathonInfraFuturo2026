@@ -29,6 +29,12 @@ export function clasificarConfirmacion(texto: string): ClaseConfirmacion {
 
 // ---------- reglas por texto (sin IA) ----------
 export const esHipotesis = (t: string) => /\b(y si|que pasa si|que pasaria si|que tal si|supongamos|suponte|si fuera|si me ofrecen|si me ofrecieran|si subiera|si bajara|y en caso de que)\b/.test(normalizar(t));
+export function esConsultaPendientes(texto: string): boolean {
+  const consulta = normalizar(texto)
+    .replace(/^(?:(?:hola|buenos dias|buenas tardes|buenas noches|acordao|por favor) )+/, "")
+    .replace(/ (?:hoy|por favor|gracias)$/, "");
+  return /^(?:(?:que|que cosas) (?:tengo|me queda[n]?) pendientes?|(?:tengo|hay) (?:algo |algun pago )?pendiente[s]?|(?:cuales|que) (?:son )?mis pendientes|(?:dime |muestrame |revisa )?(?:mis )?pendientes|que me falta (?:por )?cobrar|que tengo por cobrar)$/.test(consulta);
+}
 export const pideRevocar = (t: string) => /(revoco|revocar|retiro (mi )?(consentimiento|permiso|autorizacion)|ya no quiero que (guarden|usen|registren|ocupen)|no quiero que (guarden|usen) mis datos|dejen de (guardar|usar|ocupar) mis datos|quiero que dejen de guardar)/.test(normalizar(t));
 export const pideApagarRecordatorios = (t: string) => /((no|sin) (me )?(mandes?|envies?|avises?|escribas?) (mas )?recordatorios?|(desactiva|desactivar|apaga|apagar|saca|sacar|quita|quitar) (los )?recordatorios?)/.test(normalizar(t));
 export const preferenciaVoz = (t: string): "texto" | "voz" | null => {

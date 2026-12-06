@@ -16,7 +16,7 @@ import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan,
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -311,16 +311,32 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       return r.ok ? texto(plantillaLista(r.casos ?? [])) : texto(falla(r));
     }
     case "resumen": case "pendientes": {
-      const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: h, desde: str("desde"), hasta: str("hasta") } });
+      const consulta = { tipo: h, desde: str("desde"), hasta: str("hasta") };
+      let r = await llamar(ctx, { tipo: "consultar", consulta });
+      while (h === "pendientes" && r.ok && !r.casos?.length && r.cursor && ctx.llamadas < MAX_LLAMADAS) {
+        const cursor = r.cursor;
+        r = await llamar(ctx, { tipo: "consultar", consulta: { ...consulta, cursor } });
+        if (r.ok && r.cursor === cursor) break;
+      }
       if (!r.ok) return texto(falla(r));
+      if (h === "pendientes" && !r.casos?.length) {
+        return texto(r.cursor ? "En los tratos que alcancé a revisar no encontré pendientes. Dime el producto o el comprador para revisar esa venta."
+          : "No tienes cobros ni diferencias pendientes en tus ventas registradas.");
+      }
       if (h === "pendientes" && r.datos?.alcance === "página") {
         const abiertos = (r.casos ?? []).filter(c => c.diferencias.some(d => !["resuelta", "aclarada"].includes(d.estado)));
         const proximo = (r.casos ?? []).filter(c => c.recordatorio?.activo && c.recordatorio.fecha >= ctx.hoy)
           .sort((a,b) => a.recordatorio!.fecha.localeCompare(b.recordatorio!.fecha))[0];
         const frases = [];
+        if (typeof r.datos.saldoConocido === "number" && r.datos.saldoConocido > 0) {
+          frases.push(`Según tus registros, quedan ${clp(r.datos.saldoConocido)} por cobrar${r.cursor ? " en los tratos que revisé" : ""}.`);
+          if (typeof r.datos.saldosEstimados === "number" && r.datos.saldosEstimados > 0) frases.push("Incluye ventas que aún no se liquidan.");
+        }
         if (proximo) frases.push(`Tienes un recordatorio para ${etiquetaCaso(proximo)} el ${proximo.recordatorio!.fecha}.`);
         if (abiertos[0]) frases.push(`En ${etiquetaCaso(abiertos[0])} queda una diferencia por aclarar.`);
-        if (frases.length) return texto(frases.join(" ") + " ¿Qué quieres revisar?");
+        if (typeof r.datos.pagosInformados === "number" && typeof r.datos.pagosDocumentados === "number" &&
+            r.datos.pagosInformados > r.datos.pagosDocumentados) frases.push("Falta respaldar un pago que me contaste.");
+        if (frases.length) return texto(frases.join(" "));
       }
       return texto(plantillaAgregados(dict(r.datos), r.casos?.length ?? 0));
     }
@@ -872,7 +888,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     if (continuar) return fin(aviso || "Estás al día con las solicitudes de este chat.");
     if (!texto) return fin("No te alcancé a entender. ¿Me lo cuentas de nuevo?");
     const saludo = /^(hola|buenos dias|buenas tardes|buenas noches|como voy|como van mis ventas)$/.test(normalizar(texto));
-    if (saludo && candidatos.length && !mem.contexto.saludoReciente) {
+    if (esConsultaPendientes(texto) || (saludo && candidatos.length && !mem.contexto.saludoReciente)) {
       plan.pasos = [{ herramienta: "pendientes", args: {} }];
       mem.contexto.saludoReciente = true;
     } else {
@@ -955,7 +971,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     ? plan.pregunta : undefined;
   if (!piezas.length && !pregunta) {
     if (plan.descartes.length && !plan.respuesta) piezas.push({ texto: "No te entendí del todo alguna cifra. ¿Me la repites con calma?" });
-    else piezas.push({ texto: "Cuéntame qué te ofrecieron o qué venta quieres anotar." });
+    else piezas.push({ texto: "¿Quieres revisar tus pendientes, comparar ofertas o anotar un pago?" });
   }
   let cuerpoTxt = piezas.map((p) => p.texto).join("\n");
   if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
