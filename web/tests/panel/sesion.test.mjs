@@ -16,6 +16,8 @@ const telefono = "+12025550151";
 const codigo = "019287";
 const telefonoNuevo = "+56912345678";
 const codigoNuevo = "092871";
+const claveInicial = " ensayo " + randomUUID();
+const claveRecuperada = " otra " + randomUUID();
 const usuario = {
   id: randomUUID(), role: "authenticated", is_anonymous: false,
   phone: telefono.slice(1), phone_confirmed_at: "2026-12-06T00:00:00Z",
@@ -91,8 +93,9 @@ function memoriaCookies() {
   };
 }
 
-test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { timeout: 45000 }, async () => {
-  const llamadas = { envio: 0, verificacion: 0, renovacion: 0, salida: 0, consultas: 0 };
+test("SSR permite crear, recuperar y usar la contraseña del historial", { timeout: 45000 }, async () => {
+  const llamadas = { envio: 0, verificacion: 0, cambio: 0, renovacion: 0, salida: 0, consultas: 0 };
+  const claves = new Map();
   let autorizacion;
   let renovacion;
   let usuarioSesion;
@@ -141,15 +144,28 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     }
 
     if (url.pathname === "/auth/v1/token") {
-      assert.equal(url.searchParams.get("grant_type"), "refresh_token");
       const datos = await cuerpo(req);
+      if (url.searchParams.get("grant_type") === "password") {
+        const identidad = [usuario, usuarioNuevo].find((persona) => "+" + persona.phone === datos.phone);
+        if (identidad && claves.get(identidad.id) === datos.password) return json(200, danSesion(identidad));
+        return json(400, { error_code: "invalid_credentials", message: "Credenciales incorrectas." });
+      }
+      assert.equal(url.searchParams.get("grant_type"), "refresh_token");
       llamadas.renovacion++;
       if (datos.refresh_token === renovacion) return json(200, danSesion(usuarioSesion));
       return json(400, { error_code: "refresh_token_not_found", message: "Renovación revocada." });
     }
 
     if (url.pathname === "/auth/v1/user") {
-      if (autorizacion && req.headers.authorization === autorizacion) return json(200, usuarioSesion);
+      if (autorizacion && req.headers.authorization === autorizacion) {
+        if (req.method === "PUT") {
+          const { password } = await cuerpo(req);
+          llamadas.cambio++;
+          if (password === "rechazada por proveedor") return json(422, { error_code: "weak_password", message: "Contraseña débil." });
+          claves.set(usuarioSesion.id, password);
+        }
+        return json(200, usuarioSesion);
+      }
       return json(403, { error_code: "session_not_found", message: "Sesión revocada." });
     }
 
@@ -202,8 +218,11 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     const formulario = (ruta, datos, sitio = origen) => pedir(`/panel/acceso/${ruta}`, {
       method: "POST", headers: { Origin: sitio }, body: new URLSearchParams(datos),
     });
-    const entrar = (numero, sitio) => formulario("entrar", { telefono: numero }, sitio);
-    const verificar = (valor, sitio) => formulario("verificar", { codigo: valor }, sitio);
+    const codigoPorSMS = (numero, sitio) => formulario("codigo", { telefono: numero }, sitio);
+    const entrar = (numero, password, sitio) => formulario("entrar", { telefono: numero, password }, sitio);
+    const verificar = (valor, password = claveInicial, sitio) => formulario("verificar", { codigo: valor, password }, sitio);
+    const modoClave = "/panel/acceso?modo=clave";
+    const credenciales = "/panel/acceso?aviso=credenciales";
 
     let acceso;
     for (let intento = 0; intento < 80 && next.exitCode === null; intento++) {
@@ -214,15 +233,21 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     assert.ok(acceso?.ok, "Next no inició correctamente.\n" + registro);
     const ingresoHTML = await acceso.text();
     assert.match(ingresoHTML, /Número de tu WhatsApp/);
-    assert.doesNotMatch(ingresoHTML, /name="(?:email|password)"/);
-    assert.equal((await entrar(telefono, "https://tercero.example")).status, 403);
-    assert.equal((await entrar("incorrecto")).headers.get("location"), "/panel/acceso?aviso=telefono");
+    assert.match(ingresoHTML, /name="password"/);
+    assert.match(ingresoHTML, /autocomplete="current-password"/i);
+    assert.match(ingresoHTML, /Crear o recuperar contraseña/);
+    assert.doesNotMatch(ingresoHTML, /name="email"/);
+    assert.equal((await entrar(telefono, claveInicial, "https://tercero.example")).status, 403);
+    assert.equal((await codigoPorSMS(telefono, "https://tercero.example")).status, 403);
+    assert.equal((await entrar(telefono, claveInicial)).headers.get("location"), credenciales);
+    assert.equal((await entrar("+12025550154", claveInicial)).headers.get("location"), credenciales);
+    assert.equal((await codigoPorSMS("incorrecto")).headers.get("location"), modoClave + "&aviso=telefono");
     assert.equal(llamadas.envio, 0);
-    assert.equal((await verificar(codigo)).headers.get("location"), "/panel/acceso?aviso=solicitar");
+    assert.equal((await verificar(codigo)).headers.get("location"), modoClave + "&aviso=solicitar");
 
-    const nuevo = await entrar("912345678");
-    const espera = await entrar("+12025550154");
-    const solicitud = await entrar("+1 (202) 555-0151");
+    const nuevo = await codigoPorSMS("912345678");
+    const espera = await codigoPorSMS("+12025550154");
+    const solicitud = await codigoPorSMS("+1 (202) 555-0151");
     assert.equal(solicitud.status, 303);
     for (const respuesta of [nuevo, espera]) {
       assert.equal(solicitud.status, respuesta.status);
@@ -234,23 +259,26 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     const codigoHTML = await (await pedir(solicitud.headers.get("location"))).text();
     assert.match(codigoHTML, /Revisa tus mensajes SMS/);
     assert.match(codigoHTML, /Código de 6 dígitos/);
-    assert.equal((await verificar(codigo, "https://tercero.example")).status, 403);
-    assert.equal((await verificar("invalido")).headers.get("location"), "/panel/acceso?aviso=codigo");
+    assert.match(codigoHTML, /Nueva contraseña/);
+    assert.equal((await verificar(codigo, claveInicial, "https://tercero.example")).status, 403);
+    assert.equal((await verificar("invalido")).headers.get("location"), modoClave + "&aviso=codigo");
+    assert.equal((await verificar(codigo, "corta")).headers.get("location"), modoClave + "&aviso=clave");
     assert.equal(llamadas.verificacion, 0);
     for (const intento of ["111111", "987654"]) {
       const falla = await verificar(intento);
-      assert.equal(falla.headers.get("location"), "/panel/acceso?aviso=codigo");
+      assert.equal(falla.headers.get("location"), modoClave + "&aviso=codigo");
       assert.deepEqual(falla.headers.getSetCookie(), []);
     }
 
-    const reenviar = await formulario("entrar", { accion: "reenviar" });
+    assert.equal(llamadas.cambio, 0);
+    const reenviar = await formulario("codigo", { accion: "reenviar" });
     assert.equal(reenviar.headers.get("location"), solicitud.headers.get("location"));
     jar.guardar(reenviar);
-    const cambiar = await formulario("entrar", { accion: "cambiar" });
-    assert.equal(cambiar.headers.get("location"), "/panel/acceso");
+    const cambiar = await formulario("codigo", { accion: "cambiar" });
+    assert.equal(cambiar.headers.get("location"), modoClave);
     jar.guardar(cambiar);
     assert.equal(jar.header(), "");
-    jar.guardar(await entrar(telefono));
+    jar.guardar(await codigoPorSMS(telefono));
 
     const ingreso = await verificar(codigo);
     assert.equal(ingreso.status, 303);
@@ -259,6 +287,7 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     jar.guardar(ingreso);
     assert.ok(jar.header());
     assert.ok(!jar.header().includes(cookieTelefono));
+    assert.equal(llamadas.cambio, 1);
 
     const regreso = await pedir("/panel/acceso");
     assert.equal(regreso.status, 307);
@@ -267,7 +296,7 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     const html = await panel.text();
     assert.match(html, /Cerrar sesión/);
     assert.match(html, /\$40\.000/);
-    for (const secreto of [autorizacion, renovacion, codigo]) assert.ok(!html.includes(secreto));
+    for (const secreto of [autorizacion, renovacion, codigo, claveInicial]) assert.ok(!html.includes(secreto));
     assert.equal((await pedir("/panel/expedientes/" + randomUUID())).status, 404);
     assert.equal((await pedir("/trato/ver?caso=" + randomUUID())).status, 404);
     assert.equal((await pedir("/trato/ver")).status, 200);
@@ -310,6 +339,31 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     assert.match(sesionVencida.headers.get("location"), /\/panel\/acceso\?aviso=sesion$/);
     assert.ok(sesionVencida.headers.getSetCookie().some((cookie) => /; Max-Age=0/i.test(cookie)));
 
+    const cantidadSMS = llamadas.envio;
+    const ingresoConClave = await entrar(telefono, claveInicial);
+    assert.equal(ingresoConClave.headers.get("location"), "/panel");
+    assert.equal(llamadas.envio, cantidadSMS);
+    jar.guardar(ingresoConClave);
+    jar.guardar(await salir(origen));
+
+    jar.guardar(await codigoPorSMS(telefono));
+    const rechazada = await verificar(codigo, "rechazada por proveedor");
+    assert.equal(rechazada.headers.get("location"), modoClave + "&aviso=guardar");
+    jar.guardar(rechazada);
+    assert.equal(jar.header(), "");
+
+    jar.guardar(await codigoPorSMS(telefono));
+    const recuperacion = await verificar(codigo, claveRecuperada);
+    assert.equal(recuperacion.headers.get("location"), "/panel");
+    jar.guardar(recuperacion);
+    jar.guardar(await salir(origen));
+    assert.equal((await entrar(telefono, claveInicial)).headers.get("location"), credenciales);
+    const reingreso = await entrar(telefono, claveRecuperada);
+    assert.equal(reingreso.headers.get("location"), "/panel");
+    assert.equal(llamadas.envio, cantidadSMS + 2);
+    jar.guardar(reingreso);
+    jar.guardar(await salir(origen));
+
     jar.guardar(nuevo);
     const primerIngreso = await verificar(codigoNuevo);
     assert.equal(primerIngreso.headers.get("location"), "/panel");
@@ -320,6 +374,8 @@ test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { 
     assert.equal((await pedir("/panel/expedientes/" + caso)).status, 404);
     assert.ok(!registro.includes(codigo));
     assert.ok(!registro.includes(codigoNuevo));
+    assert.ok(!registro.includes(claveInicial));
+    assert.ok(!registro.includes(claveRecuperada));
   } finally {
     if (next && next.exitCode === null) {
       const salida = once(next, "exit");

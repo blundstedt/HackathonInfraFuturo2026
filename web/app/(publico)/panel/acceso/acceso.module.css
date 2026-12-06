@@ -9,14 +9,16 @@
   margin-top: 1rem;
 }
 
-.opciones button {
+.opciones button, .opciones a {
+  display: inline-flex;
+  align-items: center;
   min-height: 44px;
   color: #173e30;
   text-decoration: underline;
   cursor: pointer;
 }
 
-.opciones button:focus-visible {
+.opciones :focus-visible {
   outline: 3px solid #b47917;
   outline-offset: 3px;
 }

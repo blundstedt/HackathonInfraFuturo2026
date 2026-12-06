@@ -6,28 +6,38 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { modoDemo } from "@/components/panel/lecturas";
 import { configAuthAsesor } from "@/lib/auth/asesor";
-import { cookieTelefonoAcceso, normalizarTelefonoAcceso } from "@/lib/auth/telefono";
+import { cookieTelefonoAcceso, maximoBytesClaveAcceso, minimoClaveAcceso, normalizarTelefonoAcceso } from "@/lib/auth/telefono";
 import a from "./acceso.module.css";
 
 const avisos: Record<string, string> = {
+  credenciales: "El número o la contraseña son incorrectos.",
   telefono: "Revisa tu número e incluye el código de país si corresponde.",
   codigo: "El código es incorrecto o venció. Revisa el SMS o pide otro código.",
-  solicitar: "Pide un código para ingresar.",
+  solicitar: "Pide un código para crear o recuperar tu contraseña.",
+  clave: `Usa al menos ${minimoClaveAcceso} caracteres. Si ya los usaste, prueba una contraseña más corta.`,
+  guardar: "No pudimos guardar tu contraseña. Pide otro código e inténtalo de nuevo.",
   sesion: "Tu sesión terminó. Vuelve a ingresar para consultar tu historial.",
   servicio: "El servicio de acceso no está disponible. Intenta de nuevo.",
   cierre: "La sesión se cerró en este navegador. El servicio no pudo confirmar el cierre remoto.",
 };
 
-type Busqueda = Promise<{ aviso?: string | string[] }>;
+type Busqueda = Promise<{ aviso?: string | string[]; modo?: string | string[] }>;
+
+function CampoTelefono({ autoComplete }: { autoComplete: "tel" | "username" }) {
+  return <label>Número de tu WhatsApp
+    <input type="tel" name="telefono" autoComplete={autoComplete} placeholder="+56 9 1234 5678" maxLength={32} required />
+  </label>;
+}
 
 async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
   await connection();
-  const { aviso } = await searchParams;
+  const { aviso, modo } = await searchParams;
   const mensaje = typeof aviso === "string" && Object.hasOwn(avisos, aviso) ? avisos[aviso] : null;
   if (modoDemo()) return <Link className={s.entradaPanel} href="/panel">Volver al panel de demostración</Link>;
   if (!configAuthAsesor()) return <p role="alert">{avisos.servicio}</p>;
 
-  const telefono = normalizarTelefonoAcceso((await cookies()).get(cookieTelefonoAcceso)?.value);
+  const preparandoClave = modo === "clave";
+  const telefono = preparandoClave && normalizarTelefonoAcceso((await cookies()).get(cookieTelefonoAcceso)?.value);
   if (telefono) return <>
     <p className={a.ayuda} role="status">Revisa tus mensajes SMS e ingresa el código de 6 dígitos.</p>
     <form className={s.formulario} method="post" action="/panel/acceso/verificar">
@@ -35,21 +45,34 @@ async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
       <label>Código de 6 dígitos
         <input name="codigo" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
       </label>
-      <button className={s.entradaPanel} type="submit">Ingresar</button>
+      <label>Nueva contraseña
+        <input type="password" name="password" autoComplete="new-password" minLength={minimoClaveAcceso} maxLength={maximoBytesClaveAcceso} aria-describedby="ayuda-clave" required />
+        <small id="ayuda-clave">Al menos {minimoClaveAcceso} caracteres.</small>
+      </label>
+      <button className={s.entradaPanel} type="submit">Guardar contraseña e ingresar</button>
     </form>
-    <form className={a.opciones} method="post" action="/panel/acceso/entrar">
+    <form className={a.opciones} method="post" action="/panel/acceso/codigo">
       <button name="accion" value="reenviar" type="submit">Pedir otro código</button>
       <button name="accion" value="cambiar" type="submit">Cambiar número</button>
+      <button name="accion" value="cancelar" type="submit">Volver a ingresar</button>
     </form>
   </>;
 
-  return <form className={s.formulario} method="post" action="/panel/acceso/entrar">
-    {mensaje && <p className={s.aviso} role="alert">{mensaje}</p>}
-    <label>Número de tu WhatsApp
-      <input type="tel" name="telefono" autoComplete="tel" placeholder="+56 9 1234 5678" maxLength={32} required />
-    </label>
-    <button className={s.entradaPanel} type="submit">Enviar código por SMS</button>
-  </form>;
+  return <>
+    <form className={s.formulario} method="post" action={preparandoClave ? "/panel/acceso/codigo" : "/panel/acceso/entrar"}>
+      {mensaje && <p className={s.aviso} role="alert">{mensaje}</p>}
+      <CampoTelefono autoComplete={preparandoClave ? "tel" : "username"} />
+      {!preparandoClave && <label>Contraseña
+        <input type="password" name="password" autoComplete="current-password" maxLength={maximoBytesClaveAcceso} required />
+      </label>}
+      <button className={s.entradaPanel} type="submit">{preparandoClave ? "Enviar código por SMS" : "Ingresar"}</button>
+    </form>
+    <div className={a.opciones}>
+      <Link href={preparandoClave ? "/panel/acceso" : "/panel/acceso?modo=clave"}>
+        {preparandoClave ? "Volver a ingresar" : "Crear o recuperar contraseña"}
+      </Link>
+    </div>
+  </>;
 }
 
 export default function AccesoPanel({ searchParams }: { searchParams: Busqueda }) {

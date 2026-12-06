@@ -55,6 +55,10 @@ export function esUsuarioAsesor(usuario: User | null) {
     Boolean(usuario.phone && usuario.phone_confirmed_at);
 }
 
+export function esUsuarioTelefono(usuario: User | null, telefono: string) {
+  return esUsuarioAsesor(usuario) && usuario?.phone?.replace(/^\+/, "") === telefono.slice(1);
+}
+
 // El token recuperado desde cookies requiere validación de Auth en el lector.
 export async function tokenCookieAsesor(leer: (nombre: string) => string | undefined) {
   const url = process.env.SUPABASE_URL;

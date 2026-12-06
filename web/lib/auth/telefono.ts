@@ -1,4 +1,6 @@
 export const cookieTelefonoAcceso = "panel-telefono-pendiente";
+export const minimoClaveAcceso = 8;
+export const maximoBytesClaveAcceso = 72;
 
 export function normalizarTelefonoAcceso(valor: unknown): string | null {
   if (typeof valor !== "string" || valor.length > 32) return null;
