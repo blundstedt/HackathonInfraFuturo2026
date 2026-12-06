@@ -20,7 +20,7 @@ begin
   if public.comercial_corte_panel(anterior) is distinct from 'legacy'
     or public.comercial_wa_elegibilidad(telefono_anterior)->>'estado' is distinct from 'v1'
     or public.comercial_wa_activar(telefono_anterior,true)->>'estado' is distinct from 'v1'
-    or public.comercial_wa_retirar(telefono_anterior) then raise exception 'Un titular V1 cambió sin importar'; end if;
+  then raise exception 'Un titular V1 cambió sin importar'; end if;
 
   if public.comercial_wa_elegibilidad(telefono_nuevo)->>'nuevo' is distinct from 'true'
     or public.comercial_wa_activar(telefono_nuevo,false)->>'estado' is distinct from 'v1'

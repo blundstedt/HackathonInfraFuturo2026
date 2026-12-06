@@ -1,10 +1,10 @@
 import type { Actor } from "../../comercial/contrato.ts";
-import { rpc, tieneSupabase } from "../supabase.ts";
+import { respuestaSupabase, rpc, tieneSupabase } from "../supabase.ts";
 
 type Motivo = "sin_consentimiento" | "bandera" | "escritura_pausada" | "identidad_ambigua";
 export type ElegibilidadWhatsApp = { estado: "v1"; nuevo?: boolean }
   | { estado: "v2"; actor: Actor }
-  | { estado: "pausado"; motivo: Motivo };
+  | { estado: "pausado"; motivo: Motivo; legacy?: true };
 
 type Corte = Exclude<ElegibilidadWhatsApp, { estado: "v2" }> | { estado: "v2"; sujeto: string };
 const telefonoValido = (telefono: string) => /^\+?[1-9]\d{7,14}$/.test(telefono);
@@ -42,4 +42,20 @@ export async function activarWhatsAppNuevo(telefonoVerificado: string): Promise<
 export async function retirarConsentimientoWhatsApp(telefonoVerificado: string): Promise<boolean> {
   if (!telefonoValido(telefonoVerificado) || !tieneSupabase()) return false;
   return await rpc<boolean>("comercial_wa_retirar", { p_telefono: telefonoVerificado }) === true;
+}
+
+export async function retiroWhatsAppLegadoDisponible(): Promise<boolean> {
+  if (!tieneSupabase()) return false;
+  const respuesta = await respuestaSupabase("/rest/v1/rpc/comercial_wa_retiro_capacidad");
+  const datos = await respuesta.json().catch(() => null);
+  if (respuesta.ok && Array.isArray(datos) && datos.some(fila => fila?.version === 1)) return true;
+  if ((respuesta.ok && Array.isArray(datos) && datos.length === 0) ||
+      (respuesta.status === 404 && datos?.code === "PGRST202")) return false;
+  throw new Error("No se pudo comprobar el retiro de consentimiento por WhatsApp.");
+}
+
+/** Solo tras una nueva aceptación explícita desde el remitente verificado. */
+export async function reactivarConsentimientoWhatsAppLegado(telefonoVerificado: string): Promise<boolean> {
+  if (!telefonoValido(telefonoVerificado) || !tieneSupabase()) return false;
+  return await rpc<boolean>("comercial_wa_reaceptar_legacy", { p_telefono: telefonoVerificado }) === true;
 }
