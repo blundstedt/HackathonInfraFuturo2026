@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { cobrosParaReclamar, ejemploDeComprobante } from "../../trato/datos";
 
 const clp = (n: number) => "$" + Math.round(n).toLocaleString("es-CL");
 const ancho = 720;
@@ -6,7 +7,18 @@ const headers = { "cache-control": "private, no-store" };
 
 // Tarjetas en imagen para el chat: letra grande, pocos números.
 export async function GET(request: Request) {
-  const q = new URL(request.url).searchParams;
+  const url = new URL(request.url);
+  const q = url.searchParams;
+  if (url.origin !== "http://local") {
+    const demo = ejemploDeComprobante("demo-cebolla");
+    const conc = demo?.conciliacion;
+    const cargo = cobrosParaReclamar(conc)[0];
+    const publico = demo && conc && cargo && new URLSearchParams({
+      tipo: "reclamo", comprador: demo.acuerdo.oferta.comprador.nombre, concepto: cargo.concepto,
+      monto: String(cargo.diferencia ?? cargo.encontrado), esperado: String(conc.netoEsperado), pagado: String(conc.netoPagado),
+    });
+    if (!publico || q.size !== publico.size || [...publico].some(([k, v]) => q.get(k) !== v)) return new Response(null, { status: 404, headers });
+  }
   const tipo = q.get("tipo") ?? "trato";
   const comprador = q.get("comprador") ?? "";
 

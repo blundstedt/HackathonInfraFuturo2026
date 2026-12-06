@@ -12,7 +12,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ arch
   const query = clave ? guardadas?.get(clave) : null;
   if (query === null || query === undefined) return new Response(null, { status: 404, headers: privado });
 
-  const url = new URL("/api/tarjeta", request.url);
+  const url = new URL("http://local/api/tarjeta");
   url.search = query;
   const imagen = await tarjeta(new Request(url));
   const headers = new Headers(imagen.headers);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { respuestaSupabase, supabase } from "../db/supabase.ts";
+import { respuestaSupabase } from "../db/supabase.ts";
 
 const BUCKET_PRIVADO = "medios";
 const formatos = {
@@ -13,17 +13,41 @@ export interface AdjuntoEntrante {
   mimeType: string;
 }
 
-export async function guardarAdjunto(agricultor: string, waMessageId: string, archivo: AdjuntoEntrante) {
+export function coincideFirma(bytes: Buffer, mime: string) {
+  const empieza = (texto: string) => bytes.subarray(0, texto.length).equals(Buffer.from(texto, "ascii"));
+  switch (mime) {
+    case "image/jpeg": return bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"));
+    case "image/png": return bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+    case "image/webp": return empieza("RIFF") && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "audio/wav": return empieza("RIFF") && bytes.toString("ascii", 8, 12) === "WAVE";
+    case "audio/ogg": return empieza("OggS");
+    case "audio/amr": return empieza("#!AMR");
+    case "audio/mp4": return bytes.toString("ascii", 4, 8) === "ftyp";
+    case "audio/webm": return bytes.subarray(0, 4).equals(Buffer.from("1a45dfa3", "hex"));
+    case "audio/mpeg": return empieza("ID3") || (bytes[0] === 255 && (bytes[1] & 224) === 224 && (bytes[1] & 6) !== 0);
+    case "audio/aac": return bytes[0] === 255 && (bytes[1] & 246) === 240;
+    default: return false;
+  }
+}
+
+export async function guardarAdjunto(agricultor: string, archivo: AdjuntoEntrante) {
   if (!/^[0-9a-f-]{36}$/.test(agricultor) || !Object.hasOwn(formatos, archivo.mimeType)) return null;
   const extension = formatos[archivo.mimeType as keyof typeof formatos];
-  const hash = createHash("sha256").update(waMessageId).digest("hex");
+  if (archivo.base64.length > 12 * 1024 * 1024) return null;
+  const bytes = Buffer.from(archivo.base64, "base64");
+  if (!bytes.length || bytes.length > 8 * 1024 * 1024) return null;
+  const hash = createHash("sha256").update(bytes).digest("hex");
   const ruta = "historial/" + agricultor + "/" + hash + "." + extension;
-  await supabase("/storage/v1/object/" + BUCKET_PRIVADO + "/" + ruta, {
+  const respuesta = await respuestaSupabase("/storage/v1/object/" + BUCKET_PRIVADO + "/" + ruta, {
     method: "POST",
-    headers: { "content-type": archivo.mimeType, "x-upsert": "true", "cache-control": "0" },
-    body: Buffer.from(archivo.base64, "base64"),
+    headers: { "content-type": archivo.mimeType, "x-upsert": "false", "cache-control": "0" },
+    body: bytes,
   });
-  return ruta;
+  if (!respuesta.ok) {
+    const error = await respuesta.json().catch(() => ({}));
+    if (error.error !== "Duplicate" && error.code !== "ResourceAlreadyExists" && error.error !== "ResourceAlreadyExists") throw new Error("No se pudo guardar el original.");
+  }
+  return { ruta, archivo: coincideFirma(bytes, archivo.mimeType) ? { sha256: hash, tipoMime: archivo.mimeType, bytes: bytes.length } : null };
 }
 
 const rutaAdjunto = /^historial\/[0-9a-f-]{36}\/[0-9a-f]{64}\.([a-z0-9]+)$/;
