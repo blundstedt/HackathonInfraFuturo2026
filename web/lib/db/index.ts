@@ -26,6 +26,14 @@ export interface CasoCerrado {
   volumenKg: number;
   netoPagado: number;
   cobrosNoAcordados: number;
+  proximaSiembra?: string; // respuesta libre a la pregunta de cierre; solo se guarda, no se usa
+}
+
+// Un cobro de la liquidación del agricultor, con el concepto tal como aparece escrito ahí.
+export interface CobroReclamado {
+  concepto: string;
+  monto: number; // lo que se reclama: el cobro entero si no estaba acordado, o la diferencia si se acordó otro monto
+  acordado?: number; // monto acordado cuando solo se reclama una diferencia
 }
 
 export interface Conversacion {
@@ -42,7 +50,7 @@ export interface Conversacion {
   lecturaPendiente?: LecturaLiquidacion;
   cargosEnDuda?: { concepto: string; monto: number }[];
   ultimaConciliacion?: Conciliacion;
-  reclamoPendiente?: { comprador: string; concepto: string; monto: number };
+  reclamoPendiente?: { comprador: string; concepto: string; monto: number; cobros?: CobroReclamado[] };
   ultimaRespuesta?: unknown[]; // para "repetir"
   mensajePendiente?: string; // lo que mandó antes de aceptar el aviso
   historial: CasoCerrado[];

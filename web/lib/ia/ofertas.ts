@@ -15,6 +15,7 @@ export interface OfertaCruda {
   retiraEnPredio: boolean;
   fleteCargoAgricultor: number;
   pagaSoloAceptado: boolean;
+  plazoPagoDias?: number; // días que tiene el comprador para pagar, solo si lo dijo
 }
 
 export interface CrudoExtraccion {
@@ -78,7 +79,7 @@ export function normalizarOferta(o: OfertaCruda, i: number, producto: string, fa
     nombreUnidad = nombreUnidad && !KILO.test(nombreUnidad) ? nombreUnidad : "caja";
     if (!(kgPorCaja && kgPorCaja > 0)) faltantes.push(`¿Cuántos kilos trae cada ${nombreUnidad} que te ofrece ${o.comprador}?`);
   }
-  const { comprador, unidad: _u, modalidad: _m, precioUnitario: _p, kgPorCaja: _k, ...resto } = o;
+  const { comprador, unidad: _u, modalidad: _m, precioUnitario: _p, kgPorCaja: _k, plazoPagoDias, ...resto } = o;
   return {
     ...resto,
     id: String.fromCharCode(65 + i),
@@ -89,6 +90,8 @@ export function normalizarOferta(o: OfertaCruda, i: number, producto: string, fa
     ...(kgPorCaja ? { kgPorCaja } : {}),
     ...(nombreUnidad ? { unidad: nombreUnidad } : {}),
     cargosDeclarados: [],
+    // El cron de pagos lo lee como entero: solo se conserva un plazo de 1 a 365 días.
+    ...(plazoPagoDias && Number.isInteger(plazoPagoDias) && plazoPagoDias > 0 && plazoPagoDias <= 365 ? { plazoPagoDias } : {}),
   };
 }
 
