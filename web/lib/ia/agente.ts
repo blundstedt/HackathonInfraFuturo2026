@@ -11,7 +11,7 @@ export const HERRAMIENTAS = [
   "evaluar", "comparar", "precio_minimo", "simular", "conciliar", "saldo", "precio_mayorista", "referencia_legal",
   "crear_caso", "editar_borrador", "guardar_oferta", "guardar_acuerdo", "guardar_entrega", "guardar_liquidacion",
   "aclarar_cargo", "guardar_pago", "recordatorio", "resolver_diferencia", "archivar",
-  "cambiar_foco", "acceso_panel", "comprobante",
+  "cambiar_foco", "acceso_panel", "comprobante", "carpeta_temporada",
 ] as const;
 export type Herramienta = (typeof HERRAMIENTAS)[number];
 
@@ -194,6 +194,7 @@ const ESQUEMAS: Record<Herramienta, { muta: boolean; validar: Validador }> = {
   },
   acceso_panel: { muta: false, validar: () => ({}) },
   comprobante: { muta: false, validar: (a) => conCaso(a, {}) },
+  carpeta_temporada: { muta: false, validar: () => ({}) },
 };
 
 export const esHerramienta = (v: unknown): v is Herramienta => typeof v === "string" && (HERRAMIENTAS as readonly string[]).includes(v);
@@ -238,7 +239,7 @@ consulta: listar_casos{producto?,comprador?,desde?,hasta?}, ver_caso{casoId?}, r
 referencias informativas: precio_mayorista{producto} para precio de referencia ODEPA, referencia_legal{producto} para normativa general de transacciones.
 análisis (no guardan nada): evaluar|comparar|precio_minimo|conciliar|saldo{casoId?,ofertaId?,liquidacionId?}, simular{casoId?,ofertaId?,escenario:{precio?,flete?,rechazo?,cantidadKg?}}
 guardar: crear_caso{producto?,cantidadKg?}, editar_borrador{casoId?,producto?,cantidadKg?,notas?}, guardar_oferta{casoId?,oferta:{id?,comprador,producto?,precio?,unidad?,kgPorUnidad?,cantidadMaxKg?,retiro?(predio|bodega),flete?,pagaSoloAceptado?,rechazo?(fracción 0 a 1),cargosAclarados?,cargos?[{concepto,tipo(fijo|por_kg|porcentaje),valor,incluidoEnLiquidacion?}],plazoDias?,fechaPago?,fechaRetiro?,iva?,notas?}}, guardar_acuerdo{casoId?,ofertaId,cantidadKg?}, guardar_entrega{casoId?,entrega:{fecha,kg?,folio?}}, guardar_liquidacion{casoId?,liquidacion:{fecha?,folio?,kgRecibidos?,kgRechazados?,lineas:[{concepto,monto}],totalLiquidado?}}, aclarar_cargo{casoId?,liquidacionId,lineaId,respuesta(acordado|no_acordado|desconocido)}, guardar_pago{casoId?,pago:{fecha,monto,liquidacionId?,referencia?}}, recordatorio{casoId?,fecha,activo}, resolver_diferencia{casoId?,diferenciaId,estado,pagoId?,nota?}, archivar{casoId?}
-canal: cambiar_foco{casoId?|buscar?}, acceso_panel{}, comprobante{casoId?}
+canal: cambiar_foco{casoId?|buscar?}, acceso_panel{} (enlace a Mi historial), comprobante{casoId?}, carpeta_temporada{} (resumen de la temporada y acceso a la carpeta; también para «cómo voy esta temporada», «mis ventas del año»)
 Los precios, montos y fechas van como los dijo la persona (fecha civil YYYY-MM-DD). Los datos con certeza: {valor, certeza:"informado"|"estimado"}.`;
 
 export interface EntradaPlan { texto: string; hoy: string; contexto: Dict }

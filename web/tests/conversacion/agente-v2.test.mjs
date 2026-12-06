@@ -671,3 +671,38 @@ test("«mi carpeta de temporada» resume por voz y entrega el acceso a Mi histor
   assert.deepEqual(r.acciones.map(a => a.tipo), ["enviar_enlace_panel"]);
   assert.equal(t.ia.llamadas.planificar.length, 0);
 });
+
+test("la IA agrega una frase de contexto, pero una cifra ajena, una síntesis lenta o un fallo vuelven a la plantilla", async () => {
+  const pasos = () => plan([{ herramienta: "listar_casos", args: {} }]);
+  const base = armar({ planes: pasos });
+  await base.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
+  const sinIA = (await base.hablar("qué tratos tengo")).texto;
+  assert.match(sinIA, /Tienes 1 trato/);
+
+  const buena = armar({ planes: pasos, sintesis: () => ({ texto: "Tranquilo, aquí va tu lista." }) });
+  await buena.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
+  const conFrase = (await buena.hablar("qué tratos tengo")).texto;
+  assert.match(conFrase, /^Tranquilo, aquí va tu lista\.\n/);
+  assert.ok(conFrase.endsWith(sinIA));
+
+  const inventa = armar({ planes: pasos, sintesis: () => ({ texto: "Te deben 9.999.999 pesos." }) });
+  await inventa.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
+  assert.equal((await inventa.hablar("qué tratos tengo")).texto, sinIA);
+
+  const lenta = armar({ planes: pasos, sintesis: () => new Promise(() => {}) });
+  await lenta.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
+  const inicio = Date.now();
+  assert.equal((await lenta.hablar("qué tratos tengo")).texto, sinIA);
+  assert.ok(Date.now() - inicio < 6000);
+});
+
+test("una frase libre sobre la temporada llega a la carpeta por la IA y el plan acepta cifras en palabras", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "carpeta_temporada", args: {} }]) });
+  const r = await t.hablar("cómo voy con las ventas de esta temporada");
+  assert.deepEqual(r.acciones.map(a => a.tipo), ["enviar_enlace_panel"]);
+  assert.match(r.texto, /Mi historial/);
+  const { numeroEnPalabras } = await import("../../lib/canal/agente-v2-plan.ts");
+  const casos = { "tres millones": 3000000, "20 mil": 20000, "dos palos": 2000000, "cinco lucas": 5000, "2,5 millones": 2500000, "dos millones y medio": 2500000 };
+  for (const [texto, valor] of Object.entries(casos)) assert.equal(numeroEnPalabras(texto), valor, texto);
+  assert.equal(numeroEnPalabras("hola"), undefined);
+});

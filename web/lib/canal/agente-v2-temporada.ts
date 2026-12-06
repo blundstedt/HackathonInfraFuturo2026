@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Actor, CampoCompartido, Caso, Dict, EmisionBilateral, Json, MemoriaAgente, RegistroBilateral, RespuestaComercial, ServicioTemporada } from "../comercial/contrato.ts";
-import { datosPlan, prepararPlan, resumenPlan } from "./agente-v2-plan.ts";
+import { datosPlan, numeroEnPalabras, prepararPlan, resumenPlan } from "./agente-v2-plan.ts";
 import { esAcceso, esCarpetaTemporada, esConsultaPendientes, normalizar } from "./agente-v2-texto.ts";
 
 export type PuertoTemporadaChat = Pick<ServicioTemporada, "guardarPlan" | "leerPlan" | "emitirConfirmacion" | "leerRespuesta"> & {

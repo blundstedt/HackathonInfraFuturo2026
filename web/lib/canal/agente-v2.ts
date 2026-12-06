@@ -13,7 +13,7 @@
 import { atenderTemporadaChat, type PuertoTemporadaChat } from "./agente-v2-temporada.ts";
 import { createHash } from "node:crypto";
 import type { Actor, Caso, Cambio, Comando, Dict, Evidencia, Json, MemoriaAgente, Oferta, PuertoCanal, Resultado, ServicioComercial } from "../comercial/contrato.ts";
-import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
+import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, validarSintesis, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
@@ -107,6 +107,21 @@ interface Ctx {
 }
 
 class Fin extends Error {}
+const TOPE_SINTESIS_MS = 4000;
+async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<string> {
+  const sintetizar = ctx.deps.ia.sintetizar;
+  if (typeof sintetizar !== "function" || !hechos.trim() || ctx.signal.aborted || ctx.limite - Date.now() < TOPE_SINTESIS_MS + 5000) return "";
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), TOPE_SINTESIS_MS);
+  try {
+    const crudo = await Promise.race([
+      sintetizar.call(ctx.deps.ia, { texto, hechos, contexto: {} }, AbortSignal.any([ctx.signal, corte.signal])),
+      new Promise<never>((_, rechazar) => corte.signal.addEventListener("abort", () => rechazar(new Error("tiempo")), { once: true })),
+    ]);
+    const frase = validarSintesis(crudo, hechos);
+    return frase && !/https?:|[\r\n]/.test(frase) ? frase : "";
+  } catch { return ""; } finally { clearTimeout(reloj); }
+}
 const llamadasAgotadas = () => new Fin("sin presupuesto");
 
 // Solo las lecturas externas se pueden abandonar. Un RPC comercial ya enviado se
@@ -384,6 +399,12 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       if (!hallados.length) return texto("No encontré ese trato. Dime el producto o el comprador.");
       mem.focoCasoId = ctx.actual = hallados[0].id;
       return texto(`Listo, seguimos con el trato de ${etiquetaCaso(hallados[0])}.`);
+    }
+    case "carpeta_temporada": {
+      const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "resumen" } });
+      if (!r.ok) return texto(falla(r));
+      ctx.acciones.push({ tipo: "enviar_enlace_panel" });
+      return texto(`Tu carpeta de temporada. ${plantillaAgregados(dict(r.datos), r.casos?.length ?? 0)} Te preparé el enlace a Mi historial: ahí filtras por fechas, producto y comprador y la descargas en PDF o Excel; te llega por este chat en un momento.`);
     }
     case "acceso_panel": ctx.acciones.push({ tipo: "enviar_enlace_panel" }); return texto("Te preparé el enlace a tu historial; te llega por este chat en un momento.");
     case "comprobante": {
@@ -994,6 +1015,9 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
   if (pregunta && !piezas.some((p) => p.confirma || p.pregunta)) cuerpoTxt += `${cuerpoTxt ? "\n" : ""}${pregunta}`;
   ctx.respuestaMixta = Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
+  // La IA solo agrega una frase de contexto; todas las cifras salen del texto del motor y validarSintesis descarta cualquier otra.
+  const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
+  if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
   textoMem(cuerpoTxt);
   return fin(aviso + cuerpoTxt, piezas.some((p) => p.confirma) ? ["Sí", "No"] : undefined);
 }
