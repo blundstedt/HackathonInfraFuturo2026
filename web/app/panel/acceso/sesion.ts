@@ -1,3 +1,4 @@
+import { modoDemo } from "@/lib/modo";
 import { NextRequest, NextResponse } from "next/server";
 import { clienteAuthAsesor, configAuthAsesor, opcionesCookieAsesor } from "@/lib/auth/asesor";
 import { cookieTelefonoAcceso } from "@/lib/auth/telefono";
@@ -10,7 +11,7 @@ export function bloquearAcceso(request: NextRequest) {
     const protocolo = opcionesCookieAsesor(request).secure ? "https:" : "http:";
     if (origin.host === request.headers.get("host") && origin.protocol === protocolo &&
         ["same-origin", null].includes(request.headers.get("sec-fetch-site"))) {
-      return process.env.PANEL_MODO === "demo"
+      return modoDemo()
         ? new NextResponse("El panel está en modo demo.", { status: 404, headers: cabeceras })
         : null;
     }

@@ -1,3 +1,4 @@
+import { modoDemo } from "@/lib/modo";
 import { NextRequest, NextResponse } from "next/server";
 import type { SetAllCookies } from "@supabase/ssr";
 import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, esUsuarioAsesor, opcionesCookieAsesor, tokenCookieAsesor } from "@/lib/auth/asesor";
@@ -12,7 +13,7 @@ export async function proxy(request: NextRequest) {
   const rutaDeEnsayo = pathname === "/simulador" || pathname === "/api/chat" ||
     pathname.startsWith("/api/demo/") || pathname.startsWith("/trato/demo-");
   if (rutaDeEnsayo) {
-    return process.env.PANEL_MODO === "demo" && process.env.VERCEL_ENV !== "production"
+    return modoDemo()
       ? NextResponse.next()
       : new NextResponse(null, { status: 404, headers: privado });
   }
@@ -29,7 +30,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ headers: privado });
   }
 
-  if (panel && process.env.PANEL_MODO === "demo") {
+  if (panel && modoDemo()) {
     if (rutaPanel) {
       const { agricultorDemo, casoDemo } = await import("@/components/panel/respuestas-demo");
       const id = rutaPanel[1] === "agricultores" ? agricultorDemo : casoDemo;

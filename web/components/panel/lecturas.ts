@@ -1,3 +1,4 @@
+import { modoDemo } from "@/lib/modo";
 import "server-only";
 import { tokenCookieAsesor } from "@/lib/auth/asesor";
 import type { Acuerdo, Conciliacion, Liquidacion } from "@/lib/tipos";
@@ -9,7 +10,7 @@ import type { Agricultor, CargoDetectado, DetalleAgricultor, Reclamo, Trato } fr
 import { consultarPanelConToken } from "@/lib/db/consultar-panel";
 
 const TAMANO = 25;
-export const modoDemo = () => process.env.PANEL_MODO === "demo";
+export { modoDemo };
 
 async function bearerPanel(): Promise<string | null> {
   const entrante = (await headers()).get("authorization");
