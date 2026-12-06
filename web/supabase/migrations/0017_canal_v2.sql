@@ -44,7 +44,7 @@ create or replace function panel_identidad.canal_v2_titular(p_telefono text)
 returns uuid language sql stable security definer set search_path='' as $$
   select t.id from panel_identidad.titular_wa(panel_identidad.telefono_canonico(p_telefono)) t
   join public.comercial_sujetos s on s.agricultor_id=t.id
-  where s.migrado_en is not null and s.habilitado;
+  where s.migrado_en is not null and s.habilitado and not s.escritura_pausada;
 $$;
 revoke all on function panel_identidad.canal_v2_titular(text) from public,anon,authenticated;
 grant execute on function panel_identidad.canal_v2_titular(text) to service_role;
@@ -63,6 +63,7 @@ begin
   -- Mismo lock que el retiro de consentimiento o la pausa del corte.
   perform from public.agricultores a join public.comercial_sujetos c on c.agricultor_id=a.id
     where a.id=p_sujeto::uuid and a.consentimiento_at is not null and c.habilitado and c.migrado_en is not null
+    and not c.escritura_pausada
     and exists(select from panel_identidad.titular_wa(panel_identidad.telefono_canonico(a.telefono)) t where t.id=a.id)
     for share of a,c;
   return found;
@@ -183,6 +184,7 @@ returns table(sujeto text) language sql security definer set search_path='' as $
   join public.comercial_sujetos s on s.agricultor_id::text=o.sujeto
   join public.agricultores a on a.id=s.agricultor_id
   where o.ambito='real' and s.habilitado and s.migrado_en is not null and a.consentimiento_at is not null
+    and not s.escritura_pausada
     and ((o.estado='enviando' and o.actualizado_en<clock_timestamp()-interval '2 minutes')
       or (o.estado='pendiente' and o.disponible_en<=clock_timestamp()
         and not exists(select from public.canal_v2_outbox anterior
