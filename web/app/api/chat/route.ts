@@ -29,9 +29,8 @@ export async function POST(request: Request) {
       imagen,
     });
     return Response.json({ respuestas }, { headers });
-  } catch (e) {
-    // El detalle (claves, URLs, mensajes de Supabase o de la IA) queda solo en el log del servidor.
-    console.error("[api/chat]", e);
+  } catch {
+    console.error("[api/chat] No se pudo procesar el turno.");
     return Response.json({ respuestas: [{ tipo: "aviso", texto: "No pude responder ahora. Intenta de nuevo en unos segundos." }] }, { status: 500, headers });
   }
 }

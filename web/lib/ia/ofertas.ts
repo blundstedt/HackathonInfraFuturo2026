@@ -1,5 +1,6 @@
 // Ofertas que dice el agricultor, de cualquier cultivo y unidad. La IA solo copia lo que se dijo (unidad y precio);
 // la conversión a precio por kilo y los datos que faltan se resuelven aquí, sin IA.
+import { precioPorKgDesdeUnidad } from "../motor/index.ts";
 import type { Oferta } from "@/lib/tipos";
 
 // tipos.ts no tiene un campo para el nombre de la unidad: viaja dentro de la oferta (el JSON guardado lo conserva).
@@ -66,7 +67,7 @@ export function normalizarOferta(o: OfertaCruda, i: number, producto: string, fa
   if (unidad) {
     if (KILO.test(unidad)) modalidad = "por_kilo";
     else if (TONELADA.test(unidad) || QUINTAL.test(unidad)) {
-      precio = Math.round((precio / (TONELADA.test(unidad) ? KG_POR_TONELADA : KG_POR_QUINTAL)) * 100) / 100;
+      precio = precioPorKgDesdeUnidad(precio, TONELADA.test(unidad) ? KG_POR_TONELADA : KG_POR_QUINTAL);
       modalidad = "por_kilo";
     } else modalidad = "por_caja";
   }

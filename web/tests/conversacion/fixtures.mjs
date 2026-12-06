@@ -18,6 +18,8 @@ const AMBAS = { producto: "cebolla", volumenKg: 9000, ofertas: [DON_PATO, VALLE_
 export const PAPAS_SACO = "Tengo seis mil kilos de papas. Frutas del Sur me paga cuarenta y dos mil el saco y las retira en el campo.";
 export const NUECES_TRES =
   "Tengo dos mil kilos de nueces. Nogales del Sur paga ochenta mil el quintal puesto en su bodega y solo paga lo que acepta, Agro Maule da tres millones la tonelada con retiro, y Frutos Secos Ltda paga cuatro mil la bandeja de dos kilos.";
+export const NUECES_CUATRO = NUECES_TRES + " Otra oferta paga 1200 por kilo.";
+export const NUECES_CUARTA = "El cuarto comprador paga 1200 por kilo.";
 export const FRAMBUESAS_AUDIO =
   "tengo mil kilos de frambuesas. comercial food me paga nueve mil la caja de dos kilos y la retira. agro sur me paga cuatro mil el kilo con flete mio de cuarenta mil";
 
@@ -48,9 +50,19 @@ export const EXTRACCIONES = {
   [normalizar("no, eran ocho mil")]: { ofertas: [], volumenKg: 8000, faltantes: [] },
 };
 
+for (const mensaje of [NUECES_CUATRO, NUECES_CUARTA]) {
+  const tres = EXTRACCIONES[normalizar(NUECES_TRES)];
+  EXTRACCIONES[normalizar(mensaje)] = {
+    ...tres,
+    ofertas: [...tres.ofertas, raw("Cuarto comprador", "kilo", "por_kilo", 1200)],
+  };
+}
+
 // Respuesta de la IA a interpretarMensaje (la está implementando el integrador).
 export const INTERPRETACIONES = {
   [normalizar(OFERTAS)]: { intencion: "dar_ofertas", confianza: 0.9 },
+  [normalizar(NUECES_CUATRO)]: { intencion: "dar_ofertas", confianza: 0.9 },
+  [normalizar(NUECES_CUARTA)]: { intencion: "dar_ofertas", confianza: 0.9 },
   "si": { intencion: "aceptar", confianza: 1 },
   "ya po": { intencion: "aceptar", confianza: 0.95 },
   "dale nomas": { intencion: "aceptar", confianza: 0.95 },

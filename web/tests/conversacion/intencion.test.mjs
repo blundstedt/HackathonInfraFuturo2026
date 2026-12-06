@@ -284,3 +284,13 @@ test("en la confirmación del trato, 'el flete subió a trescientos mil' dicho p
     assert.match(dicho(r), /¿Cierras el trato/);
   }
 });
+
+test("Corregir y Explícame reconocen una referencia dictada por audio, incluso con separadores", async () => {
+  const { audio } = await import("./fixtures.mjs");
+  const dictada = ref(CEBOLLA).split("").join(" ");
+  const explicar = await procesarMensaje({ telefono: TELEFONO, audio: audio(`Explícame trato ${dictada}`) });
+  assert.match(dicho(explicar), /Tu trato con Valle Sur/);
+  const corregir = await procesarMensaje({ telefono: TELEFONO, audio: audio(`Corregir trato ${dictada}`) });
+  assert.match(dicho(corregir), /¿Lo acordaron después con Valle Sur\?/);
+  assert.equal(conv().acuerdo.casoId, "clave-cebolla");
+});

@@ -84,13 +84,13 @@ export type { ExtraccionOfertas, OfertaConUnidad } from "./ofertas.ts";
 // Cualquier cultivo y unidad. La IA copia lo dicho; el paso a precio por kilo y las preguntas que faltan los resuelve ofertas.ts.
 export async function extraerOfertas(texto: string): Promise<ExtraccionOfertas> {
   const r = await pedirJson<CrudoExtraccion>(
-    [{ text: `Eres el asistente de un pequeño agricultor chileno, de cualquier cultivo (nueces, frambuesas, papas, tomates, frutillas, cebollas, etc.). Extrae de su mensaje de una a tres ofertas de compra.
+    [{ text: `Eres el asistente de un pequeño agricultor chileno, de cualquier cultivo (nueces, frambuesas, papas, tomates, frutillas, cebollas, etc.). Extrae las ofertas de compra. Si hay más de tres, devuelve cuatro para que el sistema detecte el exceso.
 Producto: el que nombra (por ejemplo "papas", "nueces"). Kilos totales: lo que quiere vender en total.
 Unidad y precio: copia la unidad que dijo, con su propia palabra, y el precio por esa unidad, sin convertir nada. Ejemplos: "1.200 pesos el kilo" -> unidad kilo, 1200. "42 mil el saco de 25 kilos" -> unidad saco, 42000, kgPorCaja 25. "9 mil la caja" de frambuesas -> unidad caja, 9000, sin kgPorCaja si no dijo cuántos kilos trae. "5.400 la malla de 18 kilos" -> malla, 5400, 18. "3 lucas la bandeja de 2 kilos" -> bandeja, 3000, 2. "2 millones la tonelada" -> tonelada, 2000000. "80 mil el quintal" -> quintal, 80000. Otros envases (cajón, jaba) van igual: en "unidad" lo que dijo.
 Números: "180 mil" es 180000 y "5.400" es 5400. Suele venir de un audio transcrito: "nueve mil kilos"=9000, "cinco y medio"=5500, "lucas"=mil ("ciento ochenta lucas"=180000), "un palo"=1000000, "medio palo"=500000; un flete de "ciento ochenta" es 180000.
 Si un dato imprescindible no está (kilos totales, precio, kilos por saco, caja o malla, monto del flete si lo paga el agricultor), no lo inventes: agrégalo a "faltantes" como pregunta corta y simple, por ejemplo «¿Cuántos kilos trae esa caja?». NO preguntes por el porcentaje de rechazo ni por datos opcionales: eso lo maneja el sistema.
 
-Si el mensaje parte con un JSON con "ofertasPrevias", son ofertas que ya contó antes: devuélvelas todas (máximo tres), con lo nuevo o corregido, sin repetir ninguna, con las mismas unidades y precios, y conserva los kilos si no cambian.
+Si el mensaje parte con un JSON con "ofertasPrevias", son ofertas que ya contó antes: devuélvelas junto con lo nuevo o corregido, hasta cuatro si se supera el límite de tres, sin repetir ninguna, con las mismas unidades y precios, y conserva los kilos si no cambian.
 
 Mensaje:
 ${texto}` }],

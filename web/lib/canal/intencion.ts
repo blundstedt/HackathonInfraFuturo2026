@@ -79,9 +79,9 @@ export type ComandoTrato = { tipo: "corregir" | "explicar" | "comprobante"; ref:
 // Contrato con el frontend: "Corregir trato <ref>", "Explícame trato <ref>" y "Comprobante trato <ref>".
 // ref = primeros 8 caracteres del id del caso, en minúsculas y sin guiones.
 export function comandoTrato(texto: string): ComandoTrato | null {
-  const m = normalizar(texto).match(/^(corregir|explicame|comprobante) trato ([0-9a-f]{8})$/);
+  const m = normalizar(texto).match(/^(corregir|explicame|comprobante) trato ((?:[0-9a-f] *){7}[0-9a-f])$/);
   if (!m) return null;
-  return { tipo: m[1] === "corregir" ? "corregir" : m[1] === "explicame" ? "explicar" : "comprobante", ref: m[2] };
+  return { tipo: m[1] === "corregir" ? "corregir" : m[1] === "explicame" ? "explicar" : "comprobante", ref: m[2].replaceAll(" ", "") };
 }
 
 export const refDeCaso = (id: string) => id.replace(/-/g, "").slice(0, 8).toLowerCase();

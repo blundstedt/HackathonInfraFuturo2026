@@ -719,8 +719,12 @@ export async function procesarMensaje(
     out = await respuestaComparacion(c);
   } else if (texto) {
     // Con ofertas ya contadas (o una sola esperando que cierre), lo nuevo se suma a lo anterior.
-    const sumar = c.ofertas.length > 0 && (c.estado === "esperando_datos" || (c.estado === "esperando_trato" && c.ofertas.length < MAX_OFERTAS));
+    const sumar = c.ofertas.length > 0 && (c.estado === "esperando_datos" || c.estado === "esperando_trato");
     const ex = await extraerOfertas(sumar ? `${JSON.stringify({ ofertasPrevias: c.ofertas.map(ofertaParaIa), volumenKg: c.volumenKg, producto: c.producto })}\n${texto}` : texto);
+    if (ex.masDeTres) {
+      const texto = `Puedo comparar hasta ${MAX_OFERTAS} ofertas. Elige cuáles quieres revisar y mándamelas juntas.`;
+      return [decir(texto), ...retomar(c)];
+    }
     if (ex.ofertas.length) {
       x(c).ofertasPorAudio = deAudio || (sumar && Boolean(x(c).ofertasPorAudio));
       c.ofertas = ex.ofertas;
@@ -743,7 +747,6 @@ export async function procesarMensaje(
     } else {
       out = await respuestaComparacion(c);
     }
-    if (ex.masDeTres) out = [{ tipo: "texto", texto: `Me contaste más de ${MAX_OFERTAS} ofertas. Comparo las primeras ${MAX_OFERTAS}.` }, ...out];
   } else {
     out = [{ tipo: "texto", texto: "Mándame las ofertas que tienes por tu cosecha y te digo cuál conviene. También puedes decir \"mi acuerdo\" o \"repetir\"." }];
   }

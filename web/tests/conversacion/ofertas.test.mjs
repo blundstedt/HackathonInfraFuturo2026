@@ -6,7 +6,7 @@ import { register } from "node:module";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { OFERTAS, PAPAS_SACO, NUECES_TRES, FRAMBUESAS_AUDIO, audio } from "./fixtures.mjs";
+import { OFERTAS, PAPAS_SACO, NUECES_TRES, NUECES_CUATRO, NUECES_CUARTA, FRAMBUESAS_AUDIO, audio } from "./fixtures.mjs";
 
 for (const k of ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "CROMA_API_KEY", "VERCEL"]) delete process.env[k];
 process.chdir(await mkdtemp(path.join(tmpdir(), "acordao-ofertas-")));
@@ -164,4 +164,18 @@ test("precio de referencia: solo si hay dato del producto, con su fecha", TIEMPO
   const sin = await conConsentimiento();
   await sin(PAPAS_SACO);
   assert.doesNotMatch(await sin("25 kilos"), /Precio de referencia/);
+});
+
+test("cuatro ofertas juntas o por turnos: pide elegir sin recortar ni cambiar la comparación anterior", TIEMPO, async () => {
+  const enviar = await conConsentimiento();
+  for (const [mensaje, previo] of [[NUECES_CUATRO, ""], [NUECES_CUARTA, NUECES_TRES]]) {
+    if (previo) {
+      await enviar(previo);
+      await enviar("4");
+    }
+    const aviso = await enviar(mensaje);
+    assert.match(aviso, /Puedo comparar hasta 3 ofertas/);
+    assert.doesNotMatch(aviso, /Comparo las primeras|Cuarto comprador/);
+  }
+  assert.match(await enviar({ boton: "Sí" }), /Anotado el trato con Agro Maule/);
 });
