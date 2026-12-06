@@ -68,3 +68,19 @@ test("con acuerdo y un abono, el saldo previo a liquidar sale del motor real y s
   assert.match(texto, /Supone que el flete no corre por tu cuenta/);
   assert.doesNotMatch(texto, /me falta saber Falta/);
 });
+
+test("una comparación incompleta explica qué falta por comprador sin dictar identificadores", () => {
+  const caso = { id: "papas", producto: "papa", cantidadKg: { valor: 5000, certeza: "informado" }, ofertas: [
+    { id: "1d8e2604bf8f1430517e67afe39f6806", comprador: "Frutas Maule", precio: { valor: 320, certeza: "informado" }, unidad: "kg" },
+    { id: "otra-oferta", comprador: "Agrícola Sur", precio: { valor: 300, certeza: "informado" }, unidad: "kg" },
+  ] };
+  const motor = motorComercial.ejecutar(caso, { tipo: "comparar" });
+  for (const contexto of [caso, undefined]) {
+    const texto = plantillaMotor("comparar", motor, contexto);
+    for (const oferta of caso.ofertas) {
+      assert.ok(!texto.includes(oferta.id));
+      assert.ok(texto.includes(contexto ? oferta.comprador : "esa oferta"));
+    }
+    assert.match(texto, /si paga todos los kilos/);
+  }
+});
