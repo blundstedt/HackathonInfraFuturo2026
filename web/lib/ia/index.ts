@@ -75,6 +75,7 @@ const esquemaOferta = {
     retiraEnPredio: { type: "boolean" },
     fleteCargoAgricultor: { type: "number", description: "Costo total del flete que paga el agricultor, en pesos. 0 si no paga flete" },
     pagaSoloAceptado: { type: "boolean", description: "true si el comprador paga solo los kilos que acepta (el rechazo lo pierde el agricultor)" },
+    plazoPagoDias: { type: "number", description: "Días que tiene el comprador para pagar (\"me paga a 30 días\" = 30, \"a la semana\" = 7). Solo si lo dijo con claridad; si no, omítelo" },
   },
   required: ["comprador", "unidad", "modalidad", "precioUnitario", "retiraEnPredio", "fleteCargoAgricultor", "pagaSoloAceptado"],
 };
