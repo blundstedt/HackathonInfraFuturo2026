@@ -1,5 +1,7 @@
 // Fuentes informativas. El motor comercial calcula solo con las condiciones del trato.
 import type { PrecioReferencia, VerificacionComprador } from "@/lib/tipos";
+import { crearConsultaCebollaOdepa, diasRecientes } from "./odepa.ts";
+export { contextoCebolla, esComparableConCebollaMayorista } from "./odepa.ts";
 import boletinOdepa from "./odepa.json" with { type: "json" };
 
 const productosOdepa = new Map([
@@ -27,18 +29,55 @@ const formatoFechaChile = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+export function precioMayoristaHistorico(producto: string): PrecioReferencia | null {
+  const nombre = productosOdepa.get(normalizar(producto));
+  const referencia = boletinOdepa.referencias.find(precio => precio.producto === nombre);
+  return referencia ? { ...referencia } : null;
+}
+
 export async function precioMayoristaHoy(producto: string, ahora = new Date()): Promise<PrecioReferencia | null> {
-  const nombre = producto.trim().toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
-  const productoOdepa = productosOdepa.get(nombre);
-  const referencia = boletinOdepa.referencias.find((precio) => precio.producto === productoOdepa);
-  if (!referencia || !Number.isFinite(ahora.getTime())) return null;
+  const nombre = productosOdepa.get(normalizar(producto));
+  if (!nombre || !Number.isFinite(ahora.getTime())) return null;
 
   const partes = Object.fromEntries(formatoFechaChile.formatToParts(ahora).map(({ type, value }) => [type, value]));
   const fechaChile = [partes.year, partes.month, partes.day].join("-");
-  if (fechaChile < boletinOdepa.cierreBoletin) return null;
+  const historico = precioMayoristaHistorico(nombre);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaChile) || fechaChile < boletinOdepa.cierreBoletin) return null;
+  if (historico?.fecha === fechaChile) return historico;
 
-  return { ...referencia };
+  if (nombre === "cebolla") {
+    const observacion = await consultarCebolla(fechaChile);
+    if (observacion && (!historico || observacion.fecha >= historico.fecha)) return observacion;
+  }
+
+  return historico && diasRecientes(fechaChile).includes(historico.fecha) ? historico : null;
 }
+
+function normalizar(texto: string): string {
+  return texto.trim().toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+const consultarCebolla = crearConsultaCebollaOdepa();
+const normasSag = "https://www.sag.cl/ambitos-de-accion/transacciones-comerciales-agropecuarias";
+const reglamentos = new Map([
+  ["trigo", "https://www.sag.cl/ambitos-de-accion/transacciones-comerciales-alcance-trigo"],
+  ["maiz", "https://www.sag.cl/ambitos-de-accion/transacciones-comerciales-alcance-maiz"],
+  ["avena sativa", normasSag],
+  ["avena blanca", normasSag],
+  ["uva vinifera", "https://www.sag.cl/ambitos-de-accion/transacciones-comerciales-alcance-uva-vinifera"],
+]);
+
+export function referenciaLegalPorProducto(producto: string) {
+  const reglamentoUrl = reglamentos.get(normalizar(producto));
+  return {
+    ...referenciaLegal,
+    reglamentoUrl: reglamentoUrl ?? null,
+    alcance: reglamentoUrl
+      ? "Revisa si la transacción cumple el alcance del reglamento especial antes de aplicarlo."
+      : "Para este producto no se identificó un reglamento especial aplicable. Revisa el acuerdo y los respaldos del trato.",
+  };
+}
+
 
 const endpointCroma = "https://api.croma.run/cl/pjud/civil-court-rulings-search/v1";
 
@@ -51,7 +90,7 @@ export async function verificarComprador(rut: string, razonSocial?: string): Pro
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
       body: JSON.stringify({ query: nombre, per_page: 1 }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(1500),
       cache: "no-store",
     });
     if (!respuesta.ok) return null;
@@ -64,7 +103,7 @@ export async function verificarComprador(rut: string, razonSocial?: string): Pro
       rut, razonSocial: nombre, consultadoEn: new Date().toISOString(),
       fuente: "Croma · fallos civiles del Poder Judicial de Chile. " + data.total +
         " coincidencias de texto por nombre en la base al " + data.as_of.slice(0, 10) +
-        ". Identidad y calidad de parte pendientes de revisión. " + endpointCroma,
+        ". Puede haber homónimos. Identidad y calidad de parte pendientes de revisión. " + endpointCroma,
     };
   } catch {
     return null;
