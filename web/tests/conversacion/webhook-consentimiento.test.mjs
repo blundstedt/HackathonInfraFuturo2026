@@ -228,7 +228,7 @@ test("revocar el consentimiento apaga recordatorios y persona de confianza, y no
 
   const r = dicho(await decir(texto(T, "rev-1", "revocar mi consentimiento")), T);
   assert.match(r, /quité tu autorización/);
-  assert.match(r, /no lo borré/);
+  assert.match(r, /Tus tratos anteriores siguen guardados/);
   assert.equal(conversacion(T).consentimiento, false);
   assert.equal(conversacion(T).seguimiento.confianza, undefined);
   assert.equal(conversacion(T).seguimiento.recordatorios, false);
