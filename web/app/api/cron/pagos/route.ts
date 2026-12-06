@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { rpc, supabase } from "@/lib/db/supabase";
+import { servicioComercial } from "@/lib/db/comercial/composicion";
+import { ejecutarCronV2, prepararEnvioV2 } from "@/lib/db/comercial/cron";
 import { registrar } from "@/lib/infra";
 
 export const maxDuration = 60;
@@ -16,8 +18,7 @@ function autorizado(request: Request) {
 type Reserva = { caso_id: string; telefono: string };
 type Estado = "aceptado" | "reintentar" | "revisar";
 
-export async function GET(request: Request) {
-  if (!autorizado(request)) return new Response(null, { status: 401 });
+async function ejecutarPagos(flagV2: boolean) {
   const { VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_WHATSAPP_FROM } = process.env;
   if (!VONAGE_API_KEY?.trim() || !VONAGE_API_SECRET?.trim() || !VONAGE_WHATSAPP_FROM?.trim()) {
     registrar("cron", "Falta configurar Vonage");
@@ -26,9 +27,29 @@ export async function GET(request: Request) {
 
   const api = process.env.VONAGE_MESSAGES_URL || "https://messages-sandbox.nexmo.com/v1/messages";
   const authorization = "Basic " + Buffer.from(`${VONAGE_API_KEY}:${VONAGE_API_SECRET}`).toString("base64");
+  const inicio = Date.now();
+  let v2: { aceptados: number; estado?: string } | undefined;
+  if (flagV2) {
+    const plantilla = process.env.VONAGE_WHATSAPP_PAYMENT_TEMPLATE?.trim();
+    const idioma = process.env.VONAGE_WHATSAPP_PAYMENT_TEMPLATE_LANGUAGE?.trim();
+    if (plantilla && idioma && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(idioma)) {
+      try {
+        v2 = await ejecutarCronV2(
+          servicioComercial, prepararEnvioV2({ api, authorization, desde: VONAGE_WHATSAPP_FROM, plantilla, idioma }),
+          Date.now() + 8_000,
+        );
+      } catch {
+        v2 = { aceptados: 0, estado: "no_disponible" };
+      }
+    } else {
+      v2 = { aceptados: 0, estado: "plantilla_no_configurada" };
+    }
+    if (v2.estado) registrar("cron", "El envío requiere revisión", { estado: v2.estado });
+  }
+
   let aceptados = 0;
   // Cada reserva puede necesitar otros 37 s entre consultar, enviar y guardar.
-  const fin = Date.now() + 20_000;
+  const fin = inicio + 20_000;
   while (Date.now() < fin) {
     let pago: Reserva | undefined;
     try {
@@ -77,5 +98,16 @@ export async function GET(request: Request) {
     if (estado !== "aceptado") return Response.json({ aceptados, estado }, { status: 503 });
   }
   registrar("cron", "Ejecución terminada", { aceptados });
-  return Response.json({ aceptados });
+  return Response.json(v2 ? { aceptados, v2 } : { aceptados }, { status: v2?.estado ? 503 : 200 });
+}
+
+export async function GET(request: Request) {
+  if (!autorizado(request)) return new Response(null, { status: 401 });
+  const flagV2 = process.env.COMERCIAL_V2 === "1";
+  const [respuesta] = await Promise.all([
+    ejecutarPagos(flagV2),
+    // El mantenimiento es independiente del envío y opcional mientras se despliega el esquema.
+    flagV2 ? rpc<void>("cron_v2_mantenimiento", {}).catch(() => undefined) : undefined,
+  ]);
+  return respuesta;
 }
