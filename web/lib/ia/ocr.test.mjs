@@ -33,4 +33,3 @@ test("la ruta sin OCR disponible devuelve lectura vacía sin suplir datos", asyn
   process.env.VERCEL = "1";
   assert.deepEqual(await leerDocumento(Uint8Array.from(await readFile(imagen)).buffer, "image/png"), {});
 });
-

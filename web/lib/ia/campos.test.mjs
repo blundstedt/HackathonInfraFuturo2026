@@ -68,4 +68,3 @@ test("una liquidación ilegible o con kilos imposibles requiere otra lectura", (
   assert.deepEqual(leerLiquidacion(hoja), {});
   assert.deepEqual(leerLiquidacion({...hoja,kgRechazados:0,lineas:[{concepto:"ilegible",monto:null}]}), {});
 });
-
