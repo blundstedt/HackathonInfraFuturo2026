@@ -10,7 +10,7 @@ Tras verificar el origen del mensaje y guardar el turno, el canal puede llamar a
 
 El acceso de un toque descrito aquí es el contrato objetivo. Su publicación requiere integrar la migración 0014 y probar el canje desde el webhook firmado en el despliegue.
 
-Escribe **Mi historial** al bot o usa el botón de la portada que prepara ese mensaje. El webhook autentica el remitente y envía a su chat un enlace de cinco minutos, válido una sola vez. Al abrir `/panel/abrir#<ticket>`, el navegador canjea el ticket y obtiene una cookie HttpOnly de 24 horas. Cerrar sesión invalida esa credencial en la base. Para volver a entrar basta con pedir otro enlace al bot.
+Escribe **Mi historial** al bot o usa el botón de la portada que prepara ese mensaje. El webhook autentica el remitente y envía a su chat un enlace de quince minutos, válido una sola vez. Al abrir `/panel/abrir#<ticket>`, el navegador canjea el ticket y obtiene una cookie HttpOnly de 24 horas. Cerrar sesión invalida esa credencial en la base. Para volver a entrar basta con pedir otro enlace al bot.
 
 Las RPC `panel_wa_emitir`, `panel_wa_canjear`, `panel_wa_resolver` y `panel_wa_salir` están reservadas al servidor. La base guarda únicamente resúmenes SHA-256. En cada lectura comprueba la sesión, el agricultor vinculado y su consentimiento. Un enlace de comprobante autoriza únicamente su trato; abrirlo no inicia una sesión en el historial.
 
@@ -21,7 +21,7 @@ Las RPC `panel_wa_emitir`, `panel_wa_canjear`, `panel_wa_resolver` y `panel_wa_s
 ### Habilitar en un preview
 
 1. Conecta el preview a un proyecto Supabase de desarrollo y configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` de ese proyecto. Aplica las migraciones pendientes en orden hasta la versión 0014.
-2. Configura el webhook firmado de Vonage y el origen HTTPS del panel. Verifica desde el teléfono autorizado que el enlace abre el historial una vez y que caduca tras cinco minutos.
+2. Configura el webhook firmado de Vonage y el origen HTTPS del panel. Verifica desde el teléfono autorizado que el enlace abre el historial una vez y que caduca tras quince minutos.
 3. Configura `PANEL_MODO=real` para probar el historial privado. Deja `PANEL_API_ORIGIN` sin definir cuando el panel y su API están en el mismo despliegue. Los ejemplos y el simulador se usan en un entorno de ensayo aislado con `PANEL_MODO=demo`.
 4. Usa dos cuentas de prueba en perfiles de navegador distintos. Confirma que cada sesión abra su propio trato y que las URLs de la otra devuelvan HTTP 404. Cierra sesión y vuelve a consultar el expediente para verificar que requiere acceso.
 

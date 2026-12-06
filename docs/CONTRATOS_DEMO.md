@@ -3,7 +3,7 @@
 | Flujo | Entrada | Resultado que se prueba |
 |---|---|---|
 | Canal actual | WhatsApp con webhook Vonage firmado, teléfono titular y consentimiento | Un turno registrado una vez por identificador del proveedor. Audios y fotos compatibles se procesan y pueden quedar en el historial privado. Los montos provienen del motor. |
-| Acceso actual | Mensaje de texto **Mi historial** | Enlace al remitente con ticket de un solo uso en el fragmento. Caduca en 5 minutos. El canje establece una sesión privada de 24 horas. |
+| Acceso actual | Mensaje de texto **Mi historial** | Enlace al remitente con ticket de un solo uso en el fragmento. Caduca en 15 minutos. El canje establece una sesión privada de 24 horas. |
 | Panel actual | Sesión del titular | Expediente por `caso_id` con acuerdo y liquidación, conciliación y reclamo cuando existan. Un expediente ajeno responde 404. El PDF vuelve a verificar el permiso. |
 | Comprobante actual | Enlace opaco para un trato | Acceso revocable al trato y a su PDF. Emitirlo desde el canal después de guardar el acuerdo. |
 | Canal previsto | Frase equivalente o nota de voz «¿Dónde puedo ver mis ventas?» | Entregar al remitente el mismo acceso privado que el comando escrito, conservando el estado comercial. Validar encima del webhook real. |
