@@ -178,7 +178,9 @@ begin
   if b.decision_agricultor is not null then
     if b.decision_agricultor->'aceptar'<>to_jsonb(p_aceptar) then return comercial_privado.error('conflict','La decisión ya quedó registrada.'); end if;
   elsif caso->>'estado'='archivado' or caso#>>'{acuerdos,-1,id}' is distinct from p_acuerdo
-    or caso#>'{acuerdos,-1,version}' is distinct from to_jsonb(p_version) then
+    or caso#>'{acuerdos,-1,version}' is distinct from to_jsonb(p_version)
+    or sha256(convert_to((caso#>'{acuerdos,-1}')::text,'UTF8')) is distinct from b.huella_acuerdo
+    or comercial_privado.bilateral_vista(caso,caso#>'{acuerdos,-1}',b.campos) is distinct from b.vista then
     return comercial_privado.error('conflict','El trato tiene otra versión vigente.');
   else
     update comercial_privado.bilateral set decision_agricultor=jsonb_build_object('aceptar',p_aceptar,'fecha',clock_timestamp(),'version',p_version),
