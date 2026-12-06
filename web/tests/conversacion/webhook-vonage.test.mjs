@@ -283,7 +283,7 @@ test("Vonage emite el comprobante después de guardar el acuerdo y solo envía e
   assert.ok(!JSON.stringify(db.tabla("mensajes")).includes(token));
   assert.ok(!JSON.stringify(db.tabla("bot_conversaciones")).includes(token));
   assert.equal(db.tabla("mensajes").find((m) => m.contenido === "Enlace a tu comprobante.")?.detalle.estado, "aceptada");
-  assert.ok(!!entregas.find((m) => m.message_type === "image"), "también manda la tarjeta del trato");
+  assert.ok(!entregas.some((m) => m.message_type === "image"), "el detalle del trato no viaja en una tarjeta con URL");
 
   await postear(cierre);
   await esperarTareas();
@@ -396,7 +396,7 @@ test("Twilio rechaza una petición sin su firma aun con la cuenta configurada", 
   assert.equal((await solicitar(firma)).status, 200);
 });
 
-test("Vercel entrega tarjeta y voz con firmas cortas del bucket privado", { timeout: 15000 }, async () => {
+test("Vercel entrega la voz con firma corta del bucket privado", { timeout: 15000 }, async () => {
   const desde = enviados.length;
   process.env.VERCEL = "1";
   process.env.ELEVENLABS_API_KEY = "voz-de-prueba";
@@ -414,14 +414,13 @@ test("Vercel entrega tarjeta y voz con firmas cortas del bucket privado", { time
   }
 
   const entregas = enviados.slice(desde);
-  const imagen = new URL(entregas.find(m => m.message_type === "image")?.image.url);
+  assert.ok(!entregas.some(m => m.message_type === "image"), "ya no se envía tarjeta con el detalle del trato");
   const audio = new URL(entregas.find(m => m.message_type === "audio")?.audio.url);
-  for (const url of [imagen, audio]) {
+  for (const url of [audio]) {
     assert.equal(url.origin, SUPABASE_URL);
     assert.equal(url.searchParams.get("token"), "firma-solo-para-vonage");
     assert.equal(firmasSalientes.get(url.pathname), url.pathname.slice("/storage/v1".length) + url.search);
   }
-  assert.match(imagen.pathname, /^\/storage\/v1\/object\/sign\/medios\/salientes\/tarjetas\/[0-9a-f]{64}\.png$/);
   assert.match(audio.pathname, /^\/storage\/v1\/object\/sign\/medios\/salientes\/voz\/[0-9a-f]{64}\.ogg$/);
   assert.doesNotMatch(JSON.stringify(db.tabla("mensajes")), /firma-solo-para-vonage/);
 });
