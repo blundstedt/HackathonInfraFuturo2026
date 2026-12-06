@@ -11,9 +11,12 @@ const camposSaldo = {
   pagosDocumentados: "Pagos documentados",
   saldoInformado: "Saldo según pagos informados",
   saldoDocumentado: "Saldo según pagos documentados",
+  deudaDocumentada: "Deuda pendiente según pagos documentados",
+  excesoDocumentado: "Exceso de pago documentado",
 };
 const camposOferta = { bruto: "Ingreso bruto", costos: "Costos", neto: "Monto que te quedaría", netoMin: "Neto mínimo", netoMax: "Neto máximo" };
 const formatoPorcentaje = new Intl.NumberFormat("es-CL", { style: "percent", maximumFractionDigits: 2 });
+const formatoPrecioUnitario = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 2 });
 
 function registro(valor: Json | undefined): valor is Dict {
   return valor != null && typeof valor === "object" && !Array.isArray(valor);
@@ -29,7 +32,11 @@ function valorMonetario(valor: Json | undefined) {
 
 function DatosMonetarios({ datos, campos }: { datos: Dict; campos: Record<string, string> }) {
   return <dl className="comercial-campos">{Object.entries(campos).map(([clave, nombre]) => {
-    const valor = valorMonetario(datos[clave]);
+    const monto = datos[clave];
+    if (clave === "excesoDocumentado" && monto === 0) return null;
+    if (clave === "deudaDocumentada" && datos.excesoDocumentado === 0) return null;
+    const valor = clave === "precioMinimo" && typeof monto === "number"
+      ? "$" + formatoPrecioUnitario.format(monto) : valorMonetario(monto);
     return valor !== null && <div key={clave}><dt>{nombre}</dt><dd>{valor}</dd></div>;
   })}</dl>;
 }

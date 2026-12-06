@@ -399,8 +399,8 @@ function saldo(caso: Caso, liquidacionId?: string): ResultadoMotor {
       continue;
     }
     if (!fechaCivil(pago.fecha)) faltantes.add("Confirma la fecha de un pago.");
-    const documentado = pago.estado === "confirmado" || (pago.estado === "documentado" && tieneEvidencia(caso, pago));
-    if (pago.estado === "documentado" && !documentado) faltantes.add("Adjunta el respaldo del pago documentado.");
+    const documentado = pagoDocumentado(pago) && tieneEvidencia(caso, pago);
+    if (pagoDocumentado(pago) && !documentado) faltantes.add("Adjunta el respaldo del pago acreditado.");
     const monto = BigInt(pago.monto);
     informados += monto;
     if (documentado) documentados += monto;

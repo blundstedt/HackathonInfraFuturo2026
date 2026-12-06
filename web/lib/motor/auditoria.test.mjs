@@ -181,6 +181,11 @@ test("saldo incompleto por fechas, obligaciones o pagos contradictorios", () => 
       assert.equal(saldo(caso).datos.pagosDocumentados, 0);
     },
     caso => {
+      caso.pagos.push({ id: "pago", fecha, monto: 100, estado: "confirmado", evidenciaIds: ["sin-original"], liquidacionId: "liq-1" });
+      assert.equal(saldo(caso).datos.pagosDocumentados, 0);
+      assert.equal(saldo(caso).datos.pagosInformados, 100);
+    },
+    caso => {
       caso.pagos.push({ id: "pago", fecha, monto: 100, estado: "informado", evidenciaIds: [], diferenciaId: "inexistente" });
     },
     caso => {

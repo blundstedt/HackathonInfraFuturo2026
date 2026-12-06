@@ -115,24 +115,30 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
   if (tipo === "conciliar") {
     const dif = (m.diferencias ?? []).filter((d) => d.sentido !== "neutro");
     if (!dif.length && m.estado === "completo") return "Revisé la liquidación y no veo diferencias con lo acordado.";
-    if (esNumero(datos.perjuicioNeto)) l.push(`En total hay una diferencia de ${clp(datos.perjuicioNeto)} a tu contra por aclarar.`);
+    if (esNumero(datos.perjuicioNeto) && datos.perjuicioNeto > 0) l.push(`En total hay una diferencia de ${clp(datos.perjuicioNeto)} a tu contra.`);
     for (const d of dif.slice(0, 4)) {
       const lado = d.sentido === "favorable" ? "a tu favor" : d.sentido === "desfavorable" ? "a tu contra" : "por aclarar";
       l.push(`• ${d.concepto}${d.monto !== undefined ? `: ${clp(d.monto)}` : ""} (${lado}).`);
     }
-    if (esNumero(datos.montoPorAclarar)) l.push(`Quedan ${clp(datos.montoPorAclarar)} por aclarar con el comprador.`);
+    if (esNumero(datos.montoPorAclarar) && datos.montoPorAclarar > 0) l.push(`Quedan ${clp(datos.montoPorAclarar)} por aclarar con el comprador.`);
     if (!l.length) l.push("Revisé la liquidación, pero todavía no puedo decir si cuadra.");
   } else if (tipo === "saldo") {
     const known = (k: string, e: string) => { const v = datos[k]; if (esNumero(v)) l.push(`${e}: ${clp(v)}.`); };
     known("obligacionConocida", "Lo que se sabe que te deben");
     known("pagosInformados", "Pagos que me contaste");
     known("pagosDocumentados", "Pagos con respaldo");
-    if (esNumero(datos.saldoDocumentado)) l.push(`Saldo con respaldo: ${clp(datos.saldoDocumentado)}.`);
+    if (esNumero(datos.deudaDocumentada) && esNumero(datos.excesoDocumentado) && datos.excesoDocumentado > 0) {
+      l.push(`Queda por pagar ${clp(datos.deudaDocumentada)}. Hay ${clp(datos.excesoDocumentado)} de pago en exceso.`);
+    } else if (esNumero(datos.saldoDocumentado)) l.push(`Saldo con respaldo: ${clp(datos.saldoDocumentado)}.`);
     else if (esNumero(datos.saldoInformado)) l.push(`Saldo según lo que me contaste: ${clp(datos.saldoInformado)}.`);
     if (!l.length) l.push("Todavía no tengo cifras para armar el saldo.");
     if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
   } else if (tipo === "precio_minimo") {
-    if (esNumero(datos.precioMinimo)) l.push(`Para que esta oferta te convenga más que ${nombreOferta(caso, String(datos.alternativaId ?? ""))}, el precio mínimo es ${precioTxt(datos.precioMinimo)}${typeof datos.unidad === "string" ? ` por ${datos.unidad}` : ""}.`);
+    if (esNumero(datos.precioMinimo)) {
+      const objetivo = typeof datos.alternativaId === "string" ? `Para igualar la oferta de ${nombreOferta(caso, datos.alternativaId)}`
+        : esNumero(datos.objetivoNeto) ? `Para llegar a ${clp(datos.objetivoNeto)} netos` : "Para alcanzar tu objetivo";
+      l.push(`${objetivo}, el precio mínimo es ${precioTxt(datos.precioMinimo)}${typeof datos.unidad === "string" ? ` por ${datos.unidad}` : ""}.`);
+    }
     else l.push("Todavía no puedo calcular el precio mínimo.");
   } else {
     const filas = leerOfertasMotor(datos);
@@ -146,10 +152,13 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
       }
       const um = Array.isArray(datos.umbrales) ? datos.umbrales : [];
       const u = um.find((x): x is { [k: string]: Json } => !!x && typeof x === "object" && !Array.isArray(x) && esNumero(x.rechazo));
-      if (u && esNumero(u.rechazo)) l.push(`Ojo: si el rechazo pasa de ${porcentaje(u.rechazo)}, conviene más ${nombreOferta(caso, String(u.alternativaId ?? ""))}.`);
+      if (u && esNumero(u.rechazo)) l.push(`Con ${porcentaje(u.rechazo)} de rechazo, ${nombreOferta(caso, String(u.ofertaId ?? ""))} y ${nombreOferta(caso, String(u.alternativaId ?? ""))} dejan el mismo monto neto.`);
     } else l.push("Todavía no tengo cifras para comparar.");
   }
-  if (m.estado === "provisional" || m.estado === "faltan_datos") l.push(`Es un cálculo provisional: ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
+  if (m.estado === "provisional" || m.estado === "faltan_datos") {
+    const motivo = faltanteTxt(m.faltantes) || (hipotesis ? "usa los supuestos de esta prueba" : "hay datos pendientes de confirmar");
+    l.push(`Es un cálculo provisional: ${motivo}.`);
+  }
   for (const a of m.advertencias.slice(0, 2)) l.push(`Ojo: ${a.replace(/[\r\n]+/g, " ").slice(0, 160)}`);
   return l.join("\n");
 }
