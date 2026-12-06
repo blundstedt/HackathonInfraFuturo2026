@@ -93,11 +93,17 @@ export async function guardarConversacion(c: Conversacion): Promise<void> {
       supabaseFallo(e);
     }
   }
-  const todo = await leerTodo();
-  todo[c.telefono] = c;
-  await mkdir(path.dirname(ARCHIVO), { recursive: true });
-  await writeFile(ARCHIVO, JSON.stringify(todo, null, 2), "utf8");
+  // Los guardados al JSON local van en fila: dos sesiones guardando a la vez no se pisan el archivo.
+  const turno = escrituras.then(async () => {
+    const todo = await leerTodo();
+    todo[c.telefono] = c;
+    await mkdir(path.dirname(ARCHIVO), { recursive: true });
+    await writeFile(ARCHIVO, JSON.stringify(todo, null, 2), "utf8");
+  });
+  escrituras = turno.catch(() => {});
+  await turno;
 }
+let escrituras: Promise<void> = Promise.resolve();
 
 // Los webhooks se reintentan: cada mensaje se procesa una sola vez.
 const vistos = new Set<string>();

@@ -17,3 +17,22 @@ export async function registrarTurno(telefono: string, entrada: Mensaje, salidas
     body: JSON.stringify(filas),
   });
 }
+
+// Estado de envío de un mensaje del bot (preparada → aceptada → entregada). Se guarda en detalle, junto al id de Vonage.
+export async function marcarEnvio(waMessageId: string, cambios: Record<string, unknown>) {
+  if (!tieneSupabase()) return;
+  const [fila] = await supabase<{ detalle: Record<string, unknown> | null }[]>(`/rest/v1/mensajes?select=detalle&wa_message_id=eq.${encodeURIComponent(waMessageId)}`);
+  if (!fila) return;
+  await supabase(`/rest/v1/mensajes?wa_message_id=eq.${encodeURIComponent(waMessageId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify({ detalle: { ...fila.detalle, ...cambios } }),
+  });
+}
+
+// El webhook de estado de Vonage solo trae su message_uuid: se busca el mensaje por ese id.
+export async function marcarEnvioPorUuid(messageUuid: string, estado: string) {
+  if (!tieneSupabase()) return;
+  const [fila] = await supabase<{ wa_message_id: string }[]>(`/rest/v1/mensajes?select=wa_message_id&detalle->>message_uuid=eq.${encodeURIComponent(messageUuid)}`);
+  if (fila) await marcarEnvio(fila.wa_message_id, { estado, [`${estado}_at`]: new Date().toISOString() });
+}

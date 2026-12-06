@@ -1,7 +1,8 @@
 // Pruebas de conversación de punta a punta: llaman a procesarMensaje (lib/canal) sin WhatsApp ni servidor.
 // Uso (desde web/):
-//   node --test tests/conversacion/                      -> IA simulada (determinista, sin red)
-//   IA_REAL=1 node --test tests/conversacion/            -> IA real; lee las keys de web/.env.local (o ENV_FILE)
+//   npm run test:conversacion                            -> IA simulada (determinista, sin red)
+//   IA_REAL=1 npm run test:conversacion                  -> IA real; lee las keys de web/.env.local (o ENV_FILE)
+//   (PowerShell: $env:IA_REAL="1"; npm run test:conversacion)
 // La conversación se guarda en un JSON temporal: nunca toca Supabase. Las pruebas marcadas "todo" son de
 // lenguaje natural y dependen de interpretarMensaje: si fallan se informan pero no rompen la batería.
 import test from "node:test";
