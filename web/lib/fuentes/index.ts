@@ -1,15 +1,16 @@
 // Fuentes informativas. El motor comercial calcula solo con las condiciones del trato.
 import type { PrecioReferencia, VerificacionComprador } from "@/lib/tipos";
+import boletinOdepa from "./odepa.json" with { type: "json" };
 
-// Registro del viernes, página 5 del boletín semanal. ODEPA informa precios con IVA.
-const referenciaCebolla: PrecioReferencia = {
-  producto: "cebolla",
-  mercado: "Terminal Hortofrutícola Agro Chillán",
-  fecha: "2026-12-04",
-  unidad: "CLP con IVA por malla de 18 kg, primera calidad",
-  precioPromedio: 18_000,
-  fuenteUrl: "https://www.odepa.gob.cl/wp-content/uploads/2026/12/Boletin_Semanal_Precios_Mayoristas_20261204.pdf#page=5",
-};
+const productosOdepa = new Map([
+  ["cebolla", "cebolla"], ["cebollas", "cebolla"],
+  ["papa", "papa"], ["papas", "papa"],
+  ["tomate", "tomate"], ["tomates", "tomate"],
+  ["frutilla", "frutilla"], ["frutillas", "frutilla"],
+  ["lechuga", "lechuga"], ["lechugas", "lechuga"],
+  ["nuez", "nuez"], ["nueces", "nuez"],
+  ["frambuesa", "frambuesa"], ["frambuesas", "frambuesa"],
+]);
 
 export const referenciaLegal = {
   titulo: "Ley 20.656, artículo 1",
@@ -26,22 +27,17 @@ const formatoFechaChile = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-function ultimoDiaSemana(fecha: string): string {
-  const dia = new Date(fecha);
-  dia.setUTCDate(dia.getUTCDate() + (7 - dia.getUTCDay()) % 7);
-  return dia.toISOString().slice(0, 10);
-}
-
 export async function precioMayoristaHoy(producto: string, ahora = new Date()): Promise<PrecioReferencia | null> {
-  if (producto.trim().toLocaleLowerCase("es-CL") !== referenciaCebolla.producto || !Number.isFinite(ahora.getTime())) {
-    return null;
-  }
+  const nombre = producto.trim().toLocaleLowerCase("es-CL").normalize("NFD").replace(/\p{M}/gu, "");
+  const productoOdepa = productosOdepa.get(nombre);
+  const referencia = boletinOdepa.referencias.find((precio) => precio.producto === productoOdepa);
+  if (!referencia || !Number.isFinite(ahora.getTime())) return null;
 
   const partes = Object.fromEntries(formatoFechaChile.formatToParts(ahora).map(({ type, value }) => [type, value]));
   const fechaChile = [partes.year, partes.month, partes.day].join("-");
-  if (fechaChile < referenciaCebolla.fecha || fechaChile > ultimoDiaSemana(referenciaCebolla.fecha)) return null;
+  if (fechaChile < boletinOdepa.cierreBoletin) return null;
 
-  return { ...referenciaCebolla };
+  return { ...referencia };
 }
 
 const endpointCroma = "https://api.croma.run/cl/pjud/civil-court-rulings-search/v1";
