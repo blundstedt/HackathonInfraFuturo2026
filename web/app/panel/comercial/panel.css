@@ -197,3 +197,10 @@
     text-underline-offset: 0.18em;
   }
 }
+
+.comercial-simple { max-width: 48rem; }
+.comercial-simple .comercial-opciones-grupo { grid-template-columns: 1fr; }
+.comercial-simple :is(button, .comercial-boton, summary) { min-height: 48px; }
+.comercial-cronologia { display: grid; gap: .65rem; padding-inline-start: 1.5rem; }
+.comercial-cronologia li span { display: block; color: var(--comercial-suave); }
+.comercial meter { width: min(100%, 22rem); accent-color: var(--comercial-verde); }

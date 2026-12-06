@@ -120,3 +120,24 @@ test('conserva el cursor aunque el servidor devuelva una página sin filas visib
   const datos = await cliente(comando);
   assert.deepEqual(datos, { ok: true, casos: [], cursor: 'página-siguiente', datos: { parcial: true, alcance: 'página' } });
 });
+
+test('un 429 de escritura conserva la espera del servidor y distingue rechazo de resultado incierto', async () => {
+  const cliente = crearClienteComercial(async () => new Response(null, { status: 429, headers: { "Retry-After": "19" } }));
+  for (const comando of [comandoPago, comandoPreparar, comandoConfirmar]) {
+    const r = await cliente(comando);
+    assert.equal(r.codigo, "rate_limited");
+    assert.equal(r.reintentarEn, 19);
+    assert.match(r.mensaje, /19 segundos/);
+  }
+});
+
+test('la cronología conserva fechas ausentes y cada registro por separado', async () => {
+  const { cronologia } = await import('../../components/panel/v2/cronologia.ts');
+  const datos = cronologia({ ...casoFixture,
+    ofertas: [{id:"o", comprador:"Juan"}], pagos:[{id:"p",fecha:"2026-11-02",estado:"informado"}],
+    acuerdos:[{id:"a",fecha:"2026-11-01",version:2}], liquidaciones:[], entregas:[],
+    diferencias:[{id:"d", estado:"resuelta",concepto:"Embalaje"}],
+  });
+  assert.deepEqual(datos.slice(0,2).map(e => e.destino), ["acuerdo-a","pago-p"]);
+  assert.deepEqual(datos.filter(e => !e.fecha).map(e => e.destino), ["oferta-o","diferencia-d","diferencia-d"]);
+});

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -13,22 +14,24 @@ const literal = v => v == null ? "null" : "'" + String(typeof v === "object" ? J
 const sql = sentencia => execFileSync("psql", ["-XqtA", "-v", "ON_ERROR_STOP=1"], { input: sentencia, encoding: "utf8" }).trim();
 const digest = s => createHash("sha256").update(s).digest("hex");
 
+async function atenderRpcLocal(url, init) {
+  const nombre = new URL(url).pathname.match(/^\/rest\/v1\/rpc\/([a-z_0-9]+)$/)?.[1];
+  assert.ok(nombre);
+  const args = Object.entries(JSON.parse(init.body)).map(([clave, valor]) => {
+    assert.match(clave, /^p_[a-z_]+$/);
+    return clave + "=>" + literal(valor);
+  });
+  const raw = sql("set role service_role; select to_jsonb(" + nombre + "(" + args.join(",") + "));");
+  return Response.json(raw ? JSON.parse(raw) : null);
+}
+
 // La IA se guía con planes sintéticos y el transporte RPC local invoca PostgreSQL como service_role.
 // Canal, memoria, sesión, cliente de las dos vistas, API, servicio y motor son los de producción.
 test("la venta y el abono de WhatsApp son los mismos que lee y edita el panel", { skip: !local }, async t => {
   process.env.COMERCIAL_V2 = "1";
   process.env.SUPABASE_URL = "http://127.0.0.1";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "solo-test";
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    const nombre = new URL(url).pathname.match(/^\/rest\/v1\/rpc\/([a-z_0-9]+)$/)?.[1];
-    assert.ok(nombre);
-    const args = Object.entries(JSON.parse(init.body)).map(([clave, valor]) => {
-      assert.match(clave, /^p_[a-z_]+$/);
-      return clave + "=>" + literal(valor);
-    });
-    const raw = sql("set role service_role; select to_jsonb(" + nombre + "(" + args.join(",") + "));");
-    return Response.json(raw ? JSON.parse(raw) : null);
-  });
+  t.mock.method(globalThis, "fetch", atenderRpcLocal);
 
   const id = randomUUID();
   const telefono = "+1999" + randomInt(1e7, 1e8);
@@ -94,4 +97,82 @@ test("la venta y el abono de WhatsApp son los mismos que lee y edita el panel", 
   const referencia = await hablar("¿Hay una referencia mayorista para peras?", [paso("precio_mayorista", { producto: "peras" })]);
   assert.match(referencia.respuestas.map(x => x.texto).join(" "), /referencia mayorista/);
   assert.equal((await detalle()).revision, previo);
+});
+
+test("el simulador local usa el agente V2 con PostgreSQL sin tocar números ni salidas reales", { skip: !local }, async t => {
+  register("../../tests/conversacion/cargador.mjs", import.meta.url);
+  register("../../tests/conversacion/cargador-rutas.mjs", import.meta.url);
+  const { POST } = await import("../../app/api/chat/route.ts");
+  Object.assign(process.env, { PANEL_MODO: "demo", COMERCIAL_V2: "1", AGENTE_V2: "1", SIMULADOR_AGENTE_V2: "1",
+    SUPABASE_URL: "http://127.0.0.1", SUPABASE_SERVICE_ROLE_KEY: "sintetica",
+    VELUM_BASE_URL: "https://modelo.invalid", VELUM_API_KEY: "sintetica" });
+  delete process.env.VERCEL;
+  delete process.env.VERCEL_ENV;
+  let plan = [];
+  let llamadas = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    llamadas++;
+    if (String(url) === "https://modelo.invalid/chat/completions") {
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        intencion: "registrar", pasos: plan, hipotesis: false,
+      }) } }] });
+    }
+    assert.equal(new URL(url).hostname, "127.0.0.1");
+    const params = JSON.parse(init.body);
+    if ("p_canal" in params) assert.equal(params.p_canal, "simulador");
+    if ("p_ambito" in params) assert.equal(params.p_ambito, "simulador");
+    assert.doesNotMatch(String(url), /recordatorio|reservar_salida|panel_wa|vonage/i);
+    return atenderRpcLocal(url, init);
+  });
+  const real = randomUUID();
+  const telefono = "+1998" + randomInt(1e7, 1e8);
+  sql("insert into agricultores(id,telefono,consentimiento_at) values (" + literal(real) + "," + literal(telefono) + ",now());");
+  assert.equal(JSON.parse(sql("select comercial_importar(" + literal(real) + ",true)")).migrado, true);
+  const visitante = id => ({ cookie: "acordao_sim=" + id });
+  const a = visitante(real), b = visitante(randomUUID());
+  const turno = async (visita, texto, eventoId = randomUUID()) => {
+    const form = new FormData();
+    form.set("texto", texto);
+    form.set("eventoId", eventoId);
+    form.set("telefono", telefono);
+    form.set("canal", "whatsapp");
+    const r = await POST(new Request("http://localhost/api/chat", { method: "POST", headers: { cookie: visita.cookie }, body: form }));
+    return r;
+  };
+  const hablar = async (...args) => {
+    const res = await turno(...args);
+    assert.equal(res.status, 200);
+    const cuerpo = await res.json();
+    assert.equal(cuerpo.version, "v2");
+    return cuerpo.respuestas.map(r => r.texto).join(" ");
+  };
+  process.env.VERCEL_ENV = "production";
+  assert.equal((await turno(a, "hola")).status, 404);
+  delete process.env.VERCEL_ENV;
+  process.env.SUPABASE_URL = "https://base-no-local.invalid";
+  assert.equal((await turno(a, "hola")).status, 404);
+  assert.equal(llamadas, 0);
+  process.env.SUPABASE_URL = "http://127.0.0.1";
+  for (const visita of [a, b]) { await hablar(visita, "hola"); await hablar(visita, "sí"); }
+  plan = [
+    { herramienta: "crear_caso", args: { producto: "zapallo", cantidadKg: { valor: 80 } } },
+    { herramienta: "guardar_oferta", args: { oferta: { comprador: "Mercado de ensayo", precio: { valor: 650 }, unidad: "kg" } } },
+  ];
+  const evento = randomUUID();
+  await hablar(a, "Tengo ochenta kilos de zapallo para Mercado de ensayo", evento);
+  assert.match(await hablar(a, "Tengo ochenta kilos de zapallo para Mercado de ensayo", evento), /ya se procesó/);
+  const casos = ambito => Number(sql("select count(*) from casos_v2 where ambito=" + literal(ambito) + " and sujeto=" + literal(real)));
+  assert.equal(casos("simulador"), 1);
+  assert.equal(casos("real"), 0);
+  const caso = JSON.parse(sql("select datos from casos_v2 where ambito='simulador' and sujeto=" + literal(real)));
+  assert.equal(caso.ofertas[0].comprador, "Mercado de ensayo");
+  plan = [{ herramienta: "ver_caso", args: { casoId: caso.id } }];
+  assert.doesNotMatch(await hablar(b, "Muéstrame ese trato"), /Mercado de ensayo|zapallo/i);
+  assert.match(await hablar(a, "mi historial"), /sin enviarlos/);
+  assert.equal(sql("select count(*) from canal_v2_outbox where sujeto=" + literal(real)), "0");
+  assert.equal(sql("select count(*) from cron_v2_pendientes(" + literal(real) + ",null)"), "0");
+  const reinicio = await turno(a, "reiniciar");
+  assert.equal(reinicio.status, 200);
+  assert.match(reinicio.headers.get("set-cookie"), /HttpOnly/);
+  assert.ok(!reinicio.headers.get("set-cookie").includes(real));
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { cuotaAgotada } from "./cliente";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 const extensiones: Record<string, string> = {
@@ -35,6 +36,7 @@ export function Descarga({ casoId, destino, children }: { casoId: string; destin
         window.location.replace("/panel/acceso?aviso=sesion");
         return;
       }
+      if (res.status === 429) { setError(cuotaAgotada(res).mensaje); return; }
       if (!res.ok) throw new Error();
       const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
       const ext = Object.hasOwn(extensiones, mime) ? extensiones[mime] : null;

@@ -1,5 +1,7 @@
 import type { Caso, Comando, Resultado } from "../../../lib/comercial/contrato";
 
+import type { HistorialComprador } from "../../../lib/motor/historial";
+
 type Regla = (valor: unknown) => boolean;
 type Campos = Record<string, Regla>;
 const objeto = (valor: unknown): valor is Record<string, unknown> =>
@@ -50,7 +52,7 @@ const liquidacion = forma({ id, entregaIds: ids, lineas: lista(linea), confirmad
 const pago = forma({ id, fecha, monto: natural, estado: enumera("informado", "documentado", "confirmado"), evidenciaIds: ids },
   { liquidacionId: id, referencia: texto, diferenciaId: id });
 const diferencia = forma({ id, concepto: texto, sentido: enumera("desfavorable", "favorable", "incierto", "neutro"),
-  lineaIds: ids, explicacion: texto, estado: estadoDiferencia, evidenciaIds: ids }, { monto: natural, recuperado: natural });
+  lineaIds: ids, explicacion: texto, estado: estadoDiferencia, evidenciaIds: ids }, { monto: natural, recuperado: natural, seguimiento: lista(forma({ fecha: instante, estado: estadoDiferencia }, { nota: texto, pagoId: id })) });
 const evidencia = forma({ id, tipo: enumera("audio", "texto", "foto", "pdf", "otro"), creadoEn: instante },
   { mensajeId: id, hash: texto, descripcion: texto });
 const caso = forma({
@@ -65,6 +67,12 @@ function json(v: unknown): boolean {
   return objeto(v) && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(json);
 }
 const dict: Regla = v => objeto(v) && json(v);
+const fichaComprador = forma({
+  comprador: id, operaciones: natural, productos: lista(texto), kilosPactados: positivo, muestrasKilos: natural, plazosDias: lista(natural),
+  pagosEvaluables: natural, pagosEnFecha: natural, rechazos: lista(fraccion), diferenciasAbiertas: natural, diferenciasResueltas: natural,
+  precios: lista(forma({ producto: texto, iva: enumera("incluido", "excluido"), minimoKg: positivo, maximoKg: positivo, muestras: natural })),
+});
+export const esHistorialComprador = (v: unknown): v is HistorialComprador => fichaComprador(v);
 const resumen: Regla = v => dict(v) && forma({}, {
   vendidoConocido: entero, pagosInformados: entero, pagosDocumentados: entero, saldoConocido: entero, casosConSaldoIncierto: natural,
 })(v);
@@ -73,7 +81,11 @@ const motor = forma({ estado: enumera("completo", "provisional", "faltan_datos")
 const confirmacion = forma({ token: id, resumen: id, expiraEn: instante });
 const exito = forma({ ok: v => v === true }, { caso, casos: lista(caso), datos: dict, motor, confirmacion, cursor: id });
 export const esError = (v: unknown): v is Extract<Resultado, { ok: false }> =>
-  forma({ ok: x => x === false, codigo: enumera("invalid", "no_auth", "not_found", "conflict", "needs_confirmation", "unavailable"), mensaje: id })(v);
+  forma({ ok: x => x === false, codigo: enumera("invalid", "no_auth", "not_found", "conflict", "needs_confirmation", "unavailable", "rate_limited"), mensaje: id }, { reintentarEn: natural })(v);
+
+export function esConfirmacion(v: unknown): v is Extract<Resultado, { ok: true }> {
+  return objeto(v) && v.ok === true && confirmacion(v.confirmacion);
+}
 
 export function esExito(v: unknown, comando: Comando): v is Extract<Resultado, { ok: true }> {
   if (!objeto(v) || !exito(v)) return false;

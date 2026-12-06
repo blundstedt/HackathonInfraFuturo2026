@@ -31,6 +31,7 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
   let pagoPersistido;
   let cambioPreparado;
   let paginar = false;
+  let falloPreparar = 0;
   await pagina.route("**/api/comercial", async ruta => {
     const c = ruta.request().postDataJSON();
     comandos.push(c);
@@ -51,6 +52,11 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
       ok: true, motor: { estado: "provisional", datos: {}, faltantes: ["Flete de ensayo"], advertencias: [] },
     });
     if (c.tipo === "preparar_confirmacion") {
+      if (falloPreparar) {
+        const status = falloPreparar;
+        falloPreparar = 0;
+        return ruta.fulfill({ status, headers: { "Retry-After": "1" }, json: {} });
+      }
       cambioPreparado = c.cambio;
       const pago = c.cambio.tipo === "guardar_pago";
       return responder({
@@ -102,6 +108,14 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
     await pagina.goto(new URL("/panel/comercial", origen).href);
     await pagina.getByRole("heading", { name: "Plata por recibir" }).waitFor();
     assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (width === 360) {
+      const lecturas = comandos.length;
+      await pagina.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("pageshow")); });
+      await pagina.waitForTimeout(120);
+      assert.equal(comandos.length, lecturas);
+      await pagina.getByRole("button", { name: "Usar modo avanzado" }).click();
+      await pagina.getByRole("heading", { name: "Cuaderno comercial" }).waitFor();
+    }
     if (width === 1280) assert.ok(await pagina.locator("table:visible").count());
     if (width === 360) {
       await pagina.getByRole("combobox", { name: "Qué quieres revisar" }).selectOption("Ventas");
@@ -145,6 +159,13 @@ test("el panel carga, edita, reintenta y confirma a través de su interfaz", { s
   await boton("Registrar pago informado").click();
   await pagina.getByLabel("Monto recibido ($)", { exact: true }).fill("1700");
   await pagina.getByLabel("Fecha en que recibiste el pago").fill("2026-01-03");
+  for (const status of [503, 429]) {
+    falloPreparar = status;
+    await boton("Revisar confirmación").click();
+    await pagina.getByRole("alert").filter({ hasText: status === 429 ? /límite/ : /preparaci/ }).waitFor();
+    assert.equal(await boton("Cancelar").isEnabled(), true);
+    assert.equal(await pagina.getByLabel("Monto recibido ($)", { exact: true }).inputValue(), "1700");
+  }
   await boton("Revisar confirmación").click();
   await pagina.getByText("Registrar pago informado de ensayo").waitFor();
   interrumpirPago = true;

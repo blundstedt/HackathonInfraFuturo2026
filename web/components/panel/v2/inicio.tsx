@@ -1,11 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useSyncExternalStore, useEffect, useRef, useState, type FormEvent } from "react";
 import { Icono, type NombreIcono } from "@/components/panel/icono";
 import type { Caso, Comando, Consulta, Dict, Resultado } from "@/lib/comercial/contrato";
+import type { HistorialComprador } from "@/lib/motor/historial";
 import { ejecutar } from "./cliente";
+import { esHistorialComprador } from "./validar";
 
+const preferencia = "acordao-panel-avanzado";
+function observarModo(cambio: () => void) {
+  window.addEventListener("storage", cambio);
+  window.addEventListener(preferencia, cambio);
+  return () => { window.removeEventListener("storage", cambio); window.removeEventListener(preferencia, cambio); };
+}
+function modoAvanzado() {
+  try { return localStorage.getItem(preferencia) === "1"; } catch { return false; }
+}
 const secciones = [
   { nombre: "Resumen", icono: "resumen" },
   { nombre: "Ofertas", icono: "trato" },
@@ -197,45 +208,56 @@ function Registro({ filas, seccion }: { filas: Fila[]; seccion: Seccion }) {
 
 type ResumenPagina = { datos: Dict; tratos: number };
 
-function Metricas({ resumen: { datos, tratos }, periodo }: { resumen: ResumenPagina; periodo?: string }) {
+function Metricas({ resumen: { datos, tratos }, periodo, simple }: { resumen: ResumenPagina; periodo?: string; simple?: boolean }) {
   const inciertos = datos.casosConSaldoIncierto;
   const saldoIncierto = typeof inciertos === "number" && inciertos > 0 && inciertos >= tratos;
   const tituloId = periodo ? "totales-comparacion" : "totales-comerciales";
   return <section className="comercial-resumen" aria-labelledby={tituloId}>
     <h2 id={tituloId}>{periodo ? "Comparación con " + periodo : "Plata por recibir"}</h2>
-    {(datos.alcance === "página" || datos.parcial === true) && <p className="comercial-sutil">
+    {(datos.alcance === "página") && <p className="comercial-sutil">
       Subtotales de la primera página del resumen para los filtros elegidos.
     </p>}
     <dl className="comercial-metricas">
       {([
-        ["Saldo conocido", datos.saldoConocido],
-        ["Vendido conocido", datos.vendidoConocido],
+        ["Pendiente según lo registrado", datos.saldoConocido],
+        ["Saldo según comprobantes", datos.saldoDocumentado],
+        ["Vendido", datos.vendidoConocido],
+        ["Liquidado", datos.liquidadoConocido],
+        ["Dinero recuperado y acreditado", datos.recuperado],
+        ["Diferencias desfavorables identificadas", datos.hallazgosConFecha === false ? undefined : datos.perjuicioIdentificado],
         ["Pagos informados", datos.pagosInformados],
         ["Pagos documentados", datos.pagosDocumentados],
-      ] as const).map(([titulo, monto]) => <div className="comercial-ficha" key={titulo}>
+      ] as const).filter(([, monto], i) => (i === 0 || monto !== undefined) && (!simple || i === 0)).map(([titulo, monto]) => <div className="comercial-ficha" key={titulo}>
         <dt>{titulo}</dt>
-        <dd>{titulo === "Saldo conocido" && saldoIncierto && monto === 0 ? "Por confirmar" : dinero(monto)}</dd>
-        {titulo === "Saldo conocido" && typeof inciertos === "number" && inciertos > 0 && <p className="comercial-aviso">
+        <dd>{titulo === "Pendiente según lo registrado" && saldoIncierto && monto === 0 ? "Por confirmar" : dinero(monto)}</dd>
+        {titulo === "Pendiente según lo registrado" && typeof inciertos === "number" && inciertos > 0 && <p className="comercial-aviso">
           {inciertos === 1 ? "Falta confirmar el saldo de una venta." : `Falta confirmar el saldo de ${numero.format(inciertos)} ventas.`}
         </p>}
       </div>)}
     </dl>
+    {typeof datos.pagosInformados === "number" && typeof datos.pagosDocumentados === "number" && datos.pagosInformados > datos.pagosDocumentados &&
+      <p>Hay pagos anotados que todavía necesitan comprobante.</p>}
+    {typeof datos.saldosEstimados === "number" && datos.saldosEstimados > 0 && <p>El pendiente incluye {datos.saldosEstimados} {datos.saldosEstimados === 1 ? "venta estimada" : "ventas estimadas"} según lo pactado, antes de liquidar.</p>}
+    {!simple && periodo && <p>Ventas por fecha del primer acuerdo, pagos y liquidaciones por sus propias fechas. El saldo refleja las operaciones del período a su cierre.</p>}
+    {!simple && typeof datos.totalVentas === "number" && <p>{datos.totalVentas} ventas {datos.hallazgosConFecha !== false && <> · {numero.format(Number(datos.diferenciasPendientes ?? 0))} diferencias pendientes{typeof datos.diferenciasInciertas === "number" && " · " + datos.diferenciasInciertas + " por aclarar"}</>}</p>}
   </section>;
 }
 
-type Pagina = { casos: Caso[]; siguiente?: string; error?: string };
+type Pagina = { casos: Caso[]; historial?: HistorialComprador[]; siguiente?: string; error?: string };
 type Lectura = { clave: string; principal: Pagina; pendientes?: Pagina; resumen?: ResumenPagina; comparativo?: ResumenPagina; errorResumen?: string };
 
 function leerResumen(resultado?: Resultado): ResumenPagina | undefined {
   if (resultado?.ok && resultado.datos && resultado.casos) {
-    return { datos: resultado.datos, tratos: resultado.casos.length };
+    return { datos: resultado.datos, tratos: typeof resultado.datos.totalVentas === "number" ? resultado.datos.totalVentas : resultado.casos.length };
   }
 }
 
 function leerPagina(resultado: Resultado): Pagina {
   if (!resultado.ok) return { casos: [], error: resultado.mensaje };
   if (!resultado.casos) return { casos: [], error: errorLectura };
-  return { casos: resultado.casos, siguiente: resultado.cursor };
+  const historial = resultado.datos?.historial;
+  return { casos: resultado.casos, siguiente: resultado.cursor,
+    historial: Array.isArray(historial) ? historial.filter(esHistorialComprador) : undefined };
 }
 
 function Paginacion({ actual, siguiente, ocupado, etiqueta, cambiar }: {
@@ -254,6 +276,10 @@ function Paginacion({ actual, siguiente, ocupado, etiqueta, cambiar }: {
 }
 
 export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
+  const guardado = useSyncExternalStore(observarModo, modoAvanzado, () => false);
+  const [preferenciaLocal, setPreferenciaLocal] = useState<boolean>();
+  const avanzado = preferenciaLocal ?? guardado;
+  const [accion, setAccion] = useState<"pagos" | "respaldos">();
   const [seccion, setSeccion] = useState<Seccion>("Resumen");
   const [formulario, setFormulario] = useState(filtrosIniciales);
   const [filtros, setFiltros] = useState(filtrosIniciales);
@@ -267,6 +293,9 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
   const [errorCrear, setErrorCrear] = useState("");
   const [reintentar, setReintentar] = useState(false);
   const [sesionVencida, setSesionVencida] = useState(false);
+  const ultima = useRef<{ clave: string; fecha: number } | null>(null);
+  const cache = useRef(new Map<string, { resultado: Resultado; fecha: number }>());
+  const cuotaHasta = useRef(0);
   const peticion = useRef<AbortController | null>(null);
   const creacion = useRef<AbortController | null>(null);
   const intento = useRef<Extract<Comando, { tipo: "crear" }> | null>(null);
@@ -282,6 +311,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
     peticion.current?.abort();
     creacion.current?.abort();
     intento.current = null;
+    cache.current.clear();
     setLectura(undefined);
     setFormulario(filtrosIniciales);
     setFiltros(filtrosIniciales);
@@ -295,17 +325,30 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
     window.location.replace("/panel/acceso?aviso=sesion");
   }, []);
 
-  const cargar = useCallback(async () => {
-    if (vencida.current) return;
-    peticion.current?.abort();
+  const cargar = useCallback(async (forzar = false) => {
+    if (vencida.current || peticion.current && !peticion.current.signal.aborted) return;
+    if (Date.now() < cuotaHasta.current && ultima.current?.clave === clave) return;
+    if (!forzar && ultima.current?.clave === clave && Date.now() - ultima.current.fecha < 30_000) return;
+    setOcupado(true);
     const control = new AbortController();
     peticion.current = control;
     const consulta = consultaFiltros(filtros);
     async function consultar(tipo: Consulta["tipo"], pagina?: string, condiciones = consulta): Promise<Resultado> {
-      const resultado = await ejecutar({
+      const comando: Comando = {
         tipo: "consultar",
         consulta: { ...condiciones, tipo, ...(pagina ? { cursor: pagina } : {}), ...(tipo === "resumen" ? {} : { limite: tamanioPagina }) },
-      }, control.signal);
+      };
+      const claveConsulta = JSON.stringify(comando);
+      const previo = cache.current.get(claveConsulta);
+      if (!forzar && previo && Date.now() - previo.fecha < 30_000) return previo.resultado;
+      const resultado = await ejecutar(comando, control.signal);
+      if (control.signal.aborted) return resultado;
+      if (resultado.ok) {
+        cache.current.delete(claveConsulta);
+        if (cache.current.size >= 20) cache.current.delete(cache.current.keys().next().value!);
+        cache.current.set(claveConsulta, { resultado, fecha: Date.now() });
+      }
+      if (!resultado.ok && resultado.codigo === "rate_limited") cuotaHasta.current = Date.now() + (resultado.reintentarEn ?? 30) * 1000;
       if (!resultado.ok && resultado.codigo === "no_auth" && !control.signal.aborted) salir();
       return resultado;
     }
@@ -320,26 +363,32 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
           : undefined,
       ]);
       if (control.signal.aborted || peticion.current !== control) return;
-      setLectura({
-        clave,
-        principal: leerPagina(lista),
-        pendientes: pendientes && leerPagina(pendientes),
-        resumen: leerResumen(resumen),
-        comparativo: leerResumen(comparativo),
-        errorResumen: resumen && !resumen.ok ? resumen.mensaje : comparativo && !comparativo.ok ? comparativo.mensaje : undefined,
+      ultima.current = { clave, fecha: Date.now() };
+      setLectura(anterior => {
+        const previo = anterior?.clave === clave ? anterior : undefined;
+        return {
+          clave,
+          principal: lista.ok || !previo ? leerPagina(lista) : { ...previo.principal, error: lista.mensaje },
+          pendientes: pendientes && (!pendientes.ok && previo?.pendientes ? { ...previo.pendientes, error: pendientes.mensaje } : leerPagina(pendientes)),
+          resumen: leerResumen(resumen) ?? previo?.resumen,
+          comparativo: leerResumen(comparativo) ?? previo?.comparativo,
+          errorResumen: resumen && !resumen.ok ? resumen.mensaje : comparativo && !comparativo.ok ? comparativo.mensaje : undefined,
+        };
       });
     } catch {
       if (control.signal.aborted || peticion.current !== control) return;
       setLectura({ clave, principal: { casos: [], error: errorLectura } });
     } finally {
-      if (!control.signal.aborted && peticion.current === control) setOcupado(false);
+      if (peticion.current === control) {
+        peticion.current = null;
+        if (!control.signal.aborted) setOcupado(false);
+      }
     }
   }, [clave, cursor, cursorPendientes, filtros, salir, seccion]);
 
   useEffect(() => {
     function actualizar() {
       if (document.visibilityState === "visible") {
-        setOcupado(true);
         void cargar();
       }
     }
@@ -405,7 +454,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
         window.location.assign(detalle(resultado.caso.id));
         return;
       }
-      if (!resultado.ok && resultado.codigo === "invalid") intento.current = null;
+      if (!resultado.ok && (resultado.codigo === "invalid" || (resultado.codigo === "rate_limited" && !reintentar))) intento.current = null;
       setReintentar(!!intento.current);
       setErrorCrear(resultado.ok ? "No pudimos comprobar si se guardó. Reintenta para recuperar el borrador." : resultado.mensaje);
     } catch {
@@ -435,19 +484,31 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
   const filas = actual ? porEstado(actual.principal.casos).flatMap((caso) => convertir(caso, seccion)) : [];
   const filasPendientes = actual?.pendientes ? porEstado(actual.pendientes.casos).map(pendiente) : [];
   const cobros = actual?.pendientes ? porEstado(actual.pendientes.casos).flatMap(caso => {
-    if (!caso.recordatorio?.activo) return [];
-    return [{ clave: caso.id, casoId: caso.id, titulo: tituloCaso(caso), dia: caso.recordatorio.fecha,
-      contexto: "Recordatorio para el " + fecha(caso.recordatorio.fecha) }];
+    const pactada = acuerdoVigente(caso)?.oferta;
+    const dia = caso.recordatorio?.activo ? caso.recordatorio.fecha : pactada?.fechaPago;
+    if (!dia || caso.estado === "cerrado" || caso.estado === "archivado") return [];
+    return [{ clave: caso.id, casoId: caso.id, titulo: tituloCaso(caso), dia,
+      contexto: (caso.pagos.length ? "Revisar pagos anotados · " : "") + (caso.recordatorio?.activo ? "Recordatorio para el " : "Fecha pactada · ") + fecha(dia) }];
   }).sort((a, b) => a.dia.localeCompare(b.dia)) : [];
   const error = actual?.principal.error || actual?.errorResumen || actual?.pendientes?.error;
 
-  return <div className="comercial">
+  function cambiarModo() {
+    const nuevo = !avanzado;
+    setPreferenciaLocal(nuevo);
+    try { localStorage.setItem(preferencia, nuevo ? "1" : "0"); window.dispatchEvent(new Event(preferencia)); } catch { /* Preferencia de esta vista. */ }
+    setAccion(undefined);
+    cambiarSeccion("Resumen");
+    limpiarFiltros();
+  }
+
+  return <div className={avanzado ? "comercial" : "comercial comercial-simple"}>
     <header className="comercial-cabecera">
-      <div><h1>Cuaderno comercial</h1></div>
+      <div><h1>{avanzado ? "Cuaderno comercial" : "Mis ventas y pagos"}</h1></div>
+      <button type="button" onClick={cambiarModo}>{avanzado ? "Usar modo simple" : "Usar modo avanzado"}</button>
       {whatsapp && <a className="comercial-boton" href={whatsapp} rel="noreferrer"><Icono nombre="texto" size={18} /> Hablar con Acordao</a>}
     </header>
 
-    <nav className="comercial-nav" aria-label="Cuaderno comercial">
+    {avanzado && <><nav className="comercial-nav" aria-label="Cuaderno comercial">
       {secciones.map(({ nombre, icono }) => <button type="button" key={nombre} aria-current={nombre === seccion ? "true" : undefined}
         aria-controls="comercial-vista" onClick={() => cambiarSeccion(nombre)}><Icono nombre={icono} size={18} />{nombre === "Papeles" ? "Mis papeles" : nombre}</button>)}
     </nav>
@@ -455,30 +516,56 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
       <select value={seccion} onChange={e => cambiarSeccion(e.target.value as Seccion)}>
         {secciones.map(({ nombre }) => <option key={nombre} value={nombre}>{nombre === "Papeles" ? "Mis papeles" : nombre}</option>)}
       </select>
-    </label>
+    </label></>}
 
     <section className="comercial-vista" id="comercial-vista" aria-labelledby="comercial-seccion">
       <div className="comercial-cabecera">
         <h2 id="comercial-seccion" ref={filtroSeccion} tabIndex={-1}>{seccion === "Papeles" ? "Mis papeles" : seccion}</h2>
-        <button type="button" onClick={() => { setOcupado(true); void cargar(); }} disabled={cargando}>Actualizar registros</button>
+        <button type="button" onClick={() => void cargar(true)} disabled={cargando}>Actualizar registros</button>
       </div>
       <p className={cargando ? "comercial-sutil" : "comercial-oculto"} role="status">{cargando ? "Cargando registros…" : ""}</p>
       {error && <p className="comercial-aviso comercial-error" role="alert">{error}</p>}
-      {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} />}
+      {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} simple={!avanzado} />}
       {seccion === "Resumen" && actual?.comparativo && <Metricas resumen={actual.comparativo} periodo={filtros.mesComparacion} />}
-      {seccion === "Resumen" && actual?.pendientes && !actual.pendientes.error && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
+      {seccion === "Resumen" && actual?.pendientes && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
         <h3 id="comercial-pendientes">Lo que falta revisar</h3>
           {cobros.length > 0 && <details>
-            <summary>Cobros con recordatorio en esta página</summary><Lista filas={cobros} vacio="" />
+            <summary>Próximas fechas de pago en esta página</summary><Lista filas={cobros} vacio="" />
           </details>}
         <Lista filas={filasPendientes} vacio="No hay pendientes en esta página." />
         <Paginacion actual={cursoresPendientes} siguiente={actual.pendientes.siguiente} ocupado={cargando}
           etiqueta="Páginas de pendientes" cambiar={setCursoresPendientes} />
       </section>}
 
+      {!avanzado && <section className="comercial-ficha">
+        <h3>Anotar un pago o un documento</h3>
+        <div className="comercial-acciones">
+          <button type="button" onClick={() => setAccion("pagos")} aria-pressed={accion === "pagos"}>Anotar pago</button>
+          <button type="button" onClick={() => setAccion("respaldos")} aria-pressed={accion === "respaldos"}>Adjuntar documento</button>
+        </div>
+        {accion && <><p>Elige la venta.</p><ul className="comercial-lista">{actual?.principal.casos.filter(c => c.estado !== "cerrado" && c.estado !== "archivado").map(c => <li key={c.id}>
+          <Link prefetch={false} className="comercial-fila" href={detalle(c.id) + "#" + accion}>{tituloCaso(c)} · {acuerdoVigente(c)?.oferta.comprador ?? estados[c.estado]}</Link>
+        </li>)}</ul>
+        {!actual?.principal.casos.some(c => c.estado !== "cerrado" && c.estado !== "archivado") && <p>Sin ventas disponibles en esta página.</p>}
+        <Paginacion actual={cursores} siguiente={actual?.principal.siguiente} ocupado={cargando} etiqueta="Elegir página de ventas" cambiar={setCursores} /></>}
+      </section>}
+      {avanzado && seccion === "Compradores" && actual?.principal.historial && <section className="comercial-ficha">
+        <h3>Historial de tus compradores</h3>
+        {!actual.principal.historial.length && <p>Aún no hay ventas acordadas para estos filtros.</p>}
+        {actual.principal.historial.map(h => <details key={h.comprador}><summary>{h.comprador} · {h.operaciones} {h.operaciones === 1 ? "venta" : "ventas"}</summary>
+          <p>{h.productos.join(", ")}{h.muestrasKilos > 0 && " · " + numero.format(h.kilosPactados) + " kg pactados en " + h.muestrasKilos + " ventas"}</p>
+          {h.precios.map(p => <p key={p.producto + p.iva}>{p.producto} · {precioUnitario.format(p.minimoKg)}–{precioUnitario.format(p.maximoKg)}/kg
+            con IVA {p.iva} · {p.muestras} {p.muestras === 1 ? "precio pactado" : "precios pactados"}</p>)}
+          {h.plazosDias.length > 0 && <p>Plazos pactados en días · {h.plazosDias.join(", ")}</p>}
+          {h.pagosEvaluables ? <p>{h.pagosEnFecha} de {h.pagosEvaluables} liquidaciones pagadas con comprobante se cubrieron en la fecha acordada o antes.</p>
+            : <p>Faltan liquidaciones pagadas con comprobante y fecha acordada para revisar el cumplimiento.</p>}
+          {h.rechazos.length > 0 && <p>Rechazo observado en {h.rechazos.length} liquidaciones · {numero.format(100 * Math.min(...h.rechazos))}%–{numero.format(100 * Math.max(...h.rechazos))}%</p>}
+          <p>{h.diferenciasAbiertas} diferencias abiertas · {h.diferenciasResueltas} aclaradas o resueltas</p>
+        </details>)}
+      </section>}
       <div className="comercial-opciones-grupo">
         <details className="comercial-ficha comercial-opciones">
-          <summary id="comercial-crear">Nuevo borrador</summary>
+          <summary id="comercial-crear">{avanzado ? "Nuevo borrador" : "Anotar una venta"}</summary>
           <form onSubmit={crear} aria-labelledby="comercial-crear">
             <div className="comercial-crear-campos">
               <label className="comercial-campo">Producto (opcional)
@@ -493,7 +580,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
           </form>
         </details>
 
-        <details className="comercial-ficha comercial-opciones">
+        {avanzado && <details className="comercial-ficha comercial-opciones">
           <summary id="comercial-filtros">Filtrar registros</summary>
           <form onSubmit={aplicarFiltros} aria-labelledby="comercial-filtros">
             <div className="comercial-campos">
@@ -517,12 +604,17 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
               {filtros.estado && <p className="comercial-sutil">El estado se filtra en cada página de registros.</p>}
             </div>
           </form>
-        </details>
+        </details>}
 
       </div>
       {actual && <section className="comercial-ficha" aria-label={seccion === "Resumen" ? "Registro de tratos" : `Registro de ${seccion.toLowerCase()}`}>
-          {seccion === "Resumen" && <h3>Tratos registrados</h3>}
-          {!actual.principal.error && <Registro filas={filas} seccion={seccion} />}
+          {seccion === "Resumen" && <h3>{avanzado ? "Tratos registrados" : "Ventas activas"}</h3>}
+          {avanzado ? <Registro filas={filas} seccion={seccion} /> : <Lista
+            filas={actual.principal.casos.filter(c => c.estado === "acordado" || c.estado === "entregado").flatMap(c => convertir(c, "Ventas"))}
+            vacio="Sin ventas activas en esta página." />}
+          {!avanzado && actual.principal.casos.some(c => c.estado === "borrador") && <details>
+            <summary>Ventas en preparación</summary><Lista filas={actual.principal.casos.filter(c => c.estado === "borrador").flatMap(c => convertir(c, "Ventas"))} vacio="" />
+          </details>}
           <Paginacion actual={cursores} siguiente={actual.principal.siguiente} ocupado={cargando}
             etiqueta="Páginas del registro comercial" cambiar={setCursores} />
       </section>}

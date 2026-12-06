@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Caso, Cambio, Comando, Diferencia, Oferta, Resultado } from "@/lib/comercial/contrato";
-import { ejecutar } from "./cliente";
+import type { Caso, Cambio, Comando, Diferencia, Liquidacion, Oferta, Resultado } from "@/lib/comercial/contrato";
+import { ejecutar, prepararOriginal } from "./cliente";
+import { cronologia } from "./cronologia";
+import { CamposLiquidacion, leerLiquidacion } from "./liquidacion";
 import AnalisisCaso from "./analisis";
 import { Descarga } from "./descarga";
 import { Campo, OfertaCampos, informado, leerOferta, numero, pesos, texto } from "./formularios";
@@ -12,7 +14,7 @@ type Edicion = {
   titulo: string;
   revision: number;
   campos: ReactNode;
-  construir: (form: FormData, caso: Caso) => Cambio;
+  construir?: (form: FormData, caso: Caso) => Cambio;
   confirmar?: boolean;
   ofertaAcuerdoId?: string;
 };
@@ -90,6 +92,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
   const [intentoIncierto, setIntentoIncierto] = useState<{ comando: Comando; revision: number; cambio?: Cambio } | null>(null);
   const [listoParaRevisar, setListoParaRevisar] = useState(false);
   const lectura = useRef<AbortController | null>(null);
+  const ultimaLectura = useRef(0);
   const escritura = useRef<AbortController | null>(null);
   const reintento = useRef<{ payload: string; id: string } | null>(null);
   const seccionEdicion = useRef<HTMLElement | null>(null);
@@ -118,6 +121,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       if (control.signal.aborted) return false;
       if (resultado.ok && resultado.caso?.id === id) {
         const ultimo = resultado.caso;
+        ultimaLectura.current = Date.now();
         setCaso((actual) => actual && actual.revision > ultimo.revision ? actual : ultimo);
         setListoParaRevisar(true);
         return true;
@@ -132,6 +136,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
     } catch {
       if (!control.signal.aborted) setError("No pudimos actualizar la venta. Revisa tu conexión e intenta otra vez.");
     } finally {
+      if (lectura.current === control) lectura.current = null;
       if (!control.signal.aborted) setCargando(false);
     }
     return false;
@@ -139,7 +144,9 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
 
   useEffect(() => {
     const inicio = window.setTimeout(() => void refrescar(), 0);
-    const alVolver = () => { if (!escritura.current) void refrescar(); };
+    const alVolver = () => {
+      if (!escritura.current && !lectura.current && Date.now() - ultimaLectura.current >= 30_000) void refrescar();
+    };
     const alMostrar = () => { if (document.visibilityState === "visible") alVolver(); };
     window.addEventListener("focus", alVolver);
     window.addEventListener("pageshow", alVolver);
@@ -153,6 +160,13 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       document.removeEventListener("visibilitychange", alMostrar);
     };
   }, [refrescar]);
+
+  const disponible = !!caso;
+  useEffect(() => {
+    if (!disponible) return;
+    const destino = window.location.hash.slice(1);
+    if (destino === "pagos" || destino === "respaldos") document.getElementById(destino)?.scrollIntoView();
+  }, [disponible]);
 
   const tituloEdicion = edicion?.titulo;
   useEffect(() => {
@@ -197,20 +211,32 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
     setOcupado(true);
     setError("");
     setAviso("");
+    let preparando = comando.tipo === "preparar_confirmacion";
     try {
       let resultado: Resultado = await ejecutar(comando, control.signal);
       if (!resultado.ok && resultado.codigo === "needs_confirmation" && cambio && comando.tipo === "cambiar") {
+        preparando = true;
         resultado = await ejecutar({ tipo: "preparar_confirmacion", casoId: id, revision, cambio }, control.signal);
       }
       if (control.signal.aborted) return;
       if (!resultado.ok) {
         if (resultado.codigo === "no_auth") return salir();
-        if (resultado.codigo === "unavailable" && (comando.tipo === "cambiar" || comando.tipo === "confirmar")) {
+        if (resultado.codigo === "unavailable" && !preparando && (comando.tipo === "cambiar" || comando.tipo === "confirmar")) {
           setIntentoIncierto({ comando, revision, cambio });
           setError("No pudimos comprobar si se guardó el cambio. Reintenta la misma operación.");
           return;
         }
+        if (esReintento && resultado.codigo === "rate_limited") {
+          setError(resultado.mensaje + " Luego reintenta el mismo cambio para comprobar el intento anterior.");
+          return;
+        }
         setIntentoIncierto(null);
+        if (comando.tipo === "confirmar" && resultado.codigo === "conflict" && /expir|venci|utiliz/i.test(resultado.mensaje)) {
+          setPendiente(null);
+          setError("La confirmación venció o ya se usó. Revisa los datos para preparar otra.");
+          await refrescar();
+          return;
+        }
         if (resultado.codigo === "conflict" || (resultado.codigo === "not_found" && comando.tipo === "confirmar")) {
           setPendiente(null);
           setDesfasado(true);
@@ -220,7 +246,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
           return;
         }
         if (resultado.codigo === "invalid" && comando.tipo === "confirmar") setPendiente(null);
-        setError(resultado.mensaje);
+        setError(preparando && resultado.codigo === "unavailable" ? resultado.mensaje + " Puedes reintentar la preparación o cancelar." : resultado.mensaje);
         return;
       }
       setIntentoIncierto(null);
@@ -240,9 +266,32 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       await refrescar();
     } catch {
       if (!control.signal.aborted) {
-        if (comando.tipo === "cambiar" || comando.tipo === "confirmar") setIntentoIncierto({ comando, revision, cambio });
-        setError("La respuesta se interrumpió. Reintenta para comprobar si se guardó el cambio.");
+        if (!preparando && (comando.tipo === "cambiar" || comando.tipo === "confirmar")) setIntentoIncierto({ comando, revision, cambio });
+        setError(preparando ? "No pudimos preparar la confirmación. Puedes reintentar o cancelar." : "La respuesta se interrumpió. Reintenta para comprobar si se guardó el cambio.");
       }
+    } finally {
+      if (escritura.current === control) escritura.current = null;
+      if (!control.signal.aborted) setOcupado(false);
+    }
+  }
+
+  async function adjuntar(archivo: File, revision: number) {
+    const control = new AbortController();
+    escritura.current = control;
+    setOcupado(true);
+    setError("");
+    try {
+      const resultado = await prepararOriginal(id, revision, archivo, control.signal);
+      if (control.signal.aborted) return;
+      if (!resultado.ok) {
+        if (resultado.codigo === "no_auth") return salir();
+        setError(resultado.mensaje);
+        if (resultado.codigo === "conflict") { setDesfasado(true); await refrescar(); }
+      } else if (resultado.confirmacion) {
+        setPendiente({ ...resultado.confirmacion, revision, idempotencia: crypto.randomUUID() });
+      }
+    } catch {
+      if (!control.signal.aborted) setError("No pudimos preparar el archivo. Puedes reintentar o cancelar.");
     } finally {
       if (escritura.current === control) escritura.current = null;
       if (!control.signal.aborted) setOcupado(false);
@@ -256,7 +305,13 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       setError("La oferta ya no está disponible. Cancela y elige una oferta vigente.");
       return;
     }
-    const cambio = edicion.construir(new FormData(event.currentTarget), caso);
+    const form = new FormData(event.currentTarget);
+    if (!edicion.construir) {
+      const archivo = form.get("archivo");
+      if (archivo instanceof File) void adjuntar(archivo, edicion.revision);
+      return;
+    }
+    const cambio = edicion.construir(form, caso);
     const payload = JSON.stringify({ revision: edicion.revision, cambio });
     if (reintento.current?.payload !== payload) reintento.current = { payload, id: crypto.randomUUID() };
     const comando: Comando = edicion.confirmar
@@ -267,6 +322,11 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
 
   function confirmar() {
     if (!pendiente) return;
+    if (Date.parse(pendiente.expiraEn) <= Date.now()) {
+      setPendiente(null);
+      setError("La confirmación venció. Revisa los datos y prepara otra.");
+      return;
+    }
     void aplicar({ tipo: "confirmar", token: pendiente.token, idempotencia: pendiente.idempotencia }, pendiente.revision);
   }
 
@@ -315,6 +375,42 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       });
   }
 
+  function abrirPago(documentado: boolean) {
+    if (!caso) return;
+    const pagoId = crypto.randomUUID();
+    abrir(documentado ? "Registrar pago con comprobante" : "Registrar pago informado", <>
+      <Campo nombre="Monto recibido ($)"><input name="monto" type="number" min="1" step="1" required /></Campo>
+      <Campo nombre="Fecha en que recibiste el pago"><input name="fecha" type="date" required /></Campo>
+      <Campo nombre="Referencia (opcional)"><input name="referencia" maxLength={150} /></Campo>
+      {documentado && <Campo nombre="Comprobante del pago"><select name="evidencia" required defaultValue="">
+        <option value="" disabled>Elige el comprobante</option>
+        {caso.evidencias.map((e, i) => <option key={e.id} value={e.id}>{e.descripcion || e.tipo + " " + (i + 1)} · {fecha(e.creadoEn)}</option>)}
+      </select></Campo>}
+      {caso.liquidaciones.length > 0 && <Campo nombre="Liquidación asociada (opcional)"><select name="liquidacion">
+        <option value="">Sin asociar</option>
+        {caso.liquidaciones.map((liq, i) => <option key={liq.id} value={liq.id}>{liq.folio || "Liquidación " + (i + 1)} · {fecha(liq.fecha)}</option>)}
+      </select></Campo>}
+      {caso.diferencias.length > 0 && <Campo nombre="Diferencia asociada (opcional)"><select name="diferencia">
+        <option value="">Sin asociar</option>
+        {caso.diferencias.filter(d => d.sentido === "desfavorable" && d.estado !== "resuelta").map((diferencia) => <option key={diferencia.id} value={diferencia.id}>{diferencia.concepto}</option>)}
+      </select></Campo>}
+    </>, (form) => ({
+      tipo: "guardar_pago",
+      pago: {
+        id: pagoId, fecha: texto(form, "fecha"), monto: Number(texto(form, "monto")), estado: texto(form, "evidencia") ? "documentado" : "informado", evidenciaIds: form.get("evidencia") ? [texto(form, "evidencia")] : [],
+        referencia: texto(form, "referencia") || undefined, liquidacionId: texto(form, "liquidacion") || undefined,
+        diferenciaId: texto(form, "diferencia") || undefined,
+      },
+    }), true);
+  }
+
+  function editarLiquidacion(liq?: Liquidacion) {
+    if (!caso) return;
+    const identificador = liq?.id ?? crypto.randomUUID();
+    abrir(liq ? "Revisar liquidación" : "Registrar liquidación", <CamposLiquidacion caso={caso} liquidacion={liq} />,
+      form => ({ tipo: "guardar_liquidacion", liquidacion: leerLiquidacion(form, identificador, liq) }), true);
+  }
+  const eventos = cronologia(caso);
   return <div className="comercial">
     <header className="comercial-cabecera">
       <Link href="/panel/comercial" prefetch={false}>Volver a mis ventas</Link>
@@ -379,10 +475,20 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       </section>}
     </section>}
 
+    {eventos.length > 0 && <details className="comercial-ficha comercial-opciones">
+      <summary>Historia de esta venta</summary>
+      <ol className="comercial-cronologia">{eventos.map((e, i) => <li key={e.destino + "-" + i}>
+        <span>{e.fecha ? fecha(e.fecha) : "Sin fecha registrada"}</span>
+        <a href={"#" + e.destino} onClick={() => {
+          const destino = document.getElementById(e.destino);
+          if (destino instanceof HTMLDetailsElement) destino.open = true;
+        }}>{e.titulo}</a>
+      </li>)}</ol>
+    </details>}
     <section className="comercial-ficha">
       <h2>Ofertas</h2>
       {caso.ofertas.length === 0 && <p>Esta venta todavía no tiene ofertas.</p>}
-      {caso.ofertas.map((oferta) => <details key={oferta.id}>
+      {caso.ofertas.map((oferta) => <details id={"oferta-" + oferta.id} key={oferta.id}>
         <summary>{oferta.comprador} · {pesos(oferta.precio?.valor)}</summary>
         <Condiciones oferta={oferta} />
         {editable && <div className="comercial-acciones">
@@ -417,7 +523,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       {caso.legacyId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(caso.legacyId) && <p><Link href={"/panel/expedientes/" + caso.legacyId} prefetch={false}>Ver el comprobante anterior</Link></p>}
       {caso.acuerdos.length > 0 && <p>El comprobante acredita el registro de las condiciones en Acordao y no es una factura.</p>}
       {caso.acuerdos.length === 0 && <p>Esta venta todavía no tiene acuerdos.</p>}
-      {[...caso.acuerdos].sort((a, b) => b.version - a.version).map((acuerdo) => <details key={acuerdo.id}>
+      {[...caso.acuerdos].sort((a, b) => b.version - a.version).map((acuerdo) => <details id={"acuerdo-" + acuerdo.id} key={acuerdo.id}>
         <summary>Versión {acuerdo.version} · {acuerdo.oferta.comprador} · {fecha(acuerdo.fecha)}</summary>
         <Condiciones oferta={acuerdo.oferta} />
         {acuerdo.cantidadKg && <p>{acuerdo.cantidadKg.valor.toLocaleString("es-CL")} kg acordados · {certezas[acuerdo.cantidadKg.certeza]}</p>}
@@ -433,7 +539,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
     <section className="comercial-ficha">
       <h2>Entregas</h2>
       {caso.entregas.length === 0 && <p>Esta venta todavía no tiene entregas registradas.</p>}
-      <ul className="comercial-lista">{caso.entregas.map((entrega) => <li key={entrega.id}>
+      <ul className="comercial-lista">{caso.entregas.map((entrega) => <li id={"entrega-" + entrega.id} key={entrega.id}>
         <strong>{fecha(entrega.fecha)}</strong>
         {entrega.kg != null && <span> · {entrega.kg.toLocaleString("es-CL")} kg</span>}
         {entrega.folio && <span> · Folio {entrega.folio}</span>}
@@ -454,8 +560,9 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
 
     <section className="comercial-ficha">
       <h2>Liquidaciones</h2>
+      {editable && <button type="button" disabled={bloqueado} onClick={() => editarLiquidacion()}>Registrar liquidación</button>}
       {caso.liquidaciones.length === 0 && <p>Esta venta todavía no tiene liquidaciones guardadas.</p>}
-      {caso.liquidaciones.map((liq, i) => <details key={liq.id}>
+      {caso.liquidaciones.map((liq, i) => <details id={"liquidacion-" + liq.id} key={liq.id}>
         <summary>Liquidación {liq.folio || i + 1} · {fecha(liq.fecha)}</summary>
         <p>{liq.confirmada ? "Confirmada" : "Por confirmar"}{liq.comprador ? " · " + liq.comprador : ""}</p>
         <dl className="comercial-campos">
@@ -480,51 +587,43 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
             }), true)}>Aclarar línea</button>}
         </li>)}</ul>
         {vinculosEvidencia(liq.evidenciaIds)}
+        {editable && !liq.confirmada && <button type="button" disabled={bloqueado} onClick={() => editarLiquidacion(liq)}>Revisar o confirmar campos</button>}
       </details>)}
     </section>
 
     <section className="comercial-ficha">
-      <h2>Pagos</h2>
+      <h2 id="pagos">Pagos</h2>
       {caso.pagos.length === 0 && <p>Esta venta todavía no tiene pagos registrados.</p>}
-      <ul className="comercial-lista">{caso.pagos.map((pago) => <li key={pago.id}>
+      <ul className="comercial-lista">{caso.pagos.map((pago) => <li id={"pago-" + pago.id} key={pago.id}>
         <strong>{pesos(pago.monto)}</strong> · {fecha(pago.fecha)} · {certezas[pago.estado]}
         {pago.referencia && <span> · {pago.referencia}</span>}
         {vinculosEvidencia(pago.evidenciaIds)}
+        {editable && pago.estado === "informado" && caso.evidencias.length > 0 && <button type="button" disabled={bloqueado}
+          onClick={() => abrir("Acreditar este pago", <Campo nombre="Comprobante del pago">
+            <select name="evidencia" required defaultValue=""><option value="">Elige el comprobante</option>
+              {caso.evidencias.map((e, i) => <option key={e.id} value={e.id}>{e.descripcion || e.tipo + " " + (i + 1)} · {fecha(e.creadoEn)}</option>)}
+            </select></Campo>, form => ({ tipo: "guardar_pago", pago: { ...pago, estado: "documentado",
+              evidenciaIds: [...new Set([...pago.evidenciaIds, texto(form, "evidencia")])] } }), true)}>Acreditar este pago</button>}
       </li>)}</ul>
-      {editable && <button type="button" disabled={bloqueado} onClick={() => {
-        const pagoId = crypto.randomUUID();
-        abrir("Registrar pago informado", <>
-          <Campo nombre="Monto recibido ($)"><input name="monto" type="number" min="1" step="1" required /></Campo>
-          <Campo nombre="Fecha en que recibiste el pago"><input name="fecha" type="date" required /></Campo>
-          <Campo nombre="Referencia (opcional)"><input name="referencia" maxLength={150} /></Campo>
-          {caso.liquidaciones.length > 0 && <Campo nombre="Liquidación asociada (opcional)"><select name="liquidacion">
-            <option value="">Sin asociar</option>
-            {caso.liquidaciones.map((liq, i) => <option key={liq.id} value={liq.id}>{liq.folio || "Liquidación " + (i + 1)} · {fecha(liq.fecha)}</option>)}
-          </select></Campo>}
-          {caso.diferencias.length > 0 && <Campo nombre="Diferencia asociada (opcional)"><select name="diferencia">
-            <option value="">Sin asociar</option>
-            {caso.diferencias.map((diferencia) => <option key={diferencia.id} value={diferencia.id}>{diferencia.concepto}</option>)}
-          </select></Campo>}
-        </>, (form) => ({
-          tipo: "guardar_pago",
-          pago: {
-            id: pagoId, fecha: texto(form, "fecha"), monto: Number(texto(form, "monto")), estado: "informado", evidenciaIds: [],
-            referencia: texto(form, "referencia") || undefined, liquidacionId: texto(form, "liquidacion") || undefined,
-            diferenciaId: texto(form, "diferencia") || undefined,
-          },
-        }), true);
-      }}>Registrar pago informado</button>}
+      {editable && <div className="comercial-acciones">
+        <button type="button" disabled={bloqueado} onClick={() => abrirPago(false)}>Registrar pago informado</button>
+        {caso.evidencias.length > 0 && <button type="button" disabled={bloqueado} onClick={() => abrirPago(true)}>Registrar pago con comprobante</button>}
+      </div>}
     </section>
 
     <section className="comercial-ficha">
       <h2>Diferencias</h2>
       {mensajeCopia && <p className="comercial-aviso" role="status">{mensajeCopia}</p>}
       {caso.diferencias.length === 0 && <p>Esta venta todavía no tiene diferencias registradas.</p>}
-      <ul className="comercial-lista">{caso.diferencias.map((diferencia) => <li key={diferencia.id}>
+      <ul className="comercial-lista">{caso.diferencias.map((diferencia) => <li id={"diferencia-" + diferencia.id} key={diferencia.id}>
         <h3>{diferencia.concepto}</h3>
         <p>{diferencias[diferencia.estado]} · {sentidos[diferencia.sentido]}{diferencia.monto == null ? "" : " · " + pesos(diferencia.monto)}</p>
         <p>{diferencia.explicacion}</p>
         {diferencia.recuperado != null && <p>Recuperado · {pesos(diferencia.recuperado)}</p>}
+        {diferencia.seguimiento?.length ? <ul>{diferencia.seguimiento.map((s, i) => <li key={s.fecha + i}>
+          {fecha(s.fecha)} · {diferencias[s.estado]}{s.nota && " · " + s.nota}
+          {s.pagoId && <a href={"#pago-" + s.pagoId}> Ver pago asociado</a>}
+        </li>)}</ul> : null}
         {vinculosEvidencia(diferencia.evidenciaIds)}
         <button type="button" onClick={() => void copiarDiferencia(diferencia)}>Copiar mensaje al comprador</button>
         {editable && diferencia.estado !== "resuelta" && <button type="button" disabled={bloqueado} onClick={() => abrir("Actualizar " + diferencia.concepto, <>
@@ -537,7 +636,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
           </select></Campo>
           {caso.pagos.length > 0 && <Campo nombre="Pago asociado (opcional)"><select name="pago">
             <option value="">Sin asociar</option>
-            {caso.pagos.map((pago) => <option key={pago.id} value={pago.id}>{fecha(pago.fecha)} · {pesos(pago.monto)}</option>)}
+            {caso.pagos.filter(p => p.diferenciaId === diferencia.id && p.estado !== "informado" && p.evidenciaIds.length > 0).map((pago) => <option key={pago.id} value={pago.id}>{fecha(pago.fecha)} · {pesos(pago.monto)}</option>)}
           </select></Campo>}
           <Campo nombre="Nota (opcional)"><textarea name="nota" maxLength={1000} /></Campo>
         </>, (form) => ({
@@ -548,13 +647,27 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
     </section>
 
     <section className="comercial-ficha">
-      <h2>Respaldos de la venta</h2>
+      <h2 id="respaldos">Respaldos de la venta</h2>
+      {editable && <button type="button" disabled={bloqueado} onClick={() => abrir("Adjuntar documento privado",
+        <Campo nombre="Foto, PDF, texto o audio (hasta 4 MB)"><input name="archivo" type="file" required
+          accept="application/pdf,text/plain,image/jpeg,image/png,image/webp,audio/aac,audio/amr,audio/mp4,audio/mpeg,audio/ogg,audio/wav,audio/webm" /></Campo>, undefined, true)}>Adjuntar documento privado</button>}
       {whatsapp && <a className="comercial-boton" href={whatsapp}>Adjuntar un respaldo por WhatsApp</a>}
       {caso.evidencias.length === 0 && <p>Esta venta todavía no tiene archivos guardados.</p>}
       <ul className="comercial-lista">{caso.evidencias.map((evidencia) => <li key={evidencia.id}>
         <Descarga casoId={id} destino={{ tipo: "evidencia", evidenciaId: evidencia.id }}>{evidencia.descripcion || "Descargar " + evidencia.tipo}</Descarga> · {fecha(evidencia.creadoEn)}
       </li>)}</ul>
       {caso.recordatorio?.activo && <p>Recordatorio activo para el {fecha(caso.recordatorio.fecha)}.</p>}
+      {editable && caso.acuerdos.length > 0 && <div className="comercial-acciones">
+        <button type="button" disabled={bloqueado} onClick={() => abrir("Recordatorio de pago por WhatsApp",
+          <Campo nombre="Fecha para recibir el recordatorio"><input name="fecha" type="date" required defaultValue={caso.recordatorio?.fecha} /></Campo>,
+          form => ({ tipo: "recordatorio", activo: true, fecha: texto(form, "fecha") }), true)}>
+          {caso.recordatorio?.activo ? "Cambiar fecha del recordatorio" : "Pedir recordatorio de pago"}
+        </button>
+        {caso.recordatorio?.activo && <button type="button" disabled={bloqueado} onClick={() => abrir("Desactivar recordatorio",
+          <p>Dejarás de recibir el recordatorio de esta venta.</p>, () => ({ tipo: "recordatorio", fecha: caso.recordatorio!.fecha, activo: false }), true)}>
+          Desactivar recordatorio
+        </button>}
+      </div>}
     </section>
 
     <AnalisisCaso key={caso.revision} caso={caso} salir={salir} />

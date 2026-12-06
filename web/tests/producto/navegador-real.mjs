@@ -126,9 +126,9 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   await hablar("hola");
   await hablar("sí");
   const producto = "Peras de ensayo";
-  const registrado = await hablar("Tengo cien kilos de peras para Valle a quinientos el kilo", [
+  const registrado = await hablar("Tengo cien kilos de peras para Valle a 7500 el kilo, sin flete, sin cargos y pagan todos los kilos.", [
     paso("crear_caso", { producto, cantidadKg: { valor: 100 } }),
-    paso("guardar_oferta", { oferta: { comprador: "Valle de ensayo", precio: { valor: 500 }, unidad: "kg" } }),
+    paso("guardar_oferta", { oferta: { comprador: "Valle de ensayo", precio: { valor: 7500 }, unidad: "kg", flete: { valor: 0 }, pagaSoloAceptado: false, cargosAclarados: true, iva: "incluido" } }),
   ]);
 
   const encontrado = await servicioComercial.ejecutar({ canal: "panel", sujeto: id }, { tipo: "consultar", consulta: { tipo: "listar" } });
@@ -155,6 +155,10 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   pagina.on("pageerror", error => fallos.push(error.message));
   await pagina.setViewportSize({ width: 1280, height: 840 });
   await pagina.goto(origen + "/panel");
+  await pagina.getByRole("heading", { name: "Mis ventas y pagos" }).waitFor();
+  await pagina.getByText("Ventas en preparación", { exact: true }).click();
+  await pagina.getByRole("link", { name: new RegExp(nombreReal) }).first().waitFor();
+  await pagina.getByRole("button", { name: "Usar modo avanzado" }).click();
   await pagina.getByRole("heading", { name: "Cuaderno comercial" }).waitFor({ timeout: 9000 }).catch(async error => {
     throw new Error((await pagina.locator("body").innerText()) + "\n" + JSON.stringify(respuestasApi) + "\n" + error.message);
   });
@@ -181,14 +185,23 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   await pagina.getByText(/versión 1 con Valle de ensayo.*120 kg/).waitFor();
   await boton("Confirmar").click();
   await pagina.getByText("Cambios guardados.").waitFor();
-  await hablar("Me abonaron diez mil", [paso("guardar_pago", { pago: { fecha: "2026-12-06", monto: 10000 } })]);
+  await hablar("Me abonaron doscientos mil", [paso("guardar_pago", { pago: { fecha: "2026-12-06", monto: 200000 } })]);
   await hablar("sí");
+
+  const saldoChat = await hablar("¿Cuánto me quedaría por cobrar?", [paso("saldo", { casoId })]);
+  assert.match(saldoChat.respuestas.map(r => r.texto).join(" "), /700\.000/);
+  await pagina.goto(origen + "/panel/comercial");
+  await pagina.getByRole("button", { name: "Usar modo simple" }).click();
+  await pagina.getByText("$700.000", { exact: true }).waitFor();
+  await pagina.getByText(/antes de liquidar/).waitFor();
+  await pagina.getByRole("button", { name: "Usar modo avanzado" }).click();
+  await pagina.getByText("$700.000", { exact: true }).waitFor();
 
   for (const width of [360, 1280]) {
     await pagina.setViewportSize({ width, height: 840 });
     await pagina.goto(origen + href);
     await pagina.getByRole("heading", { name: nombreReal }).waitFor();
-    await pagina.getByText(/10\.000.*Informado/).waitFor();
+    await pagina.getByText(/200\.000.*Informado/).waitFor();
     await boton("Consultar saldo").click();
     await pagina.getByText("Pagos informados", { exact: true }).waitFor();
     assert.equal(await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -214,4 +227,9 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   await historial.getByRole("heading", { name: "Mis ventas" }).waitFor();
 
   assert.deepEqual(fallos, []);
+  if (process.env.PANEL_PROBAR_INTERFAZ === "1") {
+    await ejecutar(process.execPath, ["--test", "tests/producto/navegador.mjs"], {
+      env: { ...process.env, PANEL_SESION_PRUEBA: token, PANEL_URL_PRUEBA: origen },
+    });
+  }
 });
