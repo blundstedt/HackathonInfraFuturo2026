@@ -439,7 +439,7 @@ export async function POST(request: Request) {
   const crudo = await request.text();
   const problema = verificarFirma(request.headers.get("authorization"), crudo, secreto);
   if (problema) {
-    logCanal("evento_sin_firma_valida");
+    logCanal("evento_sin_firma_valida", { datos: { motivo: problema, conAuthorization: Boolean(request.headers.get("authorization")) } });
     return new Response("firma inválida", { status: 401 });
   }
   let m;
