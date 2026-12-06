@@ -16,17 +16,19 @@ export async function ejecutarTurno<T>(
   for (const valor of Object.values(parametros)) {
     if (typeof valor !== "string" || !valor.length || valor.length > 256) throw new Error("Identificador de turno inválido.");
   }
-  const local = tieneSupabase() ? undefined : await import("./local.mjs");
+  const directo = process.env.CANAL_POSTGRES_URL && !process.env.VERCEL ? await import("./postgres.ts") : undefined;
+  const local = directo || tieneSupabase() ? undefined : await import("./local.mjs");
+  const consultar = directo?.rpcTurno ?? rpc;
   for (let intento = 0; intento < 8; intento++) {
     const lectura: Lectura<T> = local
       ? local.leerLocal(clave)
-      : await rpc("canal_leer_turno", parametros);
+      : await consultar("canal_leer_turno", parametros);
     if (lectura.respuesta) return lectura.respuesta;
     const turno = await avanzar(lectura.estado ?? structuredClone(inicial));
     const version = lectura.version ?? 0;
     const resultado = local
       ? local.confirmarLocal(clave, version, turno)
-      : await rpc<{ respuesta?: RespuestaTurno; conflicto?: boolean }>("canal_confirmar_turno", {
+      : await consultar<{ respuesta?: RespuestaTurno; conflicto?: boolean }>("canal_confirmar_turno", {
         ...parametros, p_version: version, p_estado: turno.estado, p_respuesta: turno.respuesta,
       });
     if (resultado.respuesta) return resultado.respuesta;

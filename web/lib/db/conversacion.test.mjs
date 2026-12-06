@@ -8,6 +8,7 @@ import { ejecutarTurno } from "./conversacion.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "acordao-turnos-"));
 process.env.CANAL_DB_PATH = join(dir, "demo.sqlite");
+delete process.env.CANAL_POSTGRES_URL;
 delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.VERCEL;
@@ -60,5 +61,19 @@ test("Vercel y credenciales incompletas fallan sin caer en almacenamiento local"
   } finally {
     delete process.env.VERCEL;
     delete process.env.SUPABASE_URL;
+  }
+});
+
+test("el conector directo rechaza hosts ajenos y opciones que redirigen la conexión", async () => {
+  try {
+    for (const host of ["ejemplo.invalid/base", "127.0.0.1/base?host=ejemplo.invalid"]) {
+      process.env.CANAL_POSTGRES_URL = "postgresql://demo:prueba@" + host;
+      await assert.rejects(ejecutarTurno(clave("directo", "1"), 0, sumar), /requiere una base local/);
+    }
+    process.env.VERCEL = "1";
+    await assert.rejects(ejecutarTurno(clave("directo", "2"), 0, sumar), /requiere persistencia Supabase/);
+  } finally {
+    delete process.env.CANAL_POSTGRES_URL;
+    delete process.env.VERCEL;
   }
 });
