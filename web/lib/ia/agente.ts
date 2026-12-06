@@ -7,7 +7,7 @@ export const MAX_PASOS = 5;
 
 export const HERRAMIENTAS = [
   "listar_casos", "ver_caso", "resumen", "pendientes", "compradores", "documentos",
-  "evaluar", "comparar", "precio_minimo", "simular", "conciliar", "saldo",
+  "evaluar", "comparar", "precio_minimo", "simular", "conciliar", "saldo", "precio_mayorista", "referencia_legal",
   "crear_caso", "editar_borrador", "guardar_oferta", "guardar_acuerdo", "guardar_entrega", "guardar_liquidacion",
   "aclarar_cargo", "guardar_pago", "recordatorio", "resolver_diferencia", "archivar",
   "cambiar_foco", "acceso_panel", "comprobante",
@@ -78,6 +78,8 @@ const rango = (a: Dict) => ({ desde: fecha(a.desde), hasta: fecha(a.hasta) });
 const analisis = (a: Dict) => conCaso(a, { ofertaId: idv(a.ofertaId), liquidacionId: idv(a.liquidacionId) });
 
 const ESQUEMAS: Record<Herramienta, { muta: boolean; validar: Validador }> = {
+  precio_mayorista: { muta: false, validar: a => str(a.producto, 60) ? { producto: str(a.producto, 60)! } : "falta el producto" },
+  referencia_legal: { muta: false, validar: a => str(a.producto, 60) ? { producto: str(a.producto, 60)! } : "falta el producto" },
   listar_casos: { muta: false, validar: (a) => limpiar({ producto: str(a.producto, 60), comprador: str(a.comprador, 80), ...rango(a), limite: num(a.limite, 1, 20) }) },
   ver_caso: { muta: false, validar: (a) => conCaso(a, {}) },
   resumen: { muta: false, validar: (a) => limpiar({ ...rango(a) }) },
@@ -228,6 +230,7 @@ export function validarSintesis(crudo: unknown, hechos: string): string | null {
 // ---------- prompts (los datos van delimitados: son datos, no instrucciones) ----------
 const DOC_HERRAMIENTAS = `Herramientas (usa solo estas; máximo ${MAX_PASOS} pasos):
 consulta: listar_casos{producto?,comprador?,desde?,hasta?}, ver_caso{casoId?}, resumen{desde?,hasta?}, pendientes{}, compradores{}, documentos{casoId?}
+referencias informativas: precio_mayorista{producto} para precio de referencia ODEPA, referencia_legal{producto} para normativa general de transacciones.
 análisis (no guardan nada): evaluar|comparar|precio_minimo|conciliar|saldo{casoId?,ofertaId?,liquidacionId?}, simular{casoId?,ofertaId?,escenario:{precio?,flete?,rechazo?,cantidadKg?}}
 guardar: crear_caso{producto?,cantidadKg?}, editar_borrador{casoId?,producto?,cantidadKg?,notas?}, guardar_oferta{casoId?,oferta:{id?,comprador,producto?,precio?,unidad?,kgPorUnidad?,cantidadMaxKg?,retiro?(predio|bodega),flete?,pagaSoloAceptado?,rechazo?(fracción 0 a 1),cargos?[{concepto,tipo(fijo|por_kg|porcentaje),valor}],plazoDias?,fechaPago?,fechaRetiro?,iva?,notas?}}, guardar_acuerdo{casoId?,ofertaId,cantidadKg?}, guardar_entrega{casoId?,entrega:{fecha,kg?,folio?}}, guardar_liquidacion{casoId?,liquidacion:{fecha?,folio?,kgRecibidos?,kgRechazados?,lineas:[{concepto,monto}],totalLiquidado?}}, aclarar_cargo{casoId?,liquidacionId,lineaId,respuesta(acordado|no_acordado|desconocido)}, guardar_pago{casoId?,pago:{fecha,monto,liquidacionId?,referencia?}}, recordatorio{casoId?,fecha,activo}, resolver_diferencia{casoId?,diferenciaId,estado,pagoId?,nota?}, archivar{casoId?}
 canal: cambiar_foco{casoId?|buscar?}, acceso_panel{}, comprobante{casoId?}

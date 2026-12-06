@@ -8,7 +8,7 @@ const eventos = {
     "El envío requiere revisión",
     "Ejecución terminada",
   ],
-  salud: ["La consulta a la base de datos falló"],
+  salud: ["La consulta a la base de datos falló", "El esquema comercial no está disponible"],
 } as const;
 
 type Modulo = keyof typeof eventos;
