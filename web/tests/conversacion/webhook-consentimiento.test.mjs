@@ -372,7 +372,7 @@ test("logCanal redacta la causa y solo identifica con un seudónimo", async () =
   assert.match(linea, /status=502/);
 });
 
-test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su memoria", async t => {
+test("corte firmado A/B: V2 usa lease y outbox del titular y V1 solo atiende con V2 apagada", async t => {
   const A = "56900000901";
   const B = "56900000902";
   const revocado = "56900000903";
@@ -515,8 +515,9 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
   await decir(audioV2);
   assert.equal(descargas.length, inicial + 1, "la reserva del turno evita descargar un duplicado");
 
-  assert.match(dicho(await decir(texto(B, "v2-sigue-v1", "respóndeme por escrito")), B), /solo por escrito/);
-  assert.equal(conversacion(B).canal.preferencia, "texto");
+  // Con V2 encendida el bot antiguo no atiende: un número con historia en V1 pide el permiso para pasar al agente.
+  assert.match(dicho(await decir(texto(B, "v2-sin-v1", "respóndeme por escrito")), B), /ACEPTO USAR ACORDAO/);
+  assert.equal(conversacion(B).canal?.preferencia, undefined, "el bot antiguo no procesa el mensaje");
   process.env.AGENTE_V2 = "0";
   assert.match(dicho(await decir(audio(A, "v2-pausa")), A), /no puedo acceder a tus tratos/);
   assert.equal(descargas.length, inicial + 1);

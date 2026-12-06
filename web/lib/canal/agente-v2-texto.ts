@@ -28,6 +28,9 @@ export function clasificarConfirmacion(texto: string): ClaseConfirmacion {
 }
 
 // ---------- reglas por texto (sin IA) ----------
+const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+// «2026-12-05» → «5 de diciembre» (sin pasar por Date, que lo correría un día por la zona horaria).
+export const diaMes = (f: unknown) => { const m = typeof f === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(f) : null; return m ? `${Number(m[3])} de ${MESES[Number(m[2]) - 1]}` : String(f); };
 export const esHipotesis = (t: string) => /\b(y si|que pasa si|que pasaria si|que tal si|supongamos|suponte|si fuera|si me ofrecen|si me ofrecieran|si subiera|si bajara|y en caso de que)\b/.test(normalizar(t));
 export function esConsultaPendientes(texto: string): boolean {
   const consulta = normalizar(texto)
@@ -76,7 +79,7 @@ export function plantillaOferta(o: Oferta): string {
     o.retiro ? `retiro en ${o.retiro}` : null,
     o.flete ? (o.flete.valor > 0 ? `flete de ${clp(o.flete.valor)} a tu cargo` : "sin flete a tu cargo") : null,
     o.plazoDias !== undefined ? `pago a ${o.plazoDias} días` : null,
-    o.fechaPago ? `pago el ${o.fechaPago}` : null,
+    o.fechaPago ? `pago el ${diaMes(o.fechaPago)}` : null,
     o.rechazo ? `${porcentaje(o.rechazo.valor)} de rechazo` : null,
     o.cargos?.length ? `${o.cargos.length} cargo${o.cargos.length === 1 ? "" : "s"}` : null,
   ].filter(Boolean);

@@ -13,11 +13,11 @@
 import { atenderTemporadaChat, type PuertoTemporadaChat } from "./agente-v2-temporada.ts";
 import { createHash } from "node:crypto";
 import type { Actor, Caso, Cambio, Comando, Dict, Evidencia, Json, MemoriaAgente, Oferta, PuertoCanal, Resultado, ServicioComercial } from "../comercial/contrato.ts";
-import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, validarSintesis, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
+import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, validarRedaccion, validarSintesis, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esCarpetaTemporada, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, diaMes, esCarpetaTemporada, esConsultaPendientes, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -107,8 +107,10 @@ interface Ctx {
 }
 
 class Fin extends Error {}
-const TOPE_SINTESIS_MS = 4000;
-async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<string> {
+const TOPE_SINTESIS_MS = 5000;
+// La IA redacta la respuesta con los hechos del motor. Si su texto no conserva exactamente las cifras, queda la
+// plantilla (con su frase de contexto arriba, si sirve).
+async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<string | { completa: string }> {
   const sintetizar = ctx.deps.ia.sintetizar;
   const fallo = /no pude|no guard[eé]|no anot[eé]|no entend|me lo repites|repites|vuelve a intentar|conserv[eé] d|dime «seguir»|sin interpretar|error/i;
   if (typeof sintetizar !== "function" || !hechos.trim() || fallo.test(hechos) || ctx.signal.aborted || ctx.limite - Date.now() < TOPE_SINTESIS_MS + 5000) return "";
@@ -119,6 +121,8 @@ async function frasePorIA(ctx: Ctx, texto: string, hechos: string): Promise<stri
       sintetizar.call(ctx.deps.ia, { texto, hechos, contexto: {} }, AbortSignal.any([ctx.signal, corte.signal])),
       new Promise<never>((_, rechazar) => corte.signal.addEventListener("abort", () => rechazar(new Error("tiempo")), { once: true })),
     ]);
+    const completa = validarRedaccion(crudo, hechos);
+    if (completa) return { completa };
     const frase = validarSintesis(crudo, hechos);
     return frase && !/https?:|[\r\n]/.test(frase) ? frase : "";
   } catch { return ""; } finally { clearTimeout(reloj); }
@@ -203,13 +207,13 @@ function respuestaDe(texto: string, mem: MemoriaAgente, botones?: string[]): Res
 // ---------- confirmaciones ----------
 function resumenCambio(c: Cambio, caso: Caso, resumenServicio?: string): string {
   const de = `en el trato de ${etiquetaCaso(caso)}`;
-  if (c.tipo === "guardar_entrega") return `Voy a anotar una entrega${c.entrega.kg ? " de " + c.entrega.kg + " kilos" : ""} del ${c.entrega.fecha} ${de}.`;
+  if (c.tipo === "guardar_entrega") return `Voy a anotar una entrega${c.entrega.kg ? " de " + c.entrega.kg + " kilos" : ""} del ${diaMes(c.entrega.fecha)} ${de}.`;
   if (c.tipo === "guardar_oferta") return `Voy a anotar la oferta de ${c.oferta.comprador}${c.oferta.precio ? " a " + clp(c.oferta.precio.valor) + " por " + (c.oferta.unidad ?? "unidad") : ""} ${de}.`;
   if (c.tipo === "guardar_pago" && c.pago.estado === "documentado") {
     const existe = caso.pagos.some(p => p.id === c.pago.id);
-    return `${existe ? "Voy a acreditar el pago que me contaste" : "Voy a anotar un pago con respaldo"} de ${clp(c.pago.monto)} (${c.pago.fecha}) ${de}.`;
+    return `${existe ? "Voy a acreditar el pago que me contaste" : "Voy a anotar un pago con respaldo"} de ${clp(c.pago.monto)} (${diaMes(c.pago.fecha)}) ${de}.`;
   }
-  if (c.tipo === "guardar_pago") return `Voy a anotar un pago informado de ${clp(c.pago.monto)} (${c.pago.fecha}) ${de}.`;
+  if (c.tipo === "guardar_pago") return `Voy a anotar un pago informado de ${clp(c.pago.monto)} (${diaMes(c.pago.fecha)}) ${de}.`;
   if (c.tipo === "guardar_acuerdo") return `Voy a dejar acordada la oferta de ${c.acuerdo.oferta.comprador} ${de}.`;
   if (c.tipo === "archivar") return `Voy a archivar el trato de ${etiquetaCaso(caso)}.`;
   if (c.tipo === "guardar_liquidacion") {
@@ -351,7 +355,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
           frases.push(`Según tus registros, quedan ${clp(r.datos.saldoConocido)} por cobrar${r.cursor ? " en los tratos que revisé" : ""}.`);
           if (typeof r.datos.saldosEstimados === "number" && r.datos.saldosEstimados > 0) frases.push("Incluye ventas que aún no se liquidan.");
         }
-        if (proximo) frases.push(`Tienes un recordatorio para ${etiquetaCaso(proximo)} el ${proximo.recordatorio!.fecha}.`);
+        if (proximo) frases.push(`Tienes un recordatorio para ${etiquetaCaso(proximo)} el ${diaMes(proximo.recordatorio!.fecha)}.`);
         if (abiertos[0]) frases.push(`En ${etiquetaCaso(abiertos[0])} queda una diferencia por aclarar.`);
         if (typeof r.datos.pagosInformados === "number" && typeof r.datos.pagosDocumentados === "number" &&
             r.datos.pagosInformados > r.datos.pagosDocumentados) frases.push("Falta respaldar un pago que me contaste.");
@@ -470,7 +474,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
     }
     case "guardar_entrega": {
       const e = a.entrega as Dict;
-      return mutar(ctx, mem, id, { tipo: "guardar_entrega", entrega: { id: typeof e.id === "string" ? e.id : nuevoId(ctx), fecha: e.fecha as string, kg: e.kg as number | undefined, folio: e.folio as string | undefined, evidenciaIds: [] } }, () => `Anoté la entrega${typeof e.kg === "number" ? ` de ${Math.round(e.kg).toLocaleString("es-CL")} kilos` : ""} del ${e.fecha}.`);
+      return mutar(ctx, mem, id, { tipo: "guardar_entrega", entrega: { id: typeof e.id === "string" ? e.id : nuevoId(ctx), fecha: e.fecha as string, kg: e.kg as number | undefined, folio: e.folio as string | undefined, evidenciaIds: [] } }, () => `Anoté la entrega${typeof e.kg === "number" ? ` de ${Math.round(e.kg).toLocaleString("es-CL")} kilos` : ""} del ${diaMes(e.fecha)}.`);
     }
     case "guardar_liquidacion": return guardarLiquidacion(ctx, mem, c, a.liquidacion as Dict, []);
     case "aclarar_cargo": return mutar(ctx, mem, id, { tipo: "aclarar_cargo", liquidacionId: a.liquidacionId as string, lineaId: a.lineaId as string, respuesta: a.respuesta as "acordado" | "no_acordado" | "desconocido" }, () => (a.respuesta === "desconocido" ? "Está bien, lo dejo como pendiente de aclarar." : "Anotado."));
@@ -478,7 +482,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       const p = a.pago as Dict;
       return mutar(ctx, mem, id, { tipo: "guardar_pago", pago: { id: typeof p.id === "string" ? p.id : nuevoId(ctx), fecha: p.fecha as string, monto: p.monto as number, estado: "informado", evidenciaIds: [], liquidacionId: p.liquidacionId as string | undefined, referencia: p.referencia as string | undefined, diferenciaId: p.diferenciaId as string | undefined } }, () => "Anoté el pago.");
     }
-    case "recordatorio": return mutar(ctx, mem, id, { tipo: "recordatorio", fecha: a.fecha as string, activo: a.activo as boolean }, () => (a.activo ? `Listo, te aviso el ${a.fecha}.` : "Listo, apagué el recordatorio."));
+    case "recordatorio": return mutar(ctx, mem, id, { tipo: "recordatorio", fecha: a.fecha as string, activo: a.activo as boolean }, () => (a.activo ? `Listo, te aviso el ${diaMes(a.fecha)}.` : "Listo, apagué el recordatorio."));
     case "resolver_diferencia": return mutar(ctx, mem, id, { tipo: "resolver_diferencia", diferenciaId: a.diferenciaId as string, estado: a.estado as never, pagoId: str("pagoId"), nota: str("nota") }, () => "Anotado.");
     case "archivar": return mutar(ctx, mem, id, { tipo: "archivar" }, () => "Listo, archivé el trato.");
   }
@@ -1050,13 +1054,16 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     else if (plan.descartes.length && !plan.respuesta) piezas.push({ texto: "No te entendí del todo alguna cifra. ¿Me la repites con calma?" });
     else piezas.push({ texto: "¿Quieres revisar tus pendientes, comparar ofertas o anotar un pago?", pregunta: true }); // sin frase encima
   }
-  let cuerpoTxt = piezas.map((p) => p.texto).join("\n");
-  if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
+  // Dos pasos que devuelven el mismo resultado (p. ej. dos simulaciones del mismo trato) no se repiten.
+  let cuerpoTxt = [...new Set(piezas.map((p) => p.texto))].join("\n");
+  const prueba = hipotesis && piezas.length ? "Es solo una prueba, no guardé nada.\n" : "";
   if (pregunta && !piezas.some((p) => p.confirma || p.pregunta)) cuerpoTxt += `${cuerpoTxt ? "\n" : ""}${pregunta}`;
   ctx.respuestaMixta = ctx.respuestaMixta || Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
-  // La IA solo agrega una frase de contexto; todas las cifras salen del texto del motor y validarSintesis descarta cualquier otra.
+  // La IA redacta con las cifras del motor (validarRedaccion exige las mismas, ni una más ni una menos); si no, plantilla.
   const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta || respuestaIA ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
-  if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
+  if (typeof contexto === "object") cuerpoTxt = contexto.completa;
+  else if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
+  cuerpoTxt = prueba + cuerpoTxt;
   textoMem(cuerpoTxt);
   const confirma = piezas.some((p) => p.confirma);
   if (recordar && !confirma) cuerpoTxt += "\n" + recordar;

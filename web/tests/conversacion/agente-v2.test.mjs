@@ -133,6 +133,15 @@ test("hipótesis «¿y si…?»: simula y no guarda nada aunque el modelo pida g
   assert.ok(esHipotesis("¿y si el flete subiera?"));
 });
 
+test("una oferta real no se pierde si la IA la marca como hipótesis por error", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "crear_caso", args: { producto: "papas", cantidadKg: { valor: 5000 } } }, oferta("Frutas Maule", 320)], { intencion: "analizar", hipotesis: true }) });
+  const r = await t.hablar("me ofrecieron 320 el kilo los de Frutas Maule, son 5000 kilos");
+  assert.doesNotMatch(r.texto, /solo una prueba/);
+  assert.ok(mutaciones(t.svc).length > 0, "guarda lo que la persona contó");
+  const p = validarPlan({ intencion: "hipotesis", hipotesis: true, pasos: [{ herramienta: "simular", args: { ofertaId: "id-1-xxxxxxxx", escenario: { precio: 1500 } } }] });
+  assert.equal(p.hipotesis, true, "sin pasos que guardan, sigue siendo hipótesis");
+});
+
 test("hipótesis detectada por el texto aunque el modelo diga «registrar»", async () => {
   const t = armar({ planes: () => plan([{ herramienta: "crear_caso", args: {} }]) });
   await t.hablar("¿qué pasaría si vendo la mitad?");
@@ -269,7 +278,7 @@ test("desactivar un recordatorio pide confirmación y revocar en el simulador qu
   const t = armar({ planes: (x) => (x.includes("avísame") ? plan([{ herramienta: "recordatorio", args: { fecha: "2026-12-20", activo: true } }]) : plan([{ herramienta: "crear_caso", args: { producto: "nueces" } }])) });
   await t.hablar("registro");
   const r1 = await t.hablar("avísame el 20 de diciembre");
-  assert.match(r1.texto, /te aviso el 2026-12-20/);
+  assert.match(r1.texto, /te aviso el 20 de diciembre/);
   const caso = () => [...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0];
   assert.equal(caso().recordatorio.activo, true);
   const apagar = await t.hablar("apaga los recordatorios");
@@ -699,6 +708,22 @@ test("la IA agrega una frase de contexto, pero una cifra ajena, una síntesis le
   const inicio = Date.now();
   assert.equal((await lenta.hablar("qué tratos tengo")).texto, sinIA);
   assert.ok(Date.now() - inicio < 6000);
+});
+
+test("la IA redacta la respuesta completa si conserva todas las cifras del motor; si omite o cambia una, queda la plantilla", async () => {
+  const pasos = () => plan([{ herramienta: "listar_casos", args: {} }]);
+  const crear = async (t) => t.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
+  const base = armar({ planes: pasos }); await crear(base);
+  const plantilla = (await base.hablar("qué tratos tengo")).texto;
+  const cifras = [...plantilla.matchAll(/\d[\d.,]*/g)].map(m => m[0]);
+  const redacta = armar({ planes: pasos, sintesis: () => ({ texto: "Mira, esto es lo que tienes: " + cifras.join(" y ") + " en tu lista.\nCualquier cosa me dices." }) });
+  await crear(redacta);
+  const r = (await redacta.hablar("qué tratos tengo")).texto;
+  assert.match(r, /^Mira, esto es lo que tienes/);
+  assert.ok(!r.includes(plantilla), "reemplaza la plantilla, no se suma a ella");
+  const omite = armar({ planes: pasos, sintesis: () => ({ texto: "Aquí tienes tu lista de tratos.\nMira el detalle cuando quieras." }) });
+  await crear(omite);
+  assert.equal((await omite.hablar("qué tratos tengo")).texto, plantilla, "si falta una cifra del motor no se usa");
 });
 
 test("una frase libre sobre la temporada llega a la carpeta por la IA y el plan acepta cifras en palabras", async () => {

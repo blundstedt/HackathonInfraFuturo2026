@@ -519,7 +519,8 @@ export async function POST(request: Request) {
       const texto = m.message_type === "text" ? String(m.text ?? "").trim() : "";
       if (corte.estado === "pausado" && corte.motivo !== "identidad_ambigua" && interpretarComandoCanal(texto)?.tipo === "revocar") {
         entradaV2 = { accion: "retirar" };
-      } else if ((corte.estado === "pausado" && corte.motivo === "sin_consentimiento") || (corte.estado === "v1" && corte.nuevo)) {
+      } else if ((corte.estado === "pausado" && corte.motivo === "sin_consentimiento") || (corte.estado === "v1" && (corte.nuevo || whatsappV2Operativo()))) {
+        // El bot antiguo está apagado: un número con historia en V1 también pide el permiso y pasa al agente con IA.
         if (corte.estado === "pausado" && corte.legacy && aceptarV2(texto)) entradaV2 = { accion: "reactivar_legado" };
         else entradaV2 = aceptarV2(texto) && whatsappV2Operativo() ? { accion: "activar" } : { aviso: avisoPermisoV2 };
       } else if (corte.estado !== "v1") {
