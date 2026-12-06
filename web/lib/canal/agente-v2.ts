@@ -421,7 +421,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       if (!r.ok) return texto(falla(r));
       if (!r.caso) return texto(MENSAJES_ERROR.unavailable);
       mem.focoCasoId = ctx.actual = r.caso.id;
-      return texto(`Abrí un trato nuevo${r.caso.producto ? ` de ${r.caso.producto}` : ""}.`);
+      return texto(`Abrí un trato nuevo${r.caso.producto ? ` de ${r.caso.producto}` : ""}${r.caso.cantidadKg ? ` por ${Math.round(r.caso.cantidadKg.valor).toLocaleString("es-CL")} kilos` : ""}.`);
     }
   }
 
@@ -470,7 +470,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
     }
     case "guardar_entrega": {
       const e = a.entrega as Dict;
-      return mutar(ctx, mem, id, { tipo: "guardar_entrega", entrega: { id: typeof e.id === "string" ? e.id : nuevoId(ctx), fecha: e.fecha as string, kg: e.kg as number | undefined, folio: e.folio as string | undefined, evidenciaIds: [] } }, () => "Anoté la entrega.");
+      return mutar(ctx, mem, id, { tipo: "guardar_entrega", entrega: { id: typeof e.id === "string" ? e.id : nuevoId(ctx), fecha: e.fecha as string, kg: e.kg as number | undefined, folio: e.folio as string | undefined, evidenciaIds: [] } }, () => `Anoté la entrega${typeof e.kg === "number" ? ` de ${Math.round(e.kg).toLocaleString("es-CL")} kilos` : ""} del ${e.fecha}.`);
     }
     case "guardar_liquidacion": return guardarLiquidacion(ctx, mem, c, a.liquidacion as Dict, []);
     case "aclarar_cargo": return mutar(ctx, mem, id, { tipo: "aclarar_cargo", liquidacionId: a.liquidacionId as string, lineaId: a.lineaId as string, respuesta: a.respuesta as "acordado" | "no_acordado" | "desconocido" }, () => (a.respuesta === "desconocido" ? "Está bien, lo dejo como pendiente de aclarar." : "Anotado."));
@@ -756,6 +756,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
 
   // 4) Confirmación pendiente: solo un sí claro confirma; «no sé» y «ya» no.
   let aviso = "";
+  let recordar = "";
   let continuar = /^(seguir|sigue|continua|continuar|retomar|retoma|sigamos|sigue con lo pendiente)$/.test(normalizar(texto));
   if (esInyeccion(texto)) return fin(MENSAJE_INYECCION);
   if (mem.pendientes.length) {
@@ -827,7 +828,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       else return fin(hecha.texto, hecha.confirma ? ["Sí", "No"] : undefined);
     } else if (clase === "duda" || clase === "ambiguo" || continuar) {
       return fin(`Sin apuro, no guardé nada. ${resumen} ¿Me confirmas con un sí o un no?`, ["Sí", "No"]);
-    } else aviso = `Sigue pendiente: ${resumen} `;
+    } else recordar = `Sigue pendiente tu respuesta: ${resumen} ¿Lo confirmo? Responde sí o no.`; // va al final, una vez
   }
 
   // 5) Contexto real del negocio, consultado en cada turno.
@@ -960,6 +961,15 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     }
     const hipotesis = plan.hipotesis || esHipotesis(texto);
     const pasos = plan.pasos.filter(p => !(hipotesis && muta(p.herramienta)));
+    // Un pedido nuevo para guardar algo reemplaza la confirmación que quedó sin responder (no se guardó nada):
+    // así no se apilan solicitudes detrás de un «¿Lo confirmo?» olvidado. Las consultas la conservan.
+    if (mem.pendientes.length && pasos.some(p => muta(p.herramienta)) && !continuar) {
+      mem.pendientes = [];
+      for (const k of ["borradorConfirmacion", "segundoPago", "fotoAdjunta", "liquidacionPendiente"]) delete mem.contexto[k];
+      lotes.length = 0;
+      recordar = "";
+      aviso += "Dejé sin guardar lo que estaba por confirmar y sigo con esto. ";
+    }
     // Da a la creación implícita su propia clave de idempotencia.
     if (pasos[0]?.herramienta === "guardar_oferta" && !candidatos.length && !mem.focoCasoId && !hipotesis) {
       const producto = dict(pasos[0].args.oferta).producto;
@@ -1048,5 +1058,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta || respuestaIA ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
   if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
   textoMem(cuerpoTxt);
-  return fin(aviso + cuerpoTxt, piezas.some((p) => p.confirma) ? ["Sí", "No"] : undefined);
+  const confirma = piezas.some((p) => p.confirma);
+  if (recordar && !confirma) cuerpoTxt += "\n" + recordar;
+  return fin(aviso + cuerpoTxt, confirma || recordar ? ["Sí", "No"] : undefined);
 }

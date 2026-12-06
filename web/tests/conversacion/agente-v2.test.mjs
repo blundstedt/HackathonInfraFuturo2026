@@ -374,7 +374,7 @@ test("resultado provisional: el audio incluye la advertencia y la pregunta", asy
   const t = armar({ planes: (x) => (x.includes("compara") ? { intencion: "analizar", pregunta: "¿Cuánto te rechazan más o menos?", pasos: [{ herramienta: "comparar", args: {} }] } : plan([{ herramienta: "crear_caso", args: { producto: "nueces", cantidadKg: { valor: 1000 } } }, oferta("Valle Sur", 1200)])) });
   await t.hablar("registro");
   const r = await t.hablar("compara");
-  assert.match(r.texto, /Es un cálculo provisional: me falta saber rechazo/);
+  assert.match(r.texto, /Es un cálculo provisional: me falta saber el rechazo/);
   assert.match(r.voz, /provisional/);
   assert.match(r.voz, /\$1\.200\.000/);
   assert.match(r.voz, /rechazan/);
@@ -802,4 +802,17 @@ test("un precio sin unidad toma la del trato o kilo, y una pregunta doble de la 
   const r = await t.hablar("el kilo");
   assert.match(r.texto, /¿A qué te refieres\? ¿Es el precio de Sur\?/);
   assert.doesNotMatch(r.texto, /comparar ofertas/);
+});
+
+test("un pedido nuevo para guardar reemplaza la confirmación olvidada en vez de apilarse", async () => {
+  const t = armar({ planes: (x) => x.includes("pago") ? plan([{ herramienta: "guardar_pago", args: { pago: { fecha: "2026-12-05", monto: 100000 } } }])
+    : x.includes("Maipo") ? plan([oferta("Maipo", 1450)]) : plan([{ herramienta: "crear_caso", args: { producto: "nueces" } }]) });
+  await t.hablar("registro");
+  assert.match((await t.hablar("pago de 100 mil")).texto, /¿Lo confirmo\?/);
+  const r = await t.hablar("la Maipo me ofrece 1450");
+  assert.match(r.texto, /Dejé sin guardar lo que estaba por confirmar/);
+  assert.match(r.texto, /Anoté la oferta de Maipo/);
+  assert.doesNotMatch(r.texto, /Conservé/);
+  assert.equal(t.memoria().pendientes.length, 0);
+  assert.equal([...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0].pagos.length, 0);
 });

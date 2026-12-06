@@ -141,7 +141,8 @@ export function leerOfertasMotor(datos: Dict): FilaMotor[] {
   });
 }
 
-const faltanteTxt = (f: string[]) => (f.length ? `me falta saber ${lista(f.slice(0, 3).map((x) => x.replace(/_/g, " ")))}` : "");
+const NOMBRE_FALTANTE: Record<string, string> = { liquidacion: "la liquidación", rechazo: "el rechazo", precio: "el precio", flete: "el flete", cantidad: "la cantidad", acuerdo: "el acuerdo", entrega: "la entrega", pago: "el pago" };
+const faltanteTxt = (f: string[]) => (f.length ? `me falta saber ${lista(f.slice(0, 3).map((x) => NOMBRE_FALTANTE[x] ?? x.replace(/_/g, " ")))}` : "");
 
 export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | undefined, hipotesis = false): string {
   const l: string[] = [];
@@ -196,7 +197,7 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
       if (u && esNumero(u.rechazo)) l.push(`Con ${porcentaje(u.rechazo)} de rechazo, ${nombreOferta(caso, String(u.ofertaId ?? ""))} y ${nombreOferta(caso, String(u.alternativaId ?? ""))} dejan el mismo monto neto.`);
     } else l.push("Todavía no tengo cifras para comparar.");
   }
-  if (m.estado === "provisional" || m.estado === "faltan_datos") {
+  if ((m.estado === "provisional" || m.estado === "faltan_datos") && tipo !== "saldo") { // el saldo ya trae su «Ojo»
     const motivo = faltanteTxt(m.faltantes) || (hipotesis ? "usa los supuestos de esta prueba" : "hay datos pendientes de confirmar");
     l.push(`Es un cálculo provisional: ${motivo}.`);
   }
