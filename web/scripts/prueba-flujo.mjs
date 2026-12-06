@@ -5,15 +5,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const BASE = process.env.BASE || "http://localhost:3000";
-const telefono = `prueba-${Date.now()}`;
+let cookie;
 const OFERTAS =
   "Tengo 9.000 kilos de cebolla. Don Pato me ofrece 5.400 la malla de 18 kilos y la retira en el campo. Valle Sur me paga 340 el kilo puesto en su bodega, pero el flete de 180 mil lo pago yo y solo me pagan los kilos que aceptan.";
 
 async function enviar(datos) {
   const form = new FormData();
-  form.set("telefono", telefono);
   for (const [k, v] of Object.entries(datos)) form.set(k, v);
-  const res = await fetch(`${BASE}/api/chat`, { method: "POST", body: form });
+  const res = await fetch(`${BASE}/api/chat`, { method: "POST", body: form, headers: cookie ? { cookie } : {} });
+  cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
   const { respuestas } = await res.json();
   assert.equal(res.status, 200, JSON.stringify(respuestas));
   return respuestas.map((r) => r.texto ?? r.pie ?? "").join("\n");
