@@ -18,9 +18,7 @@ export async function abrirEnsayo() {
     lineas: [{ concepto: "Trigo aceptado", monto: 480000 }, { concepto: "Pesaje", monto: -1000 },
       { concepto: "Secado", monto: -6000 }, { concepto: "Descarga", monto: -2500 }],
     totalPagado: 470500, confirmadaPorAgricultor: true };
-  const conciliacion = conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true });
   const { casoId: _casoAcuerdo, ...acuerdoPublico } = acuerdo;
-  const { casoId: _casoLiquidacion, ...liquidacionPublica } = liquidacion;
   let estado = "pendiente";
   const caso = "22222222-2222-4222-8222-222222222222";
   const app = next({ dev: false, hostname: "127.0.0.1" });
@@ -33,6 +31,8 @@ export async function abrirEnsayo() {
     const autorizado = esPanel ? req.headers.cookie === "ensayo=asesor"
       : req.headers.authorization === "Bearer " + token && estado !== "vencido" && estado !== "revocado";
     if (!autorizado) return res.writeHead(404).end();
+    const conciliacion = conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true });
+    const { casoId: _casoLiquidacion, ...liquidacionPublica } = liquidacion;
     const revisado = estado !== "pendiente";
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ acuerdo: acuerdoPublico, liquidacion: revisado ? liquidacionPublica : null,
@@ -43,6 +43,11 @@ export async function abrirEnsayo() {
   process.env.PORT = String(servidor.address().port);
   const origen = "http://127.0.0.1:" + process.env.PORT;
   return { url: origen + "/trato/ver#" + token, panel: origen + "/trato/ver?caso=" + caso,
+    ajustarPesaje(monto) {
+      acuerdo.oferta.comprador.nombre = "Cooperativa de Ñuble 🌾";
+      liquidacion.lineas = [liquidacion.lineas[0], { concepto: "Pesaje", monto: -monto }];
+      liquidacion.totalPagado = 480000 - monto;
+    },
     cambiar(valor) { estado = valor; },
     async cerrar() { servidor.closeAllConnections(); servidor.close(); await app.close(); } };
 }

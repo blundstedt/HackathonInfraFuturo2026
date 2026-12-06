@@ -69,5 +69,6 @@ export function tituloCobro(observacion: Observacion) {
 }
 
 export function cobrosParaReclamar(conciliacion?: Conciliacion | null) {
-  return conciliacion?.observaciones.filter(o => o.tipo === "cargo_no_acordado") ?? [];
+  return conciliacion?.observaciones.filter(o => o.tipo === "cargo_no_acordado" ||
+    (o.tipo === "diferencia_monto" && o.lineaFuente != null && (o.diferencia ?? 0) > 0)) ?? [];
 }

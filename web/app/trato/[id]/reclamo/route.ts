@@ -16,6 +16,7 @@ export async function GET(request: Request, { params }: RouteContext<"/trato/[id
   doc.setLanguage("es-CL");
   const normal = await doc.embedFont("Helvetica");
   const negrita = await doc.embedFont("Helvetica-Bold");
+  const caracteres = new Set(normal.getCharacterSet()); // Ambas variantes de Helvetica usan WinAnsi.
   const nuevaPagina = () => doc.addPage([595, 842]);
   let pagina = nuevaPagina();
   let y = 785;
@@ -26,7 +27,9 @@ export async function GET(request: Request, { params }: RouteContext<"/trato/[id
       pagina.drawText(linea, { x: 48, y, size, font });
       y -= size * 1.48;
     }
-    for (const palabra of texto.split(/\s+/)) {
+    const imprimible = Array.from(texto.normalize("NFC"), c =>
+      /\s/.test(c) ? " " : caracteres.has(c.codePointAt(0)!) ? c : "?").join("");
+    for (const palabra of imprimible.split(/\s+/)) {
       const siguiente = linea ? linea + " " + palabra : palabra;
       if (linea && font.widthOfTextAtSize(siguiente, size) > 495) { lineaNueva(); linea = palabra; }
       else linea = siguiente;

@@ -1,4 +1,5 @@
 export interface Fuente {
+  getCharacterSet(): number[];
   widthOfTextAtSize(texto: string, tamano: number): number;
 }
 interface Pagina {
