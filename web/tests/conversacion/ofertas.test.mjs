@@ -162,8 +162,8 @@ test("precio de referencia: solo si hay dato del producto, con su fecha", TIEMPO
   else assert.doesNotMatch(comp, /Precio de referencia/);
 
   const sin = await conConsentimiento();
-  await sin(PAPAS_SACO);
-  assert.doesNotMatch(await sin("25 kilos"), /Precio de referencia/);
+  await sin(NUECES_TRES);
+  assert.doesNotMatch(await sin("4"), /Precio de referencia/);
 });
 
 test("cuatro ofertas juntas o por turnos: pide elegir sin recortar ni cambiar la comparación anterior", TIEMPO, async () => {
