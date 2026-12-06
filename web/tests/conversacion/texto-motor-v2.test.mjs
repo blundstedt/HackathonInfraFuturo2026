@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { plantillaMotor } from "../../lib/canal/agente-v2-texto.ts";
+import { plantillaAgregados, plantillaMotor } from "../../lib/canal/agente-v2-texto.ts";
 import { motorComercial } from "../../lib/motor/comercial.ts";
 
 test("un escenario conserva el trato y expresa el punto de empate sin invertir el consejo", () => {
@@ -46,4 +46,12 @@ test("el saldo hablado prioriza deuda informada y distingue el pago pendiente de
   assert.match(salida.split("\n")[0], /700\.000 según lo que me contaste/);
   assert.match(salida, /acreditar el pago/);
   assert.match(salida, /Saldo con respaldo: \$900\.000/);
+});
+
+test("el impacto distingue la alternativa estimada de la recuperación acreditada", () => {
+  const texto = plantillaAgregados({ recuperado: 10000, comparaciones: [{
+    compradorAceptado: "Valle", compradorAlternativo: "Bodega", diferenciaEstimada: -5000,
+  }] }, 1);
+  assert.match(texto, /Recuperado con respaldo: .*10[.]000/);
+  assert.match(texto, /Valle dejaría .*5[.]000 menos.*Bodega/);
 });

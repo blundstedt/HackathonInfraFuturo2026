@@ -142,7 +142,7 @@ function contenidoSalida(valor: Json) {
   return valor && typeof valor === "object" && !Array.isArray(valor) ? valor : {};
 }
 
-async function despacharV2(actor: Actor, desde: string, origen: string) {
+async function despacharV2(actor: Actor, desde: string, origen: string, eventoId?: string) {
   await despacharSalidasVonage(actor, async (telefono, valor, referencia, iniciar, intentos) => {
     const r = contenidoSalida(valor);
     const base = { channel: "whatsapp", from: desde, to: telefono.replace(/^\+/, ""), client_ref: referencia };
@@ -186,7 +186,7 @@ async function despacharV2(actor: Actor, desde: string, origen: string) {
     if (typeof r.voz === "string" && r.voz && await consultarElegibilidadWhatsApp(telefono).then(c => c.estado === "v2")) {
       await enviarVoz(telefono.replace(/^\+/, ""), desde, r.voz, origen);
     }
-  });
+  }, canalVonageV2, 5, eventoId);
 }
 
 async function enviarSalidaProveedor(cuerpo: object) {
@@ -232,10 +232,13 @@ async function atenderV2(m: EventoVonage, actor: Actor, turnoId: string, origen:
 
 // Cada invocación procesa como máximo un turno. El proveedor reentrega cada
 // webhook pendiente y despierta otro trabajador si la instancia desaparece.
-async function despertarCola(actor: Actor, desde: string, origen: string) {
+async function despertarCola(actor: Actor, desde: string, origen: string, eventoId?: string) {
   const entrada = await canalVonageV2.primeraEntrada(actor.sujeto);
-  if (entrada) await atenderV2(entrada, actor, "vonage:" + entrada.message_uuid, origen);
-  if (whatsappV2Operativo()) await despacharV2(actor, desde, origen);
+  if (entrada) {
+    eventoId = "vonage:" + entrada.message_uuid;
+    await atenderV2(entrada, actor, eventoId, origen);
+  }
+  if (whatsappV2Operativo()) await despacharV2(actor, desde, origen, eventoId);
 }
 
 // Guarda el turno solo si la persona tiene consentimiento activo. `salidas` ya incluye lo que se le va a decir.
@@ -472,6 +475,11 @@ export async function POST(request: Request) {
   }
   if (/^join\s/i.test(String(m?.text ?? ""))) return new Response("ok"); // el "join" del sandbox no es para el bot
   if (!m || m.channel !== "whatsapp" || typeof m.from !== "string" || !m.from || !m.message_type) return new Response("ok"); // otros eventos
+  // Una notificación de salida o del propio remitente no inicia conversación.
+  const remitente = m.from.replace(/^\+/, "");
+  const bot = process.env.VONAGE_WHATSAPP_FROM?.trim().replace(/^\+/, "");
+  if (m.direction === "outbound" || (typeof m.client_ref === "string" && m.client_ref) ||
+      remitente === bot || (typeof m.to === "string" && remitente === m.to.replace(/^\+/, ""))) return new Response("ok");
   // Vonage reintenta si no recibe 200 a tiempo: el mismo message_uuid se procesa una sola vez.
   if (!m.message_uuid) return new Response("ok");
   const turnoId = `vonage:${m.message_uuid}`;
@@ -499,12 +507,12 @@ export async function POST(request: Request) {
           const r = await atenderV2(evento, corte.actor, turnoId, origen);
           if (r?.revocacionConfirmada) return new Response("ok");
           if (r?.estado === "procesado" || r?.estado === "duplicado") {
-            await despacharV2(corte.actor, m.to.replace(/^\+/, ""), origen);
+            await despacharV2(corte.actor, m.to.replace(/^\+/, ""), origen, turnoId);
             if (!await canalVonageV2.salidaAnteriorPendiente(corte.actor, turnoId)) return new Response("ok");
           }
           return new Response("pendiente", { status: 503, headers: { "Retry-After": "5" } });
         }
-        after(() => despertarCola(corte.actor, m.to.replace(/^\+/, ""), origen)
+        after(() => despertarCola(corte.actor, m.to.replace(/^\+/, ""), origen, turnoId)
           .catch(() => logCanal("turno_pendiente", { datos: { correlacion: seudonimo(turnoId) } })));
         return new Response("pendiente", { status: 503, headers: { "Retry-After": "5" } });
       }

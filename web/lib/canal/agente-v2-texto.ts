@@ -101,6 +101,14 @@ export function plantillaAgregados(datos: Dict, casos: number): string {
     if (esNumero(datos.diferenciasInciertas) && datos.diferenciasInciertas > 0) l.push(`Diferencias todavía inciertas: ${datos.diferenciasInciertas}.`);
   }
   campo("recuperado", "Recuperado con respaldo");
+  const ejemplo = Array.isArray(datos.comparaciones) ? datos.comparaciones[0] : undefined;
+  if (ejemplo && typeof ejemplo === "object" && !Array.isArray(ejemplo) && esNumero(ejemplo.diferenciaEstimada)
+      && typeof ejemplo.compradorAceptado === "string" && typeof ejemplo.compradorAlternativo === "string") {
+    const diferencia = ejemplo.diferenciaEstimada;
+    l.push(diferencia === 0 ? "El acuerdo con " + ejemplo.compradorAceptado + " y la alternativa de " + ejemplo.compradorAlternativo + " tendrían el mismo neto."
+      : "Con los mismos kilos, el acuerdo con " + ejemplo.compradorAceptado + " dejaría " + clp(Math.abs(diferencia)) +
+        (diferencia > 0 ? " más" : " menos") + " que la oferta registrada de " + ejemplo.compradorAlternativo + ".");
+  }
   if (esNumero(datos.diferenciasPendientes) && datos.diferenciasPendientes > 0) l.push(`Diferencias por aclarar: ${datos.diferenciasPendientes}.`);
   if (esNumero(datos.pagosInformados) && esNumero(datos.pagosDocumentados) && datos.pagosInformados > datos.pagosDocumentados) l.push("Falta acreditar parte de los pagos que me contaste.");
   const inciertos = datos.casosConSaldoIncierto;

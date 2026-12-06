@@ -131,12 +131,28 @@ export function crearPuertoCanal(llamar: typeof rpc = rpc) {
       return llamar<{ sujeto: string }[]>("canal_v2_pendientes_salida", {});
     },
 
-    reservarSalida(actor: Actor) {
+    reservarSalida(actor: Actor, eventoId?: string) {
       if (actor.canal !== "whatsapp") throw new Error("Solo WhatsApp tiene salida externa");
       const args = { p_sujeto: actor.sujeto };
-      return rpcCola<SalidaReservada | null>("canal_v2_reservar_salida_durable", args).then(
+      const reservarAnterior = () => rpcCola<SalidaReservada | null>("canal_v2_reservar_salida_durable", args).then(
         salida => salida === undefined ? llamar<SalidaReservada | null>("canal_v2_reservar_salida", args) : salida,
       );
+      if (!eventoId) return reservarAnterior();
+      const evento = huella(eventoId);
+      return rpcCola<SalidaReservada | null>("canal_v2_reservar_salida_evento", { ...args, p_evento: evento }).then(async salida => {
+        if (salida !== undefined) return salida;
+        // Durante un despliegue sobre 0021/0022 sólo se permite el UUID de
+        // salida perteneciente al webhook. Nunca enviar una fila de otro turno.
+        const filas = await supabase<{ id: string }[]>("/rest/v1/canal_v2_outbox?" + new URLSearchParams({
+          select: "id", ambito: "eq.real", sujeto: "eq." + actor.sujeto, evento: "eq." + evento, estado: "in.(pendiente,enviando)",
+        }));
+        if (!filas.length) return null;
+        const reservada = await reservarAnterior();
+        if (!reservada || filas.some(fila => fila.id === reservada.id)) return reservada;
+        // Ningún POST salió. Liberar el lease obtenido por el RPC antiguo.
+        await puerto.resultadoSalida(actor, reservada, "reintentar");
+        return null;
+      });
     },
 
     iniciarEnvio(actor: Actor, salida: Pick<SalidaReservada, "id" | "lease">) {

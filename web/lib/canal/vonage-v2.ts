@@ -40,10 +40,10 @@ type Enviar = (telefono: string, salida: Json, referencia: string, iniciar: () =
 type Voz = (telefono: string, salida: Json) => Promise<void>;
 
 export async function despacharSalidasVonage(
-  actor: Actor, enviar: Enviar, voz: Voz, canal = canalVonageV2, cupo = 5,
+  actor: Actor, enviar: Enviar, voz: Voz, canal = canalVonageV2, cupo = 5, eventoId?: string,
 ) {
   for (let i = 0; i < cupo; i++) {
-    const salida = await canal.reservarSalida(actor);
+    const salida = await canal.reservarSalida(actor, eventoId);
     if (!salida) return;
     const iniciar = () => salida.durable ? canal.iniciarEnvio(actor, salida) : Promise.resolve(true);
     const r = await enviar(salida.telefono, salida.contenido, salida.id, iniciar, salida.intentos ?? 0).catch(() => ({ estado: "revisar" } as const));

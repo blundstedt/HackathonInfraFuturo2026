@@ -453,7 +453,11 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
         return Response.json("ok");
       case "/rest/v1/canal_v2_outbox":
         assert.equal(datos.sujeto, "eq." + sujeto);
-        return Response.json(ultimaSalida ? [{ estado: "pendiente" }] : []);
+        return Response.json(ultimaSalida ? [{ id: "outbox-1", estado: "pendiente" }] : []);
+      case "/rest/v1/rpc/canal_v2_reservar_salida_evento":
+        assert.equal(datos.p_evento, createHash("sha256").update("vonage:" + (sinCola ? "v2-sin-migracion" : "v2-audio-firmado")).digest("hex"));
+        if (sinCola) return Response.json({ code: "PGRST202" }, { status: 404 });
+        return Response.json(ultimaSalida ? { id: "outbox-1", lease: reserva, contenido: ultimaSalida, telefono: A, durable: true } : null);
       case "/rest/v1/rpc/canal_v2_reservar_salida_durable":
         if (sinCola) return Response.json({ code: "PGRST202" }, { status: 404 });
         if (!ultimaSalida) return Response.json(null);
@@ -543,4 +547,23 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
   assert.match(dicho(await decir(transicion), A), /solo por escrito/);
   await decir(transicion);
   assert.equal(descargas.length, inicial + 2);
+});
+
+test("los callbacks de envío y los ecos del remitente no generan otro turno", async t => {
+  const previo = process.env.VONAGE_WHATSAPP_FROM;
+  process.env.VONAGE_WHATSAPP_FROM = "+14157386102";
+  t.after(() => {
+    if (previo === undefined) delete process.env.VONAGE_WHATSAPP_FROM;
+    else process.env.VONAGE_WHATSAPP_FROM = previo;
+  });
+  const n = enviados.length;
+  const base = texto("56900000912", "retorno-del-canal", "mensaje del ensayo");
+  for (const extra of [
+    { status: "submitted" }, { direction: "outbound" }, { client_ref: crypto.randomUUID() },
+    { from: "14157386102", to: "56900000912" }, { from: base.to, to: base.to },
+  ]) {
+    await decir({ ...base, ...extra });
+  }
+  assert.equal(enviados.length, n);
+  assert.equal(db.tabla("bot_mensajes").some(f => f.id === "vonage:retorno-del-canal"), false);
 });
