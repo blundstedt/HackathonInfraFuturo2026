@@ -1,0 +1,37 @@
+{
+  "cierreBoletin": "2026-12-04",
+  "referencias": [
+    {
+      "producto": "cebolla",
+      "mercado": "Terminal Hortofrutícola Agro Chillán",
+      "fecha": "2026-12-04",
+      "unidad": "CLP con IVA por malla de 18 kg, primera calidad",
+      "precioPromedio": 18000,
+      "fuenteUrl": "https://www.odepa.gob.cl/wp-content/uploads/2026/12/Boletin_Semanal_Precios_Mayoristas_20261204.xlsx"
+    },
+    {
+      "producto": "lechuga",
+      "mercado": "Terminal Hortofrutícola Agro Chillán",
+      "fecha": "2026-12-03",
+      "unidad": "CLP con IVA por caja de 10 unidades, primera calidad, variedad Conconina",
+      "precioPromedio": 8000,
+      "fuenteUrl": "https://www.odepa.gob.cl/wp-content/uploads/2026/12/Boletin_Semanal_Precios_Mayoristas_20261204.xlsx"
+    },
+    {
+      "producto": "papa",
+      "mercado": "Terminal Hortofrutícola Agro Chillán",
+      "fecha": "2026-12-04",
+      "unidad": "CLP con IVA por saco de 25 kg, primera calidad, variedad Asterix",
+      "precioPromedio": 15000,
+      "fuenteUrl": "https://www.odepa.gob.cl/wp-content/uploads/2026/12/Boletin_Semanal_Precios_Mayoristas_20261204.xlsx"
+    },
+    {
+      "producto": "tomate",
+      "mercado": "Terminal Hortofrutícola Agro Chillán",
+      "fecha": "2026-12-04",
+      "unidad": "CLP con IVA por bandeja de 18 kg, primera calidad, variedad Larga vida",
+      "precioPromedio": 19000,
+      "fuenteUrl": "https://www.odepa.gob.cl/wp-content/uploads/2026/12/Boletin_Semanal_Precios_Mayoristas_20261204.xlsx"
+    }
+  ]
+}

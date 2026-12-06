@@ -2,7 +2,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$Pptx,
   [string]$Pdf,
-  [int]$ExpectedSlides = 6
+  [int]$ExpectedSlides = 7
 )
 
 $ErrorActionPreference = 'Stop'
