@@ -5,7 +5,8 @@ Consulta del 5 de diciembre de 2026.
 ## Hack Infra Futuro 2026
 
 - La página oficial confirma la fecha del 5 y 6 de diciembre de 2026 en la Universidad del Desarrollo, Las Condes, y una hackathon de 24 horas. [Hack Infra Futuro](https://hackinfrafuturo.cl/).
-- El repositorio ubica Acordao AI en el Track 04, «Industrias Olvidadas», y remite a la [bienvenida del evento](https://hackinfrafuturo.cl/welcome#26). La consulta pública no permitió leer esa página ni verificar bases con duración de pitch o rúbrica. El plan del equipo reserva **2 minutos** al pitch. La propuesta marca como estimación interna la ponderación **35% impacto, 25% creatividad, 25% funcionalidad y 15% complejidad técnica**. [Propuesta del equipo, sección 9](../docs/PROPUESTA.md), [Plan de trabajo](../PLAN_DE_TRABAJO.md).
+- La presentación oficial de apertura confirma el track «Industrias Olvidadas» y la rúbrica de **impacto 35%, creatividad 25%, funcionalidad 25% y complejidad técnica 15%**. En la primera fase, uno o dos jueces pasan por cada mesa para ver la demo en vivo y comparar equipos. En la final, el equipo presenta ante el público y el panel completo. También se exige evidencia pública de lo construido en una red social. [Rúbrica oficial, lámina 16](https://hackinfrafuturo.cl/welcome#16) · [Evaluación, lámina 17](https://hackinfrafuturo.cl/welcome#17) · [Entrega, lámina 18](https://hackinfrafuturo.cl/welcome#18) · [Track, lámina 26](https://hackinfrafuturo.cl/welcome#26).
+- La duración individual sigue pendiente de confirmación. El plan interno propone dos minutos de pitch y el borrador de demo reserva tres. Esta presentación dedica tres minutos al conjunto, con un corte alternativo de dos. [Plan del equipo](../PLAN_DE_TRABAJO.md) · [Borrador de demo](../DEMO.md).
 
 ## Seis cifras verificadas
 
