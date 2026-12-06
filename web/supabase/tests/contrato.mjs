@@ -9,8 +9,6 @@ const [{ caso_id: uuidPendiente, ...pendiente }, { caso_id: uuidConfirmado, ...c
 assert.equal(uuidPendiente, uuidConfirmado);
 const json = valor => "'" + JSON.stringify(valor).replaceAll("'", "''") + "'::jsonb";
 const telefonoCanal = "+12025550138";
-const telefonoAuth = telefonoCanal.slice(1);
-const telefonoAjeno = "12025550139";
 const clave = telefonoCanal + "-ejemplo";
 const trato = { ...pendiente.acuerdo, casoId: clave };
 const estado = { consentimiento: true, acuerdo: trato, historial: [] };
@@ -19,7 +17,7 @@ assert.deepEqual(conciliacion, conciliarLiquidacion(trato, { ...liquidacion, cas
 console.log(`begin;
 do $prueba$
 declare
-  titular uuid := gen_random_uuid();
+  titular uuid;
   ajeno uuid := gen_random_uuid();
   caso uuid;
   emitido jsonb;
@@ -27,9 +25,11 @@ declare
 begin
   insert into bot_conversaciones(telefono,estado) values ('${telefonoCanal}',${json(estado)});
   caso := expediente_resolver('${telefonoCanal}', '${clave}');
-  insert into auth.users(id, role, phone, phone_confirmed_at) values
-    (titular, 'authenticated', '${telefonoAuth}', now()),
-    (ajeno, 'authenticated', '${telefonoAjeno}', now());
+  if not panel_wa_emitir('${telefonoCanal}', repeat('7e',32))
+     or not panel_wa_canjear(repeat('7e',32), repeat('7f',32)) then
+    raise exception 'No se pudo abrir la sesión de WhatsApp del titular';
+  end if;
+  titular := panel_wa_resolver(repeat('7f',32));
   if caso is null or (panel_personal_consultar(titular,'expediente',caso,100,0,null,null) - 'caso_id') is distinct from ${json(pendiente)}
      or expediente_leer(caso) is distinct from ${json(pendiente)} then
     raise exception 'El acuerdo proyectado difiere del ejemplo pendiente';

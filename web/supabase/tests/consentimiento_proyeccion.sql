@@ -1,7 +1,6 @@
--- Ejecutar con rol administrador en una base de pruebas que aplique 0011.
+-- Ejecutar con rol administrador en una base de pruebas que aplique 0014.
 begin;
 
-insert into auth.users(id,role,phone,phone_confirmed_at) values('c0210000-0000-4000-8000-000000000001','authenticated','12025550171',now());
 -- Simula un estado guardado antes de que 0005 proyectara agricultores.
 alter table bot_conversaciones disable trigger bot_estado_panel;
 insert into bot_conversaciones(telefono,estado) values('+12025550173',
@@ -13,7 +12,7 @@ do $$
 declare
   tel constant text := '+12025550171';
   otro_tel constant text := '+12025550172';
-  usuario constant uuid := 'c0210000-0000-4000-8000-000000000001';
+  usuario uuid;
   clave constant text := 'proyeccion-clave-original';
   huella constant text := repeat('a1',32);
   huella_reconsentida constant text := repeat('a2',32);
@@ -65,6 +64,10 @@ begin
   if comprobante_emitir(tel,clave,huella) is null or comprobante_emitir(otro_tel,clave,huella_otro) is null then
     raise exception 'Faltan comprobantes iniciales independientes';
   end if;
+  if not panel_wa_emitir(tel, repeat('b1',32)) or not panel_wa_canjear(repeat('b1',32), repeat('b2',32)) then
+    raise exception 'Falta sesión inicial de WhatsApp';
+  end if;
+  usuario := panel_wa_resolver(repeat('b2',32));
   update agricultores set recordatorios_autorizados_at = now() where id = persona;
 
   update agricultores set consentimiento_at = null where id = persona;
@@ -100,7 +103,13 @@ begin
   update agricultores set consentimiento_at = fecha_previa where id = persona;
   if comprobante_leer(huella) is not null then raise exception 'Se reactivó un comprobante revocado'; end if;
   update agricultores set consentimiento_at = fecha_nueva where id = persona;
-  if comprobante_emitir(tel,clave,huella_reconsentida) is null then raise exception 'Falta la nueva credencial'; end if;
+  if comprobante_emitir(tel,clave,huella_reconsentida) is null
+    or panel_wa_resolver(repeat('b2',32)) is not null
+    or not panel_wa_emitir(tel, repeat('b3',32))
+    or not panel_wa_canjear(repeat('b3',32), repeat('b4',32)) then
+    raise exception 'El consentimiento nuevo requiere nuevas credenciales';
+  end if;
+  usuario := panel_wa_resolver(repeat('b4',32));
 
   update bot_conversaciones
     set estado = negociado || jsonb_build_object('estado','confirmando_borrado') where telefono = tel;

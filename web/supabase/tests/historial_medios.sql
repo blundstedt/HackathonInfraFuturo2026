@@ -3,8 +3,8 @@ do $prueba$
 declare
   titular uuid;
   ajeno uuid;
-  usuario uuid := gen_random_uuid();
-  otro_usuario uuid := gen_random_uuid();
+  usuario uuid;
+  otro_usuario uuid;
   mensaje uuid;
   heredado uuid;
   caso_ajeno uuid;
@@ -13,9 +13,14 @@ declare
 begin
   insert into public.agricultores(telefono, consentimiento_at) values ('56974030123', now()) returning id into titular;
   insert into public.agricultores(telefono, consentimiento_at) values ('56974030124', now()) returning id into ajeno;
-  insert into auth.users(id, phone, phone_confirmed_at, role) values
-    (usuario, '56974030123', now(), 'authenticated'),
-    (otro_usuario, '56974030124', now(), 'authenticated');
+  if not public.panel_wa_emitir('56974030123', repeat('41',32))
+    or not public.panel_wa_emitir('56974030124', repeat('42',32))
+    or not public.panel_wa_canjear(repeat('41',32), repeat('43',32))
+    or not public.panel_wa_canjear(repeat('42',32), repeat('44',32)) then
+    raise exception 'No se pudieron abrir las dos sesiones de WhatsApp';
+  end if;
+  usuario := public.panel_wa_resolver(repeat('43',32));
+  otro_usuario := public.panel_wa_resolver(repeat('44',32));
   ruta := 'historial/' || titular || '/' || repeat('a', 64) || '.ogg';
   insert into public.mensajes(agricultor_id,direccion,tipo,media_path,contenido,detalle)
   values (titular,'entrante','audio',ruta,'Transcripción ficticia','{"url":"https://proveedor.invalid/privado"}')
