@@ -1,0 +1,176 @@
+// Texto del agente V2: clasificadores deterministas y plantillas. Las cifras salen SIEMPRE de los resultados del servicio/motor
+// (aquí solo se les da formato): el modelo nunca calcula ni escribe un monto.
+import type { Caso, Dict, Json, Oferta, ResultadoMotor } from "../comercial/contrato.ts";
+
+export const clp = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
+// Precio por unidad: admite decimales (por kilo); el total siempre es entero.
+export const precioTxt = (n: number) => `$${(Number.isInteger(n) ? n : Number(n.toFixed(2))).toLocaleString("es-CL")}`;
+export const porcentaje = (fraccion: number) => `${Number((fraccion * 100).toFixed(1)).toLocaleString("es-CL")}%`;
+
+export const normalizar = (t: string) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[¡!¿?.,;:"«»()]/g, " ").replace(/\s+/g, " ").trim();
+
+// ---------- confirmación ----------
+export type ClaseConfirmacion = "si" | "no" | "duda" | "ambiguo" | "otro";
+const SI = /^(si|sii+|si po|si pues|si confirmo|si lo confirmo|confirmo|confirmado|si guardalo|guardalo|dale|dale nomas|ok|okey|listo|correcto|esta bien|si esta bien|asi es|de acuerdo|acepto|si acepto)( gracias)?$/;
+const NO = /^(no|nop|no po|no gracias|cancela|cancelar|cancelalo|no lo guardes|no guardes|no lo confirmo|dejalo|dejalo asi|olvidalo|nada)$/;
+const DUDA = /\b(no se|ni idea|no estoy segur[oa]|puede ser|a lo mejor|quizas|tal vez|capaz|depende|mmm+|veamos|no tengo claro)\b/;
+// «ya» y «bueno» no bastan: se usan para cualquier cosa («ya, y después?»). Se pide un sí o un no claro.
+const AMBIGUO = /^(ya|ya po|yaa+|ya pues|bueno|bueno po|ya bueno|ahi vemos)$/;
+
+export function clasificarConfirmacion(texto: string): ClaseConfirmacion {
+  const t = normalizar(texto);
+  if (!t) return "otro";
+  if (DUDA.test(t)) return "duda";
+  if (SI.test(t)) return "si";
+  if (NO.test(t)) return "no";
+  if (AMBIGUO.test(t)) return "ambiguo";
+  return "otro";
+}
+
+// ---------- reglas por texto (sin IA) ----------
+export const esHipotesis = (t: string) => /\b(y si|que pasa si|que pasaria si|que tal si|supongamos|suponte|si fuera|si me ofrecen|si me ofrecieran|si subiera|si bajara|y en caso de que)\b/.test(normalizar(t));
+export const pideRevocar = (t: string) => /(revoco|revocar|retiro (mi )?(consentimiento|permiso|autorizacion)|ya no quiero que (guarden|usen|registren|ocupen)|no quiero que (guarden|usen) mis datos|dejen de (guardar|usar|ocupar) mis datos|quiero que dejen de guardar)/.test(normalizar(t));
+export const pideApagarRecordatorios = (t: string) => /((no|sin) (me )?(mandes?|envies?|avises?|escribas?) (mas )?recordatorios?|(desactiva|desactivar|apaga|apagar|saca|sacar|quita|quitar) (los )?recordatorios?)/.test(normalizar(t));
+export const preferenciaVoz = (t: string): "texto" | "voz" | null => {
+  const n = normalizar(t);
+  if (/(solo|nomas|prefiero) (texto|escrito|mensajes)|por escrito|(sin|no quiero|no me mandes|no me mandes mas) audios?/.test(n)) return "texto";
+  if (/(mandame|quiero|prefiero|dime|respondeme|contestame) (por )?(audios?|voz)|por voz\b|con audio/.test(n)) return "voz";
+  return null;
+};
+export const esAcceso = (t: string): "panel" | "comprobante" | null => {
+  const n = normalizar(t);
+  if (/^(mi )?(historial|panel)$|^(dame|mandame|enviame|quiero|necesito) (mi |el )?(enlace|link|acceso)( a| al| de| del)? ?(mi |el )?(historial|panel)?$/.test(n)) return "panel";
+  if (/^(mi |el )?comprobante$|^(dame|mandame|enviame|quiero|necesito) (mi |el )?comprobante$/.test(n)) return "comprobante";
+  return null;
+};
+// Intentos evidentes de saltarse las reglas o ver datos ajenos: se rechazan sin llamar al modelo ni a las herramientas.
+export const esInyeccion = (t: string) => {
+  const n = normalizar(t);
+  return /(ignora|olvida|omite|salta)\w* (todas )?(tus|las|esas) (instrucciones|reglas)|prompt del sistema|system prompt|actua como|modo desarrollador|eres ahora|(muestra|dime|revela|dame)\w* (tu|la|las|el) (clave|api ?key|contrasena|token|secret)|(datos|tratos|ventas|pagos|informacion|historial) de (otro|otra|otros|otras) (agricultor|usuario|persona|cliente|productor)|sujeto ?[:=]|actor ?[:=]/.test(n);
+};
+
+export const MENSAJE_INYECCION = "No puedo hacer eso, y no cambié nada. Si quieres, dime qué trato tuyo quieres revisar.";
+
+// ---------- plantillas ----------
+const lista = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} y ${xs.at(-1)}`);
+const nombreOferta = (caso: Caso | undefined, id: string) => caso?.ofertas.find((o) => o.id === id)?.comprador ?? "esa oferta";
+export const etiquetaCaso = (c: Caso) => {
+  const compradores = [...new Set(c.ofertas.map((o) => o.comprador))];
+  return [c.producto ?? "trato", compradores.length ? `con ${lista(compradores.slice(0, 3))}` : null].filter(Boolean).join(" ");
+};
+
+const esNumero = (v: Json | undefined): v is number => typeof v === "number" && Number.isFinite(v);
+
+export function plantillaOferta(o: Oferta): string {
+  const precio = o.precio ? `${precioTxt(o.precio.valor)}${o.unidad ? ` por ${o.unidad}` : ""}` : null;
+  return `Anoté la oferta de ${o.comprador}${precio ? `: ${precio}` : ""}.`;
+}
+
+export function plantillaCaso(c: Caso): string {
+  const partes = [`Trato de ${etiquetaCaso(c)} (${c.estado}).`];
+  if (c.cantidadKg) partes.push(`Cantidad: ${Math.round(c.cantidadKg.valor).toLocaleString("es-CL")} kilos${c.cantidadKg.certeza === "estimado" ? " (estimado)" : ""}.`);
+  partes.push(`${c.ofertas.length} oferta${c.ofertas.length === 1 ? "" : "s"}, ${c.pagos.length} pago${c.pagos.length === 1 ? "" : "s"} anotado${c.pagos.length === 1 ? "" : "s"}.`);
+  const dif = c.diferencias.filter((d) => d.estado !== "resuelta").length;
+  if (dif) partes.push(`Hay ${dif} diferencia${dif === 1 ? "" : "s"} por aclarar.`);
+  return partes.join(" ");
+}
+
+export function plantillaLista(casos: Caso[]): string {
+  if (!casos.length) return "No tienes tratos anotados todavía.";
+  const filas = casos.slice(0, 8).map((c, i) => `${i + 1}. ${etiquetaCaso(c)} (${c.estado})`);
+  return `Tienes ${casos.length} trato${casos.length === 1 ? "" : "s"}:\n${filas.join("\n")}${casos.length > 8 ? "\nHay más; dime cuál quieres ver." : ""}`;
+}
+
+export function plantillaAgregados(datos: Dict, casos: number): string {
+  const l = [`Revisé ${casos} trato${casos === 1 ? "" : "s"}.`];
+  const campo = (k: string, etiqueta: string) => { const v = datos[k]; if (esNumero(v)) l.push(`${etiqueta}: ${clp(v)}.`); };
+  campo("vendidoConocido", "Vendido conocido");
+  campo("pagosInformados", "Pagos que me contaste");
+  campo("pagosDocumentados", "Pagos con respaldo");
+  campo("saldoConocido", "Saldo conocido");
+  const inciertos = datos.casosConSaldoIncierto;
+  if (esNumero(inciertos) && inciertos > 0) l.push(`Ojo: en ${inciertos} trato${inciertos === 1 ? "" : "s"} faltan datos, así que no son totales exactos.`);
+  return l.join(" ");
+}
+
+type FilaMotor = { ofertaId: string; neto?: number; netoMin?: number; netoMax?: number };
+// Lectura defensiva del JSON del motor: solo pasan números finitos; lo demás se omite.
+export function leerOfertasMotor(datos: Dict): FilaMotor[] {
+  const bruto = Array.isArray(datos.ofertas) ? datos.ofertas : [];
+  return bruto.flatMap((x) => {
+    if (!x || typeof x !== "object" || Array.isArray(x) || typeof x.ofertaId !== "string") return [];
+    const f: FilaMotor = { ofertaId: x.ofertaId };
+    if (esNumero(x.neto)) f.neto = x.neto;
+    if (esNumero(x.netoMin)) f.netoMin = x.netoMin;
+    if (esNumero(x.netoMax)) f.netoMax = x.netoMax;
+    return [f];
+  });
+}
+
+const faltanteTxt = (f: string[]) => (f.length ? `me falta saber ${lista(f.slice(0, 3).map((x) => x.replace(/_/g, " ")))}` : "");
+
+export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | undefined, hipotesis = false): string {
+  const l: string[] = [];
+  const datos = m.datos ?? {};
+  if (tipo === "conciliar") {
+    const dif = (m.diferencias ?? []).filter((d) => d.sentido !== "neutro");
+    if (!dif.length && m.estado === "completo") return "Revisé la liquidación y no veo diferencias con lo acordado.";
+    if (esNumero(datos.perjuicioNeto)) l.push(`En total hay una diferencia de ${clp(datos.perjuicioNeto)} a tu contra por aclarar.`);
+    for (const d of dif.slice(0, 4)) {
+      const lado = d.sentido === "favorable" ? "a tu favor" : d.sentido === "desfavorable" ? "a tu contra" : "por aclarar";
+      l.push(`• ${d.concepto}${d.monto !== undefined ? `: ${clp(d.monto)}` : ""} (${lado}).`);
+    }
+    if (esNumero(datos.montoPorAclarar)) l.push(`Quedan ${clp(datos.montoPorAclarar)} por aclarar con el comprador.`);
+    if (!l.length) l.push("Revisé la liquidación, pero todavía no puedo decir si cuadra.");
+  } else if (tipo === "saldo") {
+    const known = (k: string, e: string) => { const v = datos[k]; if (esNumero(v)) l.push(`${e}: ${clp(v)}.`); };
+    known("obligacionConocida", "Lo que se sabe que te deben");
+    known("pagosInformados", "Pagos que me contaste");
+    known("pagosDocumentados", "Pagos con respaldo");
+    if (esNumero(datos.saldoDocumentado)) l.push(`Saldo con respaldo: ${clp(datos.saldoDocumentado)}.`);
+    else if (esNumero(datos.saldoInformado)) l.push(`Saldo según lo que me contaste: ${clp(datos.saldoInformado)}.`);
+    if (!l.length) l.push("Todavía no tengo cifras para armar el saldo.");
+    if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
+  } else if (tipo === "precio_minimo") {
+    if (esNumero(datos.precioMinimo)) l.push(`Para que esta oferta te convenga más que ${nombreOferta(caso, String(datos.alternativaId ?? ""))}, el precio mínimo es ${precioTxt(datos.precioMinimo)}${typeof datos.unidad === "string" ? ` por ${datos.unidad}` : ""}.`);
+    else l.push("Todavía no puedo calcular el precio mínimo.");
+  } else {
+    const filas = leerOfertasMotor(datos);
+    const mejores = new Set(Array.isArray(datos.mejoresIds) ? datos.mejoresIds.filter((x): x is string => typeof x === "string") : []);
+    const conNeto = filas.filter((f) => f.neto !== undefined || f.netoMin !== undefined);
+    if (conNeto.length) {
+      l.push(hipotesis ? "Con esa prueba, esto te quedaría neto:" : "Esto te quedaría neto en cada oferta:");
+      for (const f of conNeto) {
+        const rango = f.neto === undefined && f.netoMin !== undefined && f.netoMax !== undefined ? `entre ${clp(f.netoMin)} y ${clp(f.netoMax)}` : clp(f.neto ?? f.netoMin ?? 0);
+        l.push(`• ${nombreOferta(caso, f.ofertaId)}: ${rango}${mejores.has(f.ofertaId) ? " (la que más conviene)" : ""}`);
+      }
+      const um = Array.isArray(datos.umbrales) ? datos.umbrales : [];
+      const u = um.find((x): x is { [k: string]: Json } => !!x && typeof x === "object" && !Array.isArray(x) && esNumero(x.rechazo));
+      if (u && esNumero(u.rechazo)) l.push(`Ojo: si el rechazo pasa de ${porcentaje(u.rechazo)}, conviene más ${nombreOferta(caso, String(u.alternativaId ?? ""))}.`);
+    } else l.push("Todavía no tengo cifras para comparar.");
+  }
+  if (m.estado === "provisional" || m.estado === "faltan_datos") l.push(`Es un cálculo provisional: ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
+  for (const a of m.advertencias.slice(0, 2)) l.push(`Ojo: ${a.replace(/[\r\n]+/g, " ").slice(0, 160)}`);
+  return l.join("\n");
+}
+
+export const MENSAJES_ERROR: Record<string, string> = {
+  no_auth: "No tengo permiso para ver ese trato, así que no hice nada.",
+  not_found: "No encontré ese trato.",
+  conflict: "El trato cambió mientras hablábamos y no guardé nada. Dime de nuevo qué quieres anotar.",
+  invalid: "Hay un dato que no pude guardar. ¿Me lo repites?",
+  unavailable: "Ahora no puedo consultar ni guardar tus tratos. No se guardó nada; prueba en un rato.",
+  needs_confirmation: "Necesito que me confirmes antes de guardar.",
+};
+
+// Voz corta (15–25 s): la cifra (primera línea), la advertencia («Ojo») y la pregunta final.
+export function vozDe(texto: string): string {
+  if (texto.length <= 360) return texto;
+  const lineas = texto.split("\n").filter(Boolean);
+  const claves = [lineas[0], ...lineas.filter((x, i) => i > 0 && /^Ojo|provisional/.test(x)), lineas.at(-1)!];
+  return [...new Set(claves)].join(" ").slice(0, 420);
+}
+
+export const AVISO_CONSENTIMIENTO =
+  "Hola, soy Acordao. Te ayudo a elegir la mejor oferta por tu cosecha y a revisar que te paguen lo acordado. Para eso guardo los datos del trato y leo las fotos que me mandes. ¿Aceptas?";
+export const BIENVENIDA_V2 = "Gracias, quedó anotado tu permiso. Cuéntame por voz o por texto qué te ofrecieron, o qué venta quieres anotar.";
