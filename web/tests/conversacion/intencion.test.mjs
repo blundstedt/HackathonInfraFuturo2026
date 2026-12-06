@@ -298,7 +298,7 @@ test("Corregir y Explícame reconocen una referencia dictada por audio, incluso 
 // ---------- Corregir un trato: el historial se conserva y el trato sube de versión ----------
 
 const venta = (casoId, extra = {}) => ({ casoId, fecha: "2026-12-05T10:00:00Z", producto: "cebolla", comprador: "Valle Sur", volumenKg: 9000, netoPagado: 2851200, cobrosNoAcordados: 86400, ...extra });
-const reiniciar = (historial = []) => Object.assign(conv(), { estado: "inicio", ofertas: [], comparacion: undefined, acuerdo: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ultimaConciliacion: undefined, corrigiendoCaso: undefined, ultimaRespuesta: undefined, historial });
+const reiniciar = (historial = []) => Object.assign(conv(), { estado: "inicio", ofertas: [], comparacion: undefined, acuerdo: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ultimaConciliacion: undefined, corrigiendoCaso: undefined, indiceVentaAnterior: undefined, ultimaRespuesta: undefined, historial });
 
 test("reabrir una corrección no toca el historial y confirmarla reemplaza solo la venta de ese trato", { timeout: 20_000 }, async () => {
   // Dos ventas de ensayo del mismo comprador, kilos y pago: solo el identificador del trato las distingue.
@@ -315,6 +315,27 @@ test("reabrir una corrección no toca el historial y confirmarla reemplaza solo 
   await procesarMensaje({ telefono: TELEFONO, texto: "nada" }); // la pregunta de cierre
   const despues = await procesarMensaje({ telefono: TELEFONO, texto: "cuánto me pagaron" });
   assert.match(dicho(despues), /en 2 venta\(s\)/, "la revisión nueva reemplaza a la anterior del mismo trato, no suma otra venta");
+});
+
+test("corregir una venta sin casoId conserva el total y las demás ventas iguales", { timeout: 20_000 }, async () => {
+  const { casoId: _casoId, ...ventaSinId } = venta(undefined);
+  for (const [registros, total] of [[1, "2.851.200"], [2, "5.702.400"]]) {
+    const previas = Array.from({ length: registros }, () => ({ ...ventaSinId }));
+    reiniciar(previas);
+
+    for (let intento = 0; intento < 2; intento++) {
+      const antes = structuredClone(conv().historial);
+      await procesarMensaje({ telefono: TELEFONO, texto: `Corregir trato ${ref(CEBOLLA)}` });
+      assert.deepEqual(conv().historial, antes);
+      await procesarMensaje({ telefono: TELEFONO, boton: "No" });
+      await procesarMensaje({ telefono: TELEFONO, boton: "No" });
+      await procesarMensaje({ telefono: TELEFONO, texto: "nada" });
+
+      const resumen = await procesarMensaje({ telefono: TELEFONO, texto: "cuánto me pagaron" });
+      assert.ok(dicho(resumen).includes(`pagaron $${total} en ${registros} venta(s)`), dicho(resumen));
+      assert.equal(conv().historial.filter((fila) => !fila.casoId).length, registros - 1);
+    }
+  }
 });
 
 test("confirmar una corrección guarda otra versión del mismo trato, no un trato nuevo", { timeout: 20_000 }, async () => {

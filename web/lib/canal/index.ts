@@ -33,6 +33,7 @@ type ConvX = Conversacion & {
   compradorPorConfirmar?: { ofertaId: string; corrigiendo?: boolean };
   pendienteDeAudio?: boolean;
   corrigiendoCaso?: string; // casoId del trato reabierto con "Corregir trato": al cerrarlo se guarda como nueva versión de ese mismo trato
+  indiceVentaAnterior?: number;
 };
 const x = (c: Conversacion) => c as ConvX;
 
@@ -135,6 +136,13 @@ function preguntarRechazo(c: Conversacion): Respuesta[] {
   return [{ tipo: "texto", texto, voz: texto }];
 }
 
+function vincularVentaAnterior(c: Conversacion) {
+  const { corrigiendoCaso, indiceVentaAnterior } = x(c);
+  if (!corrigiendoCaso || corrigiendoCaso !== c.acuerdo?.casoId || indiceVentaAnterior === undefined) return;
+  const venta = c.historial[indiceVentaAnterior];
+  if (venta && !venta.casoId) venta.casoId = corrigiendoCaso;
+}
+
 function cerrarTrato(c: Conversacion, ofertaId: string, enlaces?: Enlaces): Respuesta[] {
   const oferta = c.ofertas.find((o) => o.id === ofertaId)!;
   // Un trato reabierto con "Corregir trato" conserva su identificador y su fecha: lo corregido se guarda como una versión nueva.
@@ -143,7 +151,9 @@ function cerrarTrato(c: Conversacion, ofertaId: string, enlaces?: Enlaces): Resp
   c.acuerdo = previo
     ? { ...previo, oferta, volumenKg: c.volumenKg!, version: (previo.version ?? 1) + 1 }
     : { casoId: randomUUID(), oferta, volumenKg: c.volumenKg!, fecha: new Date().toISOString(), version: 1 };
+  vincularVentaAnterior(c);
   x(c).corrigiendoCaso = undefined;
+  x(c).indiceVentaAnterior = undefined;
   c.estado = "acordado";
   x(c).compradorPorConfirmar = undefined;
   const texto = `${previo ? "Corregí" : "Anotado"} el trato con ${oferta.comprador.nombre}: ${detalleTrato(oferta, c.volumenKg!)}. Sin otros descuentos.`;
@@ -225,11 +235,13 @@ function auditar(c: Conversacion, cargosConfirmados = false, enlaces?: Enlaces):
   const cobros = conc.observaciones.filter((o) => o.tipo === "cargo_no_acordado" || o.tipo === "diferencia_monto");
   const notas = conc.observaciones.filter((o) => o.tipo === "dato_faltante").map((o) => o.mensaje);
   const totalCobros = cobros.reduce((s, o) => s + Math.abs(o.diferencia ?? 0), 0);
+  vincularVentaAnterior(c);
   c.historial.push({ casoId: acuerdo.casoId, fecha: new Date().toISOString(), producto: acuerdo.oferta.producto, comprador, volumenKg: acuerdo.volumenKg, netoPagado: l.totalPagado, cobrosNoAcordados: totalCobros });
   c.estado = "inicio";
   c.lecturaPendiente = undefined;
   c.cargosEnDuda = undefined;
   x(c).corrigiendoCaso = undefined;
+  x(c).indiceVentaAnterior = undefined;
 
   const confianza = seguimientoDe(c).confianza;
   const copia = (texto: string): Respuesta[] => (copiarAConfianza(c, texto, enlaces?.copia) ? [decir(`Le mandé una copia corta a ${confianza!.nombre}.`)] : []);
@@ -293,7 +305,7 @@ const nuevoFlete = (s: string) => {
 const SI = /^(s[ií]+|ya( po)?|dale( nom[aá]s)?|ok(ey)?|bueno( ya)?|claro|de acuerdo|acepto|obvio|s[ií],? po)[.!]*$/i;
 const NO = /^(no+( po)?|nada|para nada|todav[ií]a no)[.!]*$/i;
 const ESPERA_BOTON = ["consentir", "esperando_trato", "confirmando_cargo", "ofreciendo_reclamo", "confirmando_liquidacion", "confirmando_borrado"];
-const EMPEZAR_DE_NUEVO = { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ofertasPorAudio: undefined, compradorPorConfirmar: undefined, corrigiendoCaso: undefined } as const;
+const EMPEZAR_DE_NUEVO = { estado: "inicio", ofertas: [], comparacion: undefined, volumenKg: undefined, rechazoSupuesto: 0.04, rechazoConfirmado: undefined, lecturaPendiente: undefined, cargosEnDuda: undefined, reclamoPendiente: undefined, ofertasPorAudio: undefined, compradorPorConfirmar: undefined, corrigiendoCaso: undefined, indiceVentaAnterior: undefined } as const;
 
 // Busca la oferta por el nombre que dijo la persona ("Don Pato", "don pato", "Pato").
 function buscarOferta(c: Conversacion, nombre?: string) {
@@ -399,6 +411,14 @@ function corregirTrato(c: Conversacion, d: NonNullable<Awaited<ReturnType<typeof
   const comprador = acuerdo.oferta.comprador.nombre;
   Object.assign(c, EMPEZAR_DE_NUEVO, { acuerdo, ofertas: [acuerdo.oferta], volumenKg: acuerdo.volumenKg, producto: acuerdo.oferta.producto, ultimaConciliacion: undefined });
   x(c).corrigiendoCaso = acuerdo.casoId;
+  if (liquidacion && !c.historial.some((venta) => venta.casoId === acuerdo.casoId)) {
+    // Las ventas anteriores se guardaban sin casoId. Vincula una sola coincidencia al confirmar, aunque haya ventas iguales.
+    const indice = c.historial.findIndex((venta) => !venta.casoId
+      && venta.producto === acuerdo.oferta.producto && venta.comprador === comprador
+      && venta.volumenKg === acuerdo.volumenKg && venta.netoPagado === liquidacion.totalPagado
+      && venta.cobrosNoAcordados === (reclamo?.monto ?? 0));
+    if (indice >= 0) x(c).indiceVentaAnterior = indice;
+  }
   if (liquidacion && reclamo) {
     const { casoId: _caso, confirmadaPorAgricultor: _ok, ...lectura } = liquidacion as typeof liquidacion & { casoId?: string; confirmadaPorAgricultor?: boolean };
     c.lecturaPendiente = lectura;
@@ -786,6 +806,7 @@ export async function procesarMensaje(
       x(c).ofertasPorAudio = deAudio || (sumar && Boolean(x(c).ofertasPorAudio));
       c.ofertas = ex.ofertas;
       x(c).corrigiendoCaso = undefined; // ofertas nuevas: es otro trato, no la corrección del que se abrió
+      x(c).indiceVentaAnterior = undefined;
       if (ex.rechazoMencionado == null) c.rechazoConfirmado = undefined; // otras ofertas: el rechazo se vuelve a preguntar
     }
     c.volumenKg = ex.volumenKg ?? c.volumenKg;
