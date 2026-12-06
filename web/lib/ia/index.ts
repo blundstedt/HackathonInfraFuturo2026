@@ -3,6 +3,7 @@
 import { GoogleGenAI } from "@google/genai";
 import type { LineaLiquidacion } from "@/lib/tipos";
 import { normalizarExtraccion, type CrudoExtraccion, type ExtraccionOfertas } from "./ofertas.ts";
+import { contextoConocido, normalizarExtraccionV2, type ExtraccionV2, type OfertaParcial } from "./ofertas-v2.ts";
 
 const MODELO = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
@@ -232,4 +233,61 @@ export async function sintetizarVoz(texto: string): Promise<ArrayBuffer | null> 
   });
   if (!res.ok || !res.headers.get("content-type")?.startsWith("audio/")) return null;
   return res.arrayBuffer();
+}
+
+// ---- Extracción V2: parcial, con certeza de cada dato y sin valores por omisión.
+const esquemaDato = {
+  type: "object",
+  properties: {
+    valor: { type: "number" },
+    dicho: { type: "string", description: "La frase exacta con el monto o la cantidad, por ejemplo \"cinco y medio\" o \"ciento ochenta lucas\". Sin convertir" },
+    certeza: { type: "string", enum: ["informado", "estimado"], description: "estimado si dijo más o menos, unos, como; informado si lo dijo claro" },
+  },
+};
+const esquemaOfertaV2 = {
+  type: "object",
+  properties: {
+    id: { type: "string", description: "Solo si la oferta ya existe en el contexto" },
+    comprador: { type: "string" },
+    producto: { type: "string" },
+    precio: esquemaDato,
+    unidad: { type: "string", description: "La unidad en que fija el precio, con su palabra: kilo, saco, caja, malla, quintal, tonelada" },
+    kgPorUnidad: { type: "number", description: "Solo si dijo cuántos kilos trae cada envase" },
+    cantidadMaxKg: { type: "number" },
+    retiro: { type: "string", enum: ["predio", "bodega"] },
+    flete: esquemaDato,
+    pagaSoloAceptado: { type: "boolean" },
+    rechazo: esquemaDato,
+    cargos: { type: "array", items: { type: "object", properties: { concepto: { type: "string" }, tipo: { type: "string", enum: ["fijo", "por_kg", "porcentaje"] }, valor: { type: "number" }, base: { type: "string", enum: ["aceptado", "entregado", "bruto"] } } } },
+    plazoDias: { type: "number" },
+    fechaPago: { type: "string", description: "YYYY-MM-DD, solo si dijo una fecha exacta" },
+    fechaRetiro: { type: "string", description: "YYYY-MM-DD, solo si dijo una fecha exacta" },
+    iva: { type: "string", enum: ["incluido", "excluido", "desconocido"] },
+    notas: { type: "string", description: "Fechas aproximadas (\"a fin de mes\") y cualquier dato sin campo propio" },
+  },
+};
+
+// Devuelve solo lo que el mensaje dice. `conocidas` evita volver a extraer lo ya sabido. La validación final es de ofertas-v2.ts.
+export async function extraerOfertasV2(texto: string, conocidas: OfertaParcial[] = [], referencia?: number): Promise<ExtraccionV2> {
+  const r = await pedirJson<unknown>(
+    [{ text: `Eres el asistente de un pequeño agricultor chileno. Extrae SOLO lo que el mensaje dice sobre ofertas de compra, de cualquier cultivo y unidad.
+Reglas: no inventes ni completes datos. Si no se dijo el flete, el retiro, el rechazo o quién paga, deja el campo fuera (no pongas 0, false ni 4%). "flete incluido" o "sin flete" sí es flete 0 dicho. Copia la unidad y el precio como se dijeron, sin convertir. En monto y cantidad pon también "dicho" con la frase exacta cuando sea jerga (lucas, palos, medio, "cinco y medio", "ciento ochenta"). No conviertas "ciento ochenta" a miles por tu cuenta.
+Puede haber una o muchas ofertas, de varios compradores. Una oferta nueva va sin id; una que ya existe va con su id solo con los campos que cambian o se añaden.
+modo: "dato" si cuenta algo del trato; "correccion" si cambia algo dicho antes; "hipotesis" si es un "¿y si...?" o "qué pasa si..."; "consulta" si solo pregunta algo.
+Ya conocido (no lo repitas si no cambia):
+${contextoConocido(conocidas)}
+
+Mensaje:
+${texto}` }],
+    {
+      type: "object",
+      properties: {
+        modo: { type: "string", enum: ["dato", "correccion", "hipotesis", "consulta"] },
+        producto: { type: "string" },
+        volumenKg: esquemaDato,
+        ofertas: { type: "array", items: esquemaOfertaV2 },
+      },
+    },
+  );
+  return normalizarExtraccionV2(r, { referencia, textoOriginal: texto });
 }
