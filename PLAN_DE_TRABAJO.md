@@ -11,7 +11,7 @@ Simulador de pruebas ─►   │
                           ├─► web/lib/fuentes  (Daniel: precio de referencia ODEPA y consulta a Croma)
                           └─► web/lib/db       (Maxi: Supabase)
                                    │
-                         web/lib/tarjetas (Maxi: tarjetas que llegan al chat)
+                         web/app/api/tarjeta (Maxi: tarjetas que llegan al chat)
 
 Agricultor ──► Mi historial ──► enlace privado por WhatsApp ──► sus tratos y mensajes guardados
 ```
@@ -38,38 +38,28 @@ Carpetas: `web/lib/motor/`, `web/lib/fuentes/`
 4. `verificarComprador` con Croma. Croma **no** consulta RUT en SII: buscar al comprador por nombre en fallos civiles del Poder Judicial (avisar que puede haber homónimos) y traer el artículo aplicable de la Ley 20.656. Confirmar con el sponsor si hay API REST o solo MCP. **Listo cuando** el nombre de una empresa real devuelve número de juicios y la cita legal. Elegir con Benja un comprador real y público para la demo.
 
 ### Maxi: Supabase, chat e historial del agricultor
-Carpetas: `web/supabase/`, `web/lib/db/`, `web/lib/tarjetas/`, `web/app/api/resumen/`, `web/app/simulador/`, `web/app/panel/`
+Carpetas: `web/supabase/`, `web/lib/db/`, `web/app/api/tarjeta/`, `web/app/simulador/`, `web/app/panel/`
 1. Configurar Supabase y aplicar las migraciones en orden hasta la versión 0014 cuando se integre el ingreso desde WhatsApp. Usar el gestor de secretos del entorno.
 2. Probar la proyección comercial y la deduplicación de mensajes por `wa_message_id`.
 3. Crear el proyecto en Vercel (Root Directory = `web`) y cargar las variables. **Listo cuando** `main` se despliega solo.
-4. **Tarjetas en imagen** (`web/lib/tarjetas/`, con `ImageResponse` de Next): "Tarjeta del trato" (lo acordado, en letra grande y con pocos números) y "Tarjeta del reclamo" (el cobro no acordado y lo que corresponde). Se envían al chat como imagen para guardarlas o reenviarlas al comprador. **Listo cuando** la tarjeta del caso dorado se lee bien en un teléfono.
+4. **Tarjetas en imagen** (`web/app/api/tarjeta/`, con `ImageResponse` de Next): "Tarjeta del trato" (lo acordado, en letra grande y con pocos números) y "Tarjeta del reclamo" (el cobro no acordado y lo que corresponde). Se envían al chat como imagen para guardarlas o reenviarlas al comprador. **Listo cuando** la tarjeta del caso dorado se lee bien en un teléfono.
 5. Mantener las consultas y mensajes de seguimiento en WhatsApp. Registrar el consentimiento específico de los recordatorios de pago antes de habilitarlos. Los resúmenes semanales quedan como trabajo futuro.
 6. Simulador `/simulador`. Usa `procesarMensaje()` en el entorno de ensayo con datos de prueba.
 7. **Historial personal** en `/panel`. Escribir **Mi historial** en el chat del bot y abrir el enlace privado de un solo uso. Mostrar al titular sus tratos, liquidaciones, reclamos y mensajes registrados. Verificar con dos cuentas que el panel, el JSON y el PDF rechacen lecturas cruzadas. Una cuenta sin actividad ve un historial vacío.
 
-### Benjamín: producto, datos y demo
-Carpetas: `docs/`, `data/casos/`, `DEMO.md`, `README.md`
-1. **Hoy, antes de las 21:00:** llamar a tu papá y, si puede, a 1 agricultor. **Decidir el producto de la demo: cebolla o trigo.** La cebolla suele pagarse en efectivo y sin liquidación escrita; el trigo tiene liquidación con descuentos por humedad e impurezas y reglamento propio. Validar el caso dorado (¿los precios y descuentos son realistas?) y grabar un testimonio de 30 s. Anotar las citas en `docs/PROPUESTA.md`. Si cambia el producto, actualizar `data/casos/` y avisar a Daniel.
-1b. Conseguir la cifra de pequeños productores (Censo Agropecuario 2021 u ODEPA) con su fuente.
-1d. En la misma llamada, preguntar por la etapa 1: ¿los agricultores cambian lo que siembran según el precio? ¿Quién sabe qué se siembra en la zona? La respuesta va a la diapositiva de visión (no cambia el MVP).
-1c. Definir el personaje de la demo con tu papá: un agricultor real o verosímil (ej. "don Luis, 68 años") y qué le cuesta hoy del celular. Si se puede, que ese agricultor pruebe el bot por WhatsApp antes del domingo a las 10:00.
-2. Dejar `data/casos/` con las 2 ofertas en texto y audio (grabar los audios) y **3 imágenes de liquidación** sintéticas: la del caso dorado, una correcta y una ilegible.
-3. Elegir el nombre final y escribir `DEMO.md` con el guion minuto a minuto, el plan B y las 6 preguntas difíciles.
-4. Pitch de 2 minutos con una diapositiva de **visión en 3 etapas** (15 s al cierre), diapositivas, texto de los posts (LinkedIn y X o Instagram) y video de respaldo a las 12:00 del domingo.
+### Grupo C: producto, datos y demo
+Rama `grupoC/demo-docs`. Carpetas: `docs/`, `data/casos/`, `DEMO.md`, `presentación-pitch/` y este plan.
+1. Don Luis presenta el caso ilustrativo de cebolla. Rotula láminas y guion e identifica cualquier captura del simulador.
+2. Publicar lámina de impacto con fuentes y fechas, supuestos de adopción, sensibilidad y dos resultados del motor.
+3. Ensayar con teléfono proyectado y en el simulador. Registra resultados en `DEMO.md`. Pide a Aref confirmación de audio, bienvenida y segundo celular. Maxi verifica las acciones de Mis ventas y PDF. Daniel valida las cifras y Benjamín coordina el pitch.
+4. A las 12:00 grabar el nuevo respaldo. Mantener disponible el video anterior para contingencias.
+5. Preparar el pitch de 3 minutos, las respuestas del jurado y los posts. Compartir PR en el grupo.
 
 ## Cronograma (hora de Chile)
-| Hora | Hito | Quién |
-|---|---|---|
-| Sáb 21:00 | Eco de WhatsApp, Supabase creado, primer test del motor en verde, testimonio agendado | Todos |
-| Sáb 24:00 | **Integración 1:** audio con una oferta → comparación respondida por WhatsApp | Aref + Daniel + Maxi |
-| Dom 03:00 | Descanso por turnos (mínimo 2 personas despiertas) | |
-| Dom 08:00 | Flujo completo con liquidación, hallazgo y reclamo dentro de WhatsApp | Todos |
-| Dom 09:00 | Ensayo de la demo con el teléfono proyectado (espejo de pantalla) y con el simulador | Todos |
-| Dom 10:00 | **Se congelan las funcionalidades** | |
-| Dom 12:00 | Video de respaldo grabado | Benjamín |
-| Dom 13:00 | **Entrega** y posts publicados | Benjamín |
 
-## Dependencias
-- Aref necesita las funciones de Daniel y de Maxi recién en la Integración 1. Antes de eso, mockea con el caso dorado.
-- Maxi necesita `procesarMensaje()` de Aref para el simulador. Antes de eso, deja la interfaz del chat lista.
-- Benjamín no depende de nadie. Sus casos de prueba alimentan los tests de Daniel y Aref, así que conviene que estén **antes de las 22:00 del sábado**.
+| Hora | Hito | Responsable |
+|---|---|---|
+| 09:00 | Ensayo proyectado y simulador | Grupo C con Aref y Maxi |
+| 10:00 | Cierre de funciones | Equipo |
+| 12:00 | Grabación del video de respaldo | Grupo C |
+| 13:00 | Entrega | Equipo |

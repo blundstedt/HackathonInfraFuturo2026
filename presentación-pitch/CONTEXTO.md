@@ -26,7 +26,7 @@ El stack del proyecto incluye Next.js, Supabase, Vonage para WhatsApp, Velum o G
 
 ## Contradicciones y puntos que requieren cuidado
 
-- La propuesta deja cebolla como caso dorado; `FALENCIAS.md` dice evaluar trigo porque la cebolla a menudo se paga en efectivo sin liquidación escrita. `DEMO.md` conserva “cebolla o trigo”. La decisión final del producto/testimonio no está documentada como resuelta en los archivos revisados.
+- El caso elegido es la venta ilustrativa de cebollas de don Luis. Las mediciones y la grabación nueva se registran en [DEMO.md](../DEMO.md).
 - Una búsqueda de Croma por nombre devuelve coincidencias de texto. Atribuir un fallo al comprador exige comprobar su identidad y su papel en el documento.
 - Los cálculos del caso deben explicarse con y sin flete: liquidación bruta esperada $2.937.600; pagado $2.851.200; tras flete y embalaje el neto es $2.671.200. Evitar confundir los $86.400 de diferencia de liquidación con el neto final.
 - La cifra de alza de cebolla de 38% en agosto de 2026 está marcada POR VERIFICAR. No usarla como hecho.
