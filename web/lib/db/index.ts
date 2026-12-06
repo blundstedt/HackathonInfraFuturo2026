@@ -1,11 +1,22 @@
-// Persistencia del MVP: un archivo JSON local (web/.data/db.json, ignorado por git).
-// Supabase queda para después (esquema en web/supabase/migrations); esta interfaz es la que habría que reimplementar.
+// Persistencia del bot. Con SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY usa Supabase (tabla bot_conversaciones,
+// migración 0004). Sin ellas usa un JSON local (web/.data/db.json, ignorado por git); en Vercel ese JSON va a /tmp
+// y se pierde entre despliegues, así que en producción hay que configurar Supabase.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Acuerdo, ComparacionOfertas, Conciliacion, Oferta } from "@/lib/tipos";
 import type { LecturaLiquidacion } from "@/lib/ia";
+import { supabase, tieneSupabase } from "./supabase.ts";
 
-export type Estado = "inicio" | "esperando_datos" | "esperando_trato" | "acordado" | "confirmando_liquidacion" | "esperando_rechazo" | "ofreciendo_reclamo";
+export type Estado =
+  | "consentir"
+  | "inicio"
+  | "esperando_datos"
+  | "esperando_rechazo"
+  | "esperando_trato"
+  | "acordado"
+  | "confirmando_liquidacion"
+  | "confirmando_cargo"
+  | "ofreciendo_reclamo";
 
 export interface CasoCerrado {
   fecha: string;
@@ -19,20 +30,25 @@ export interface CasoCerrado {
 export interface Conversacion {
   telefono: string;
   estado: Estado;
+  consentimiento?: boolean;
   producto?: string;
   volumenKg?: number;
   rechazoSupuesto: number;
+  rechazoConfirmado?: boolean;
   ofertas: Oferta[];
   comparacion?: ComparacionOfertas;
   acuerdo?: Acuerdo;
   lecturaPendiente?: LecturaLiquidacion;
+  cargosEnDuda?: { concepto: string; monto: number }[];
   ultimaConciliacion?: Conciliacion;
-  rechazoConfirmado?: boolean;
   reclamoPendiente?: { comprador: string; concepto: string; monto: number };
+  ultimaRespuesta?: unknown[]; // para "repetir"
   historial: CasoCerrado[];
 }
 
-const ARCHIVO = path.join(process.cwd(), ".data", "db.json");
+export const conversacionNueva = (telefono: string): Conversacion => ({ telefono, estado: "consentir", rechazoSupuesto: 0.04, ofertas: [], historial: [] });
+
+const ARCHIVO = process.env.VERCEL ? "/tmp/trato-justo-db.json" : path.join(process.cwd(), ".data", "db.json");
 
 async function leerTodo(): Promise<Record<string, Conversacion>> {
   try {
@@ -43,13 +59,40 @@ async function leerTodo(): Promise<Record<string, Conversacion>> {
 }
 
 export async function obtenerConversacion(telefono: string): Promise<Conversacion> {
-  const todo = await leerTodo();
-  return todo[telefono] ?? { telefono, estado: "inicio", rechazoSupuesto: 0.04, ofertas: [], historial: [] };
+  if (tieneSupabase()) {
+    const filas = await supabase<{ estado: Conversacion }[]>(`/rest/v1/bot_conversaciones?select=estado&telefono=eq.${encodeURIComponent(telefono)}`);
+    return filas[0]?.estado ?? conversacionNueva(telefono);
+  }
+  return (await leerTodo())[telefono] ?? conversacionNueva(telefono);
 }
 
 export async function guardarConversacion(c: Conversacion): Promise<void> {
+  if (tieneSupabase()) {
+    await supabase("/rest/v1/bot_conversaciones?on_conflict=telefono", {
+      method: "POST",
+      headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ telefono: c.telefono, estado: c, actualizado_en: new Date().toISOString() }),
+    });
+    return;
+  }
   const todo = await leerTodo();
   todo[c.telefono] = c;
   await mkdir(path.dirname(ARCHIVO), { recursive: true });
   await writeFile(ARCHIVO, JSON.stringify(todo, null, 2), "utf8");
+}
+
+// Los webhooks se reintentan: cada mensaje se procesa una sola vez.
+const vistos = new Set<string>();
+export async function esMensajeNuevo(id: string): Promise<boolean> {
+  if (tieneSupabase()) {
+    const filas = await supabase<{ id: string }[]>("/rest/v1/bot_mensajes?on_conflict=id&select=id", {
+      method: "POST",
+      headers: { "content-type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
+      body: JSON.stringify({ id }),
+    });
+    return filas.length > 0;
+  }
+  if (vistos.has(id)) return false;
+  vistos.add(id);
+  return true;
 }

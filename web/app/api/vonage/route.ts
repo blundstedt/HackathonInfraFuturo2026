@@ -2,6 +2,7 @@
 // Vonage exige un 200 rápido: se responde al tiro y el bot contesta después con la API de mensajes.
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
+import { esMensajeNuevo } from "@/lib/db";
 
 export const maxDuration = 60;
 
@@ -21,8 +22,10 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string): P
     // Primero el texto, para que llegue aunque WhatsApp rechace la imagen.
     await enviar(to, from, { tipo: "texto", texto: r.pie }, origen);
     await new Promise((ok) => setTimeout(ok, 1100));
-    const id = Math.random().toString(36).slice(2, 10);
-    tarjetas.set(id, r.url.split("?")[1] ?? "");
+    // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
+    const query = r.url.split("?")[1] ?? "";
+    const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
+    if (!process.env.VERCEL) tarjetas.set(id, query);
     r = { ...r, url: `/api/tarjeta/${id}.png`, pie: "" };
   }
   const cuerpo =
@@ -46,6 +49,7 @@ export async function POST(request: Request) {
   if (m?.status && !["submitted", "delivered", "read"].includes(m.status)) console.error(`[vonage] estado ${m.status}: ${JSON.stringify(m.error ?? m).slice(0, 300)}`);
   if (/^join\s/i.test(String(m?.text ?? ""))) return new Response("ok"); // el "join" del sandbox no es para el bot
   if (!m || m.channel !== "whatsapp" || !m.from || !m.message_type || m.status) return new Response("ok"); // estados u otros eventos
+  if (m.message_uuid && !(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok"); // reintento de Vonage
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const origen = `${request.headers.get("x-forwarded-proto") ?? "https"}://${host}`;
   const cuerpo = String(m.text ?? "").trim();

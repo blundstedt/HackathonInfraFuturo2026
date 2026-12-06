@@ -78,7 +78,7 @@ export default function Simulador() {
         <main className="flex-1 overflow-y-auto p-3 space-y-2">
           {mensajes.length === 0 && (
             <div className="text-center text-sm text-neutral-600 bg-white/70 rounded p-3">
-              Prueba: 1) &quot;Pegar ofertas de ejemplo&quot; y enviar · 2) botón Sí · 3) &quot;Liquidación de ejemplo&quot; · 4) Sí · 5) &quot;¿cuánto me pagaron este mes?&quot;. Extra: &quot;el flete subió a 250 mil&quot;.
+              Prueba: 1) escribe &quot;hola&quot; y acepta · 2) &quot;Pegar ofertas de ejemplo&quot; y enviar · 3) responde &quot;4&quot; · 4) Sí · 5) &quot;Liquidación de ejemplo&quot; · 6) Sí · 7) No (el cobro no estaba acordado) · 8) Sí al reclamo · 9) &quot;¿cuánto me pagaron este mes?&quot;. Extras: &quot;mi acuerdo&quot;, &quot;repetir&quot;, &quot;el flete subió a 250 mil&quot;.
             </div>
           )}
           {mensajes.map((m, i) =>

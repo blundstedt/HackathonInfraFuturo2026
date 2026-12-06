@@ -161,10 +161,34 @@ export async function extraerLiquidacion(imagenBase64: string, mimeType: string)
   );
 }
 
-// MOCK ElevenLabs: el simulador lee las respuestas con la voz del navegador mientras no esté la integración real.
-export async function transcribirAudio(): Promise<string> {
-  throw new Error("MOCK: transcripción con ElevenLabs Scribe pendiente");
+// Voz con ElevenLabs (código traído de la rama del equipo). Solo se activa si hay ELEVENLABS_API_KEY;
+// sin key, transcribirAudio falla y el bot pide escribir, y el simulador usa la voz del navegador.
+const VOZ = "https://api.elevenlabs.io/v1";
+
+export const hayVoz = () => Boolean(process.env.ELEVENLABS_API_KEY);
+
+export async function transcribirAudio(audio: ArrayBuffer, mimeType: string): Promise<string> {
+  if (!hayVoz()) throw new Error("Sin ELEVENLABS_API_KEY");
+  const form = new FormData();
+  form.set("model_id", "scribe_v2");
+  form.set("language_code", "spa");
+  const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") ? "m4a" : "mp3";
+  form.set("file", new Blob([audio], { type: mimeType }), `audio.${extension}`);
+  const res = await fetch(`${VOZ}/speech-to-text`, { method: "POST", headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY! }, body: form, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error("Transcripción no disponible");
+  const { text } = await res.json();
+  if (typeof text !== "string" || !text.trim() || text.length > 6000) throw new Error("Audio ilegible");
+  return text.trim();
 }
-export async function sintetizarVoz(): Promise<null> {
-  return null;
+
+export async function sintetizarVoz(texto: string): Promise<ArrayBuffer | null> {
+  if (!hayVoz() || !process.env.ELEVENLABS_VOICE_ID) return null;
+  const res = await fetch(`${VOZ}/text-to-speech/${encodeURIComponent(process.env.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_64`, {
+    method: "POST",
+    headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY!, "content-type": "application/json" },
+    body: JSON.stringify({ text: texto, model_id: "eleven_multilingual_v2", language_code: "es" }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!res.ok || !res.headers.get("content-type")?.startsWith("audio/")) return null;
+  return res.arrayBuffer();
 }

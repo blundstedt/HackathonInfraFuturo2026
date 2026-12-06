@@ -1,8 +1,9 @@
-// Conversación del agricultor. La usa el simulador web (/api/chat) y más adelante el webhook de Kapso.
+// Conversación del agricultor. La usan el simulador web (/api/chat) y los webhooks de WhatsApp (/api/vonage, /api/twilio).
 // Regla de diseño: audio corto + una línea con la cifra clave, botones en vez de escribir.
-import { obtenerConversacion, guardarConversacion, type Conversacion } from "@/lib/db";
+import { obtenerConversacion, guardarConversacion, conversacionNueva, type Conversacion } from "@/lib/db";
+import { verificarComprador } from "@/lib/fuentes";
 import { extraerLiquidacion, extraerOfertas, transcribirAudio } from "@/lib/ia";
-import { clp, compararOfertas, conciliarLiquidacion, pct } from "@/lib/motor";
+import { clp, compararOfertas, conciliarLiquidacion } from "@/lib/motor";
 
 export type Respuesta =
   | { tipo: "texto"; texto: string; voz?: string }
@@ -24,13 +25,21 @@ const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
 // Redondea los kilos del umbral hacia abajo, a la decena, para no prometer de más.
 const kgUmbral = (r: number, vol: number) => Math.floor((r * vol) / 10) * 10;
 
-// MOCK Croma: revisión del comprador en fallos judiciales. Pendiente conectar la API real.
-function revisarComprador(nombre: string): string {
-  return `✅ Revisé a ${nombre}: no aparece en juicios por no pagar (revisión simulada).`;
+// Croma: busca al comprador en fallos civiles. Sin CROMA_API_KEY (o si falla) no se dice nada.
+async function revisarComprador(nombre: string): Promise<string | null> {
+  const v = await verificarComprador("", nombre);
+  if (!v) return null;
+  const total = Number(v.fuente.match(/(\d+) coincidencias/)?.[1] ?? 0);
+  return total === 0
+    ? `✅ Busqué a ${nombre} en fallos civiles y no aparece.`
+    : `🔎 ${nombre} aparece en ${total} fallo(s) civil(es). Puede ser otra empresa con el mismo nombre.`;
 }
 
+const AVISO_CONSENTIMIENTO =
+  "Hola, soy Trato Justo. Te ayudo a elegir la mejor oferta por tu cosecha y a revisar que te paguen lo acordado. Para eso guardo los datos del trato y leo las fotos que me mandes. ¿Aceptas?";
+
 // Una sola respuesta: primero la recomendación, cantidades en kilos y pesos, al final la pregunta.
-function respuestaComparacion(c: Conversacion): Respuesta[] {
+async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
   const comp = compararOfertas(c.ofertas, c.volumenKg!, c.rechazoSupuesto);
   c.comparacion = comp;
   c.estado = "esperando_trato";
@@ -51,7 +60,8 @@ function respuestaComparacion(c: Conversacion): Respuesta[] {
     );
   }
   else if (s && (m.neto - s.neto) / m.neto < 0.03) partes.push("La diferencia es chica: si tienes dudas del comprador, cualquiera de las dos sirve.");
-  partes.push(revisarComprador(mejor.comprador.nombre));
+  const revision = await revisarComprador(mejor.comprador.nombre);
+  if (revision) partes.push(revision);
   partes.push(`¿Cierras el trato con ${mejor.comprador.nombre}?`);
   return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz: `${partes[0]} ¿Cierras el trato con ${mejor.comprador.nombre}?` }];
 }
@@ -91,7 +101,7 @@ function mensajeReclamo(c: Conversacion): string {
   return [
     `Hola, ${r.comprador}. El ${fecha} acordamos ${detalleTrato(a.oferta, a.volumenKg, true)}, sin otros descuentos.`,
     `En la liquidación aparece un descuento de ${clp(r.monto)} por "${r.concepto}" que no estaba en el trato. Le pido devolver esa diferencia.`,
-    "La Ley 20.656, que regula las compras de productos agrícolas, pide que las condiciones de compra se informen antes de comprar.",
+    "Me baso en el trato que acordamos. La Ley 20.656 regula las transacciones comerciales de productos agropecuarios.",
     "Quedo atento. Saludos.",
   ].join("\n\n");
 }
@@ -102,32 +112,49 @@ function textoLectura(c: Conversacion): string {
   return `Leí esto:\nRecibidos ${l.kgRecibidos.toLocaleString("es-CL")} kg, rechazados ${l.kgRechazados.toLocaleString("es-CL")} kg\n${detalle}\nTotal pagado: ${clp(l.totalPagado)}\n¿Está bien?`;
 }
 
-function auditar(c: Conversacion): Respuesta[] {
+// Revisa la liquidación contra el trato. Si aparece un cobro que no está en el trato, primero pregunta
+// si se había acordado (idea de la rama del equipo); solo con un "no" lo trata como cobro no acordado.
+function auditar(c: Conversacion, cargosConfirmados = false): Respuesta[] {
   const l = c.lecturaPendiente!;
   const acuerdo = c.acuerdo!;
-  const conc = conciliarLiquidacion(acuerdo, { casoId: acuerdo.casoId, ...l, confirmadaPorAgricultor: true }, c.ofertas);
+  const conc = conciliarLiquidacion(acuerdo, { casoId: acuerdo.casoId, ...l, confirmadaPorAgricultor: true }, c.ofertas, { cargosConfirmados });
+  const comprador = acuerdo.oferta.comprador.nombre;
+
+  const enDuda = conc.observaciones.filter((o) => o.tipo === "dato_faltante" && o.encontrado !== undefined);
+  if (!cargosConfirmados && enDuda.length) {
+    c.cargosEnDuda = enDuda.map((o) => ({ concepto: o.concepto, monto: o.encontrado! }));
+    c.estado = "confirmando_cargo";
+    const lista = c.cargosEnDuda.map((x) => `"${x.concepto}" por ${clp(x.monto)}`).join(" y ");
+    const texto = `En la liquidación aparece un descuento de ${lista}. ¿Habías acordado ese cobro con ${comprador}?`;
+    return [{ tipo: "botones", texto, botones: ["Sí", "No"], voz: texto }];
+  }
+
   c.ultimaConciliacion = conc;
   const cobros = conc.observaciones.filter((o) => o.tipo === "cargo_no_acordado" || o.tipo === "diferencia_monto");
+  const notas = conc.observaciones.filter((o) => o.tipo === "dato_faltante").map((o) => o.mensaje);
   const totalCobros = cobros.reduce((s, o) => s + Math.abs(o.diferencia ?? 0), 0);
-  c.historial.push({ fecha: new Date().toISOString(), producto: acuerdo.oferta.producto, comprador: acuerdo.oferta.comprador.nombre, volumenKg: acuerdo.volumenKg, netoPagado: l.totalPagado, cobrosNoAcordados: totalCobros });
+  c.historial.push({ fecha: new Date().toISOString(), producto: acuerdo.oferta.producto, comprador, volumenKg: acuerdo.volumenKg, netoPagado: l.totalPagado, cobrosNoAcordados: totalCobros });
   c.estado = "inicio";
   c.lecturaPendiente = undefined;
+  c.cargosEnDuda = undefined;
 
   if (cobros.length === 0) {
-    return [{ tipo: "texto", texto: `Todo cuadra con el trato. Te pagaron ${clp(l.totalPagado)}.`, voz: "Todo cuadra con el trato." }];
+    const texto = [`Todo cuadra con el trato. Te pagaron ${clp(l.totalPagado)}.`, ...notas].join("\n\n");
+    return [{ tipo: "texto", texto, voz: "Todo cuadra con el trato." }];
   }
   const principal = cobros[0];
-  const comprador = acuerdo.oferta.comprador.nombre;
   c.reclamoPendiente = { comprador, concepto: principal.concepto, monto: totalCobros };
   c.estado = "ofreciendo_reclamo";
-  const aviso = `⚠️ ${cobros.map((o) => o.mensaje).join("\n")}${conc.impactoEnDecision ? `\n\n${conc.impactoEnDecision}` : ""}`;
+  // El motor nombra la oferta por su letra; para el agricultor se usa el nombre del comprador.
+  const otra = conc.impactoEnDecision?.match(/la oferta (\S+) habría/)?.[1];
+  const impacto = otra ? `Con ese cobro, te habría convenido más ${c.ofertas.find((o) => o.id === otra)?.comprador.nombre ?? `la oferta ${otra}`}.` : "";
+  const aviso = [`⚠️ ${cobros.map((o) => o.mensaje).join("\n")}`, impacto, ...notas].filter(Boolean).join("\n\n");
   return [
     { tipo: "imagen", url: `/api/tarjeta?tipo=reclamo&comprador=${encodeURIComponent(comprador)}&concepto=${encodeURIComponent(principal.concepto)}&monto=${Math.round(totalCobros)}&esperado=${Math.round(conc.netoEsperado)}&pagado=${Math.round(conc.netoPagado)}`, pie: "Tarjeta del reclamo." },
     { tipo: "botones", texto: `${aviso}\n\n¿Te preparo un mensaje de reclamo para mandarle a ${comprador}?`, botones: ["Sí", "No"], voz: `Ojo. ${principal.mensaje} ¿Te preparo un mensaje de reclamo?` },
     { tipo: "aviso", texto: `[SIMULADO] Copia enviada por WhatsApp a tu persona de confianza: ${PERSONA_CONFIANZA}.` },
   ];
 }
-
 function responderHistorial(c: Conversacion): Respuesta[] {
   if (c.historial.length === 0) return [{ tipo: "texto", texto: "Todavía no tengo ventas tuyas revisadas.", voz: "Todavía no tengo ventas tuyas revisadas." }];
   const total = c.historial.reduce((s, h) => s + h.netoPagado, 0);
@@ -146,31 +173,62 @@ const nuevoFlete = (s: string) => {
   return m[2] ? n * 1000 : n;
 };
 
+const SI = /^(s[ií]|si+|ya|dale|ok|acepto)$/i;
+const NO = /^no$/i;
+
 export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
   const c = await obtenerConversacion(e.telefono);
   let texto = (e.texto ?? "").trim();
+  const respuesta = (e.boton ?? texto).trim();
   let out: Respuesta[];
 
-  // Audio: punto de enganche para ElevenLabs (transcribirAudio). Mientras sea un mock, se avisa.
+  // Audio: ElevenLabs lo transcribe si hay ELEVENLABS_API_KEY; si no, se pide escribir.
   if (e.audio) {
     try {
-      texto = await transcribirAudio();
+      texto = await transcribirAudio(Buffer.from(e.audio.base64, "base64").buffer as ArrayBuffer, e.audio.mimeType);
     } catch {
       return [{ tipo: "texto", texto: "Pronto podré escuchar tus audios. Por ahora escríbeme o mándame una foto.", voz: "Pronto podré escuchar tus audios." }];
     }
   }
 
   if (/^reiniciar$/i.test(texto)) {
-    await guardarConversacion({ telefono: e.telefono, estado: "inicio", rechazoSupuesto: 0.04, ofertas: [], historial: [] });
+    await guardarConversacion(conversacionNueva(e.telefono));
     return [{ tipo: "aviso", texto: "Conversación reiniciada." }];
   }
 
-  if (/(cu[aá]nto me (pagaron|han pagado)|historial|c[oó]mo me fue)/i.test(texto)) {
+  // "repetir": vuelve a mandar la última respuesta (salvo al confirmar la foto, donde relee lo leído).
+  if (/^repetir$/i.test(respuesta) && c.estado !== "confirmando_liquidacion" && c.ultimaRespuesta?.length) {
+    return c.ultimaRespuesta as Respuesta[];
+  }
+
+  if (!c.consentimiento) {
+    if (c.estado === "consentir" && SI.test(respuesta)) {
+      c.consentimiento = true;
+      c.estado = "inicio";
+      out = [{ tipo: "texto", texto: "Gracias. Mándame las ofertas que tienes por tu cosecha: quién compra, cuántos kilos, a qué precio y quién paga el flete.", voz: "Gracias. Mándame las ofertas que tienes por tu cosecha." }];
+    } else if (c.estado === "consentir" && NO.test(respuesta)) {
+      out = [{ tipo: "texto", texto: "Bueno, no guardo nada. Si cambias de idea, escríbeme.", voz: "Bueno, no guardo nada." }];
+    } else {
+      c.estado = "consentir";
+      out = [{ tipo: "botones", texto: AVISO_CONSENTIMIENTO, botones: ["Sí", "No"], voz: AVISO_CONSENTIMIENTO }];
+    }
+  } else if (/(cu[aá]nto me (pagaron|han pagado)|historial|c[oó]mo me fue)/i.test(texto)) {
     out = responderHistorial(c);
+  } else if (/^mi (acuerdo|trato)$/i.test(texto)) {
+    out = c.acuerdo
+      ? [{ tipo: "texto", texto: `Tu trato con ${c.acuerdo.oferta.comprador.nombre} (${new Date(c.acuerdo.fecha).toLocaleDateString("es-CL")}): ${detalleTrato(c.acuerdo.oferta, c.acuerdo.volumenKg)}. Sin otros descuentos.`, voz: `Tu trato es con ${c.acuerdo.oferta.comprador.nombre}.` }]
+      : [{ tipo: "texto", texto: "Todavía no tienes un trato anotado. Mándame las ofertas y te ayudo a elegir.", voz: "Todavía no tienes un trato anotado." }];
   } else if (e.boton && c.estado === "esperando_trato") {
     if (e.boton === "Sí") out = cerrarTrato(c, c.comparacion!.mejorOfertaId);
     else if (e.boton === "No") out = [{ tipo: "botones", texto: "¿Con quién cierras entonces?", botones: c.ofertas.map((o) => `Cerrar con ${o.id}`) }];
     else out = cerrarTrato(c, e.boton.replace("Cerrar con ", ""));
+  } else if (e.boton && c.estado === "confirmando_cargo") {
+    if (e.boton === "Sí") {
+      // Estaba acordado: se suma al trato y se vuelve a revisar.
+      const a = c.acuerdo!;
+      a.oferta = { ...a.oferta, cargosDeclarados: [...a.oferta.cargosDeclarados, ...c.cargosEnDuda!.map((x) => ({ concepto: x.concepto, montoFijo: x.monto }))] };
+      out = auditar(c, true);
+    } else out = auditar(c, true);
   } else if (e.boton && c.estado === "ofreciendo_reclamo") {
     c.estado = "inicio";
     out = e.boton === "Sí"
@@ -181,7 +239,7 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     const n = texto.match(/(\d+[.,]?\d*)/);
     c.rechazoSupuesto = n ? Number(n[1].replace(",", ".")) / 100 : 0.04;
     c.rechazoConfirmado = true;
-    out = respuestaComparacion(c);
+    out = await respuestaComparacion(c);
   } else if (e.boton && c.estado === "confirmando_liquidacion") {
     if (e.boton === "Sí") out = auditar(c);
     else if (e.boton === "Repetir") out = [{ tipo: "botones", texto: textoLectura(c), botones: ["Sí", "No", "Repetir"] }];
@@ -199,11 +257,11 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
   } else if (c.ofertas.length >= 2 && nuevoFlete(texto) !== null) {
     const nuevo = nuevoFlete(texto)!;
     c.ofertas = c.ofertas.map((o) => (o.fleteCargoAgricultor > 0 ? { ...o, fleteCargoAgricultor: nuevo } : o));
-    out = [{ tipo: "aviso", texto: `Flete actualizado a ${clp(nuevo)}.` }, ...respuestaComparacion(c)];
+    out = [{ tipo: "aviso", texto: `Flete actualizado a ${clp(nuevo)}.` }, ...(await respuestaComparacion(c))];
   } else if (texto.length <= 80 && /rechaz/i.test(texto) && c.ofertas.length >= 2 && /(\d+[.,]?\d*)\s*%/.test(texto)) {
     c.rechazoSupuesto = Number(texto.match(/(\d+[.,]?\d*)\s*%/)![1].replace(",", ".")) / 100;
     c.rechazoConfirmado = true;
-    out = respuestaComparacion(c);
+    out = await respuestaComparacion(c);
   } else if (texto) {
     const ex = await extraerOfertas(c.estado === "esperando_datos" ? `${c.ofertas.length ? JSON.stringify({ ofertasPrevias: c.ofertas, volumenKg: c.volumenKg }) + "\n" : ""}${texto}` : texto);
     if (ex.ofertas.length) c.ofertas = ex.ofertas;
@@ -222,12 +280,13 @@ export async function procesarMensaje(e: Entrada): Promise<Respuesta[]> {
     } else if (!c.rechazoConfirmado && c.ofertas.some((o) => o.pagaSoloAceptado)) {
       out = preguntarRechazo(c);
     } else {
-      out = respuestaComparacion(c);
+      out = await respuestaComparacion(c);
     }
   } else {
-    out = [{ tipo: "texto", texto: "Hola, soy Trato Justo. Mándame las ofertas que tienes por tu cosecha y te digo cuál conviene." }];
+    out = [{ tipo: "texto", texto: "Mándame las ofertas que tienes por tu cosecha y te digo cuál conviene. También puedes decir \"mi acuerdo\" o \"repetir\"." }];
   }
 
+  c.ultimaRespuesta = out;
   await guardarConversacion(c);
   return out;
 }
