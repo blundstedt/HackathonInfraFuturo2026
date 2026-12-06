@@ -1,13 +1,16 @@
 // Servidor de ensayo local. Solo intercepta las lecturas del expediente sintético.
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { once } from "node:events";
 import next from "next";
 import { createInterface } from "node:readline";
 import { conciliarLiquidacion } from "../../../lib/motor/index.ts";
 
 export async function abrirEnsayo() {
-  const token = randomBytes(32).toString("base64url");
+  const token = randomBytes(32).toString("hex");
   const acuerdo = {
     casoId: "solo-prueba", volumenKg: 1250, fecha: "2026-12-05T12:00:00Z", version: 1,
     oferta: { comprador: { nombre: "Cooperativa Trigal de Prueba" }, producto: "trigo",
@@ -21,40 +24,57 @@ export async function abrirEnsayo() {
   const { casoId: _casoAcuerdo, ...acuerdoPublico } = acuerdo;
   let estado = "pendiente";
   const caso = "22222222-2222-4222-8222-222222222222";
-  const app = next({ dev: false, hostname: "127.0.0.1" });
-  await app.prepare();
-  const atender = app.getRequestHandler();
-  const servidor = createServer((req, res) => {
-    const esPanel = req.url === "/panel/expedientes/" + caso + "/datos";
-    if (req.url !== "/api/comprobante" && !esPanel) return atender(req, res);
-    res.setHeader("Cache-Control", "private, no-store");
-    const autorizado = esPanel ? req.headers.cookie === "ensayo=asesor"
-      : req.headers.authorization === "Bearer " + token && estado !== "vencido" && estado !== "revocado";
-    if (!autorizado) return res.writeHead(404).end();
+  const titular = "11111111-1111-4111-8111-111111111111";
+  const sesion = "wa_" + randomBytes(32).toString("hex");
+  const cookie = "acordao_historial=" + sesion;
+  const digest = createHash("sha256").update(token).digest("hex");
+  const upstream = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    const args = JSON.parse(Buffer.concat(body).toString() || "{}");
+    if (req.url === "/rest/v1/rpc/panel_wa_resolver") {
+      return res.end(JSON.stringify(args.p_sesion_digest === createHash("sha256").update(sesion).digest("hex") ? titular : null));
+    }
+    const esPanel = req.url === "/rest/v1/rpc/panel_personal_consultar";
+    const autorizado = esPanel ? args.p_usuario === titular && args.p_id === caso :
+      req.url === "/rest/v1/rpc/comprobante_leer" && args.p_digest === digest && !["vencido", "revocado"].includes(estado);
+    if (!autorizado) return res.end("null");
     const conciliacion = conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true });
     const { casoId: _casoLiquidacion, ...liquidacionPublica } = liquidacion;
     const revisado = estado !== "pendiente";
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ acuerdo: acuerdoPublico, liquidacion: revisado ? liquidacionPublica : null,
+    res.end(JSON.stringify({ ...(esPanel ? { caso_id: caso } : {}), acuerdo: acuerdoPublico, liquidacion: revisado ? liquidacionPublica : null,
       conciliacion: revisado ? conciliacion : null, reclamo: null }));
   });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  process.env.SUPABASE_URL = "http://127.0.0.1:" + upstream.address().port;
+  process.env.SUPABASE_PUBLISHABLE_KEY = "clave-publica-de-ensayo";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "clave-servidor-de-ensayo";
+  const app = next({ dev: false, hostname: "127.0.0.1" });
+  await app.prepare();
+  const servidor = createServer(app.getRequestHandler());
   servidor.listen(0, "127.0.0.1");
   await once(servidor, "listening");
   process.env.PORT = String(servidor.address().port);
   const origen = "http://127.0.0.1:" + process.env.PORT;
-  return { url: origen + "/trato/ver#" + token, panel: origen + "/trato/ver?caso=" + caso,
+  return { cookie, url: origen + "/trato/ver#" + token, panel: origen + "/trato/ver?caso=" + caso,
     ajustarPesaje(monto) {
       acuerdo.oferta.comprador.nombre = "Cooperativa de Ñuble 🌾";
       liquidacion.lineas = [liquidacion.lineas[0], { concepto: "Pesaje", monto: -monto }];
       liquidacion.totalPagado = 480000 - monto;
     },
     cambiar(valor) { estado = valor; },
-    async cerrar() { servidor.closeAllConnections(); servidor.close(); await app.close(); } };
+    async cerrar() { servidor.closeAllConnections(); servidor.close(); upstream.closeAllConnections(); upstream.close(); await app.close(); } };
 }
 
 if (import.meta.main) {
   const ensayo = await abrirEnsayo();
-  console.log("Trato sintético pendiente:", ensayo.url);
+  const temporal = await mkdtemp(join(tmpdir(), "acordao-pdf-"));
+  const enlace = join(temporal, "enlace.txt");
+  await writeFile(enlace, ensayo.url, { mode: 0o600 });
+  console.log("El enlace del ensayo local está en", enlace);
   console.log("Escribe confirmado, vencido o revocado. Escribe salir para terminar.");
   try {
     for await (const orden of createInterface({ input: process.stdin })) {
@@ -64,5 +84,5 @@ if (import.meta.main) {
         console.log("Estado:", orden);
       }
     }
-  } finally { await ensayo.cerrar(); }
+  } finally { await ensayo.cerrar(); await rm(temporal, { recursive: true, force: true }); }
 }

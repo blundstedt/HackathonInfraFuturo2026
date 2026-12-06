@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ejemploDeComprobante, cobrosParaReclamar } from "./trato/datos";
-import { clp } from "@/lib/motor";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { CabeceraPublica } from "./cabecera-publica";
 import s from "./portada.module.css";
 
 export const metadata: Metadata = {
@@ -14,27 +15,34 @@ const pasos = [
   ["Revisa el pago", "Manda una foto de la liquidación. Confirma la lectura y aclara si aceptaste cada descuento antes de preparar el reclamo."],
 ];
 
+async function AbrirWhatsApp() {
+  await connection();
+  const numero = (process.env.VONAGE_WHATSAPP_FROM ?? "").trim();
+  if (!/^[+]?[1-9]\d{7,14}$/.test(numero)) return null;
+  const enPruebas = new URL(process.env.VONAGE_MESSAGES_URL || "https://messages-sandbox.nexmo.com/v1/messages").hostname === "messages-sandbox.nexmo.com";
+  return <>
+    <a className={s.accion} href={`https://wa.me/${numero.replace(/^\+/, "")}`}>Abrir WhatsApp</a>
+    {enPruebas && <p>Este número de WhatsApp está en pruebas. Si es tu primera vez, pídele al equipo de Acordao el código para conectar tu celular.</p>}
+  </>;
+}
+
 export default function Home() {
-  const demo = ejemploDeComprobante("demo-cebolla");
-  const embalaje = cobrosParaReclamar(demo?.conciliacion)[0];
   return <main className={s.sitio}>
-    <header className={s.cabecera}><span className={s.firma}><span className="brote" aria-hidden="true" />Acordao AI</span>
-      <a href="#como-funciona">Cómo funciona</a></header>
+    <CabeceraPublica>
+      <a className={s.como} href="#como-funciona">Cómo funciona</a>
+      <Link className={s.entradaPanel} href="/panel">Mi historial <span aria-hidden="true">→</span></Link>
+    </CabeceraPublica>
     <section className={s.portada}>
-      <div><h1>Acordao AI</h1>
-        <h2>¿Te pagaron lo que acordaste?</h2>
-        <p>Compara ofertas por tu cosecha y revisa el pago con audios y fotos por WhatsApp.</p>
-        <p className={s.canal}><strong>WhatsApp de prueba</strong><br />Acceso pendiente de confirmación.</p>
-        <Link className={s.accion} href="/simulador">Abrir el simulador web <span aria-hidden="true">↗</span></Link>
+      <div><h1>¿Te pagaron lo que acordaste?</h1>
+        <p>Conversa con Acordao por WhatsApp para comparar ofertas por tu cosecha y revisar el pago. En Mi historial puedes volver a ver tus mensajes y los tratos que confirmaste.</p>
+
+        <Suspense><AbrirWhatsApp /></Suspense>
       </div>
-      {demo?.conciliacion && embalaje && <aside className={s.recibo}>
-        <p className={s.etiqueta}>Caso de ejemplo · Cebolla</p>
-        <h2>Liquidación de venta</h2>
-        <dl><div><dt>Pago acordado para los kilos aceptados</dt><dd>{clp(demo.conciliacion.netoEsperado)}</dd></div>
-          <div><dt>Pagado por el comprador</dt><dd>{clp(demo.conciliacion.netoPagado)}</dd></div></dl>
-        <div className={s.hallazgo}><strong>{clp(embalaje.encontrado ?? 0)}</strong><span>Cobro detectado en el ejemplo. El agricultor confirmó que nunca pactó el embalaje.</span></div>
-        <Link href="/trato/demo-cebolla">Ver el comprobante de ejemplo <span aria-hidden="true">→</span></Link>
-      </aside>}
+      <aside className={s.recibo}>
+        <h2>Tu historial</h2>
+        <p>Pídele el enlace privado al bot por WhatsApp para ver la conversación con Acordao, revisar tus liquidaciones y descargar los comprobantes de tus tratos.</p>
+        <Link href="/panel">Ver mi historial <span aria-hidden="true">→</span></Link>
+      </aside>
     </section>
     <section id="como-funciona" className={s.flujo}><h2>De la oferta al pago</h2>
       <ol>{pasos.map(([titulo, texto]) => <li key={titulo}><h3>{titulo}</h3><p>{texto}</p></li>)}</ol>

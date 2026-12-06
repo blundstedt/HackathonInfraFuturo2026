@@ -1,10 +1,15 @@
 // Webhook de WhatsApp vía el Messages Sandbox de Vonage. Usa la misma lógica del bot que el simulador.
 // Vonage exige un 200 rápido: se responde al tiro y el bot contesta después con la API de mensajes.
+import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { procesarMensaje, type Respuesta } from "@/lib/canal";
-import { esMensajeNuevo } from "@/lib/db";
-import { registrarTurno } from "@/lib/db/mensajes";
+import { emitirAccesoPanel, pideAccesoHistorial, solicitudHistorial } from "@/lib/canal/acceso-panel";
+import { enlaceComprobante } from "@/lib/canal/expediente";
+import { esMensajeNuevo, obtenerConversacion } from "@/lib/db";
+import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
+import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
 import { sintetizarVoz } from "@/lib/ia";
+import type { AdjuntoEntrante } from "@/lib/media/privados";
 import { subirNotaDeVoz, subirTarjeta, usarStorage } from "@/lib/media";
 import { GET as tarjeta } from "../tarjeta/route";
 
@@ -23,128 +28,194 @@ const tarjetas: Map<string, string> = ((globalThis as { __tarjetas?: Map<string,
 // Imágenes enviadas cuyo pie hay que mandar como texto si WhatsApp las rechaza.
 const respaldos: Map<string, { to: string; from: string; texto: string; origen: string }> = ((globalThis as { __respaldos?: Map<string, { to: string; from: string; texto: string; origen: string }> }).__respaldos ??= new Map());
 
-async function enviar(to: string, from: string, r: Respuesta, origen: string): Promise<void> {
+// Devuelve el message_uuid si Vonage aceptó el mensaje.
+async function enviar(to: string, from: string, r: Respuesta, origen: string, sinVistaPrevia = false): Promise<string | undefined> {
   const base = { to, from, channel: "whatsapp" };
   let respaldo: string | undefined;
   if (r.tipo === "imagen") {
     // El pie va como leyenda de la imagen. Si WhatsApp rechaza la imagen, se reenvía como texto (salvo que sea solo una etiqueta).
-    if (!r.pieOpcional) respaldo = r.pie;
-    const publica = usarStorage() ? await tarjetaEnStorage(r.url) : null;
-    if (publica) r = { ...r, url: publica };
-    else {
-      // En Vercel cada request puede caer en otra instancia: ahí los parámetros van en el mismo link.
+    if (!r.pieOpcional) respaldo = r.pie.split("\n\n", 1)[0];
+    if (usarStorage()) {
+      const firmada = await tarjetaEnStorage(r.url);
+      if (!firmada) return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
+      r = { ...r, url: firmada };
+    } else {
       const query = r.url.split("?")[1] ?? "";
-      const id = process.env.VERCEL ? Buffer.from(query).toString("base64url") : Math.random().toString(36).slice(2, 10);
-      if (!process.env.VERCEL) tarjetas.set(id, query);
-      r = { ...r, url: `${origen}/api/tarjeta/${id}.png` };
+      const id = randomUUID();
+      tarjetas.set(id, query);
+      setTimeout(() => tarjetas.delete(id), 10 * 60 * 1000).unref();
+      r = { ...r, url: origen + "/api/tarjeta/" + id + ".png" };
     }
   }
   const cuerpo =
     r.tipo === "imagen"
       ? { ...base, message_type: "image", image: { url: r.url, caption: r.pie } }
-      : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
-  const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-  if (res.ok && "voz" in r && r.voz) await enviarVoz(to, from, r.voz, origen);
-  if (!res.ok) {
-    console.error(`[vonage] envío ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    if (respaldo) await enviar(to, from, { tipo: "texto", texto: respaldo }, origen);
-  } else if (respaldo) {
-    const { message_uuid } = await res.json().catch(() => ({}));
-    if (message_uuid) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
+      : sinVistaPrevia
+        ? { ...base, message_type: "custom", custom: { type: "text", text: { body: r.texto, preview_url: false } } }
+        : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
+  const res = await fetch(API, {
+    method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  }).catch(() => null);
+  if (!res?.ok) {
+    console.error("[vonage] No se pudo entregar el mensaje.", res?.status);
+    return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
   }
+  if ("voz" in r && r.voz) {
+    await enviarVoz(to, from, r.voz, origen).catch(() => console.error("[vonage] No se pudo enviar la nota de voz."));
+  }
+  const { message_uuid } = (await res.json().catch(() => ({}))) as { message_uuid?: string };
+  if (message_uuid && respaldo) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
+  return message_uuid;
 }
 
 // Nota de voz corta con ElevenLabs, después del texto. Se genera antes de avisar a Vonage para que la descarga sea rápida.
 const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
 async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
   if (usarStorage()) {
-    const url = await subirNotaDeVoz(texto).catch((e) => (console.error(`[media] voz: ${e instanceof Error ? e.message : e}`), null));
-    if (url) return enviarAudio(to, from, url);
+    const url = await subirNotaDeVoz(texto).catch(() => (console.error("[vonage] No se pudo preparar el adjunto saliente."), null));
+    if (url) await enviarAudio(to, from, url);
+    return;
   }
   const audio = await sintetizarVoz(texto).catch(() => null);
   if (!audio) return;
-  const clave = Buffer.from(texto).toString("base64url");
+  const clave = randomUUID();
   audios.set(clave, audio);
-  setTimeout(() => audios.delete(clave), 10 * 60 * 1000);
+  setTimeout(() => audios.delete(clave), 10 * 60 * 1000).unref();
   await enviarAudio(to, from, `${origen}/api/voz/${clave}.mp3`);
 }
 
 async function enviarAudio(to: string, from: string, url: string): Promise<void> {
   await new Promise((ok) => setTimeout(ok, 1100));
   const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url } };
-  const res = await fetch(API, { method: "POST", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-  if (!res.ok) console.error(`[vonage] audio ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  if (!res.ok) console.error("[vonage] Vonage rechazó el envío.", res.status);
 }
 
-// Con MEDIA_STORAGE=1: genera la tarjeta acá mismo y la sube a Supabase. Si algo falla, se usa el link de siempre.
+// Renderiza la tarjeta en el servidor y devuelve un enlace temporal al objeto privado.
 async function tarjetaEnStorage(url: string): Promise<string | null> {
   try {
     const res = await tarjeta(new Request(`http://local${url}`));
     if (!res.ok) throw new Error(`tarjeta ${res.status}`);
     return await subirTarjeta(await res.arrayBuffer());
-  } catch (e) {
-    console.error(`[media] tarjeta: ${e instanceof Error ? e.message : e}`);
+  } catch {
+    console.error("[vonage] No se pudo preparar el adjunto saliente.");
     return null;
   }
 }
 
-async function bajarImagen(url: string) {
-  let res = await fetch(url);
-  if (!res.ok) res = await fetch(url, { headers: { Authorization: auth() } });
-  if (!res.ok) throw new Error(`No pude descargar la foto (${res.status}).`);
-  const mimeType = res.headers.get("content-type")?.split(";")[0] || "image/jpeg";
-  return { base64: Buffer.from(await res.arrayBuffer()).toString("base64"), mimeType };
-}
-
 export async function POST(request: Request) {
-  const m = await request.json().catch(() => null);
-  if (m?.status && !["submitted", "delivered", "read"].includes(m.status)) {
-    console.error(`[vonage] estado ${m.status}: ${JSON.stringify(m.error ?? m).slice(0, 300)}`);
+  const secreto = process.env.VONAGE_SIGNATURE_SECRET;
+  if (!secreto) {
+    console.error("[vonage] Falta el secreto para verificar el origen de los eventos.");
+    return new Response("servicio no disponible", { status: 503 });
+  }
+  const crudo = await request.text();
+  const problema = verificarFirma(request.headers.get("authorization"), crudo, secreto);
+  if (problema) {
+    console.error("[vonage] Evento sin firma válida.");
+    return new Response("firma inválida", { status: 401 });
+  }
+  let m;
+  try {
+    m = JSON.parse(crudo);
+  } catch {
+    return new Response("ok");
+  }
+
+  // Webhook de estado: aceptado, entregado, leído o rechazado. Se anota en el mensaje que lo originó.
+  if (m?.status && m.message_uuid) {
+    const estado = estadoDesdeVonage(m.status);
+    if (estado === "rechazada") console.error("[vonage] Vonage rechazó un envío.");
+    if (estado && estado !== "aceptada") after(() => marcarEnvioPorUuid(m.message_uuid, estado).catch(() => console.error("[vonage] No se pudo registrar el estado.")));
     const r = respaldos.get(m.message_uuid);
-    if (r && ["rejected", "undeliverable", "failed"].includes(m.status)) {
+    if (r && estado === "rechazada") {
       respaldos.delete(m.message_uuid);
       after(() => enviar(r.to, r.from, { tipo: "texto", texto: r.texto }, r.origen));
     }
+    return new Response("ok");
   }
   if (/^join\s/i.test(String(m?.text ?? ""))) return new Response("ok"); // el "join" del sandbox no es para el bot
-  if (!m || m.channel !== "whatsapp" || !m.from || !m.message_type || m.status) return new Response("ok"); // estados u otros eventos
-  if (m.message_uuid && !(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok"); // reintento de Vonage
+  if (!m || m.channel !== "whatsapp" || typeof m.from !== "string" || !m.from || !m.message_type) return new Response("ok"); // otros eventos
+  // Vonage reintenta si no recibe 200 a tiempo: el mismo message_uuid se procesa una sola vez.
+  if (!m.message_uuid) return new Response("ok");
+  if (!(await esMensajeNuevo(`vonage:${m.message_uuid}`))) return new Response("ok");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const origen = `${request.headers.get("x-forwarded-proto") ?? "https"}://${host}`;
   const cuerpo = String(m.text ?? "").trim();
-  console.log(`[vonage] ← ${m.from}: ${cuerpo || `[${m.message_type}]`}`);
+  const turnoId = `vonage:${m.message_uuid}`;
 
   after(async () => {
     let respuestas: Respuesta[];
+    let archivo: AdjuntoEntrante | undefined;
+    let lectura: string | undefined;
+    let claveTrato: string | undefined;
+    let nuevoAcuerdo: string | undefined;
     try {
-      const imagen = m.message_type === "image" && m.image?.url ? await bajarImagen(m.image.url) : undefined;
-      const audio = m.message_type === "audio" && m.audio?.url ? await bajarImagen(m.audio.url) : undefined;
+      const tipo = m.message_type;
+      const solicitaHistorial = tipo === "text" && pideAccesoHistorial(cuerpo);
+      if (solicitaHistorial && (await obtenerConversacion(m.from)).consentimiento) {
+        const enlace = await emitirAccesoPanel(m.from).catch(() => {
+          console.error("[vonage] No se pudo emitir el acceso al historial.");
+          return null;
+        });
+        const texto = enlace
+          ? `Abre tu historial con este enlace personal.\n${enlace}\nNo lo compartas.`
+          : `No pude generar el enlace ahora. Vuelve a escribirme «${solicitudHistorial}».`;
+        await enviar(m.from, m.to, { tipo: "texto", texto }, origen, Boolean(enlace));
+        return;
+      }
+      if (tipo === "image" || tipo === "audio") {
+        const url = m[tipo]?.url;
+        if (typeof url !== "string") throw new Error("Falta el adjunto.");
+        archivo = await descargarMedio(url, tipo, auth);
+      }
       respuestas = await procesarMensaje(
-        audio ? { telefono: m.from, audio } : imagen ? { telefono: m.from, imagen } : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo },
+        archivo && tipo === "audio" ? { telefono: m.from, audio: archivo }
+        : archivo ? { telefono: m.from, imagen: archivo }
+        : BOTON.test(cuerpo) ? { telefono: m.from, boton: normalizarBoton(cuerpo) } : { telefono: m.from, texto: cuerpo, solicitaHistorial },
+        (texto, clave) => { lectura = texto; claveTrato = clave; },
+        (clave) => { nuevoAcuerdo = clave; },
       );
-    } catch (e) {
-      respuestas = [{ tipo: "texto", texto: `Tuve un problema: ${e instanceof Error ? e.message : String(e)}` }];
+    } catch {
+      console.error("[vonage] No se pudo procesar el mensaje.");
+      respuestas = [{ tipo: "texto", texto: "Tuve un problema para leer tu mensaje. Intenta enviarlo de nuevo." }];
     }
-    // Historial para el panel: lo que mandó el agricultor y lo que respondió el bot (también "Repetir").
-    // El ID del mensaje de Vonage evita duplicados si Vonage reintenta.
-    const entrada = { direccion: "entrante" as const, tipo: String(m.message_type), contenido: cuerpo || null, detalle: m.message_type === "text" ? null : { url: m.image?.url ?? m.audio?.url ?? null } };
-    const salidas = respuestas.map((r) => ({
+    // Guardar el texto y el adjunto local, sin URLs del proveedor ni parámetros de tarjetas salientes.
+    const simulada = (r: Respuesta) => r.tipo === "aviso" && r.texto.startsWith("[SIMULADO]");
+    const leyenda = typeof m.image?.caption === "string" ? m.image.caption.trim() : "";
+    const entrada = {
+      direccion: "entrante" as const, tipo: String(m.message_type),
+      contenido: (m.message_type === "audio" ? lectura : cuerpo || leyenda) || null,
+      detalle: { message_uuid: m.message_uuid, ...(m.message_type === "image" && lectura ? { interpretacion: lectura } : {}) },
+    };
+    const enlace = nuevoAcuerdo ? await enlaceComprobante(m.from, nuevoAcuerdo) : null;
+    const comprobante = enlace ? { tipo: "texto" as const, texto: "Enlace a tu comprobante." } : null;
+    const mensajes = comprobante ? [...respuestas, comprobante] : respuestas;
+    const salidas = mensajes.map((r) => ({
       direccion: "saliente" as const,
       tipo: r.tipo,
       contenido: r.tipo === "imagen" ? r.pie : r.texto,
-      detalle: r.tipo === "botones" ? { botones: r.botones } : r.tipo === "imagen" ? { url: r.url } : null,
+      detalle: { estado: simulada(r) ? "simulada" : "preparada", ...(simulada(r) ? { simulado: true } : {}), ...(r.tipo === "botones" ? { botones: r.botones } : {}) },
     }));
-    await registrarTurno(m.from, entrada, salidas, `vonage:${m.message_uuid ?? Date.now()}`).catch((e) => console.error(`[vonage] registrarTurno: ${String(e).slice(0, 200)}`));
-    for (const r of respuestas) {
-      if (r.tipo === "aviso" && r.texto.startsWith("[SIMULADO]")) continue; // la copia a la persona de confianza sigue simulada
-      await enviar(m.from, m.to, r, origen);
+    await registrarTurno(m.from, entrada, salidas, turnoId, archivo, nuevoAcuerdo ?? claveTrato)
+      .catch(() => console.error("[vonage] No se pudo registrar el turno."));
+    for (const [i, r] of mensajes.entries()) {
+      if (simulada(r)) continue; // la copia a la persona de confianza es simulada: no se envía
+      const salida = enlace && r === comprobante ? { ...comprobante, texto: `Tu comprobante: ${enlace}` } : r;
+      const uuid = await enviar(m.from, m.to, salida, origen).catch(() => {
+        console.error("[vonage] No se pudo enviar el mensaje.");
+        return undefined;
+      });
+      await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+        .catch(() => console.error("[vonage] No se pudo registrar el envío."));
       await new Promise((ok) => setTimeout(ok, 1100)); // el sandbox permite 1 mensaje por segundo
     }
   });
   return new Response("ok");
 }
 
-// Webhook de estado (entregado, leído): solo se confirma.
+// Vonage solo usa POST; se deja el GET para comprobar que la ruta responde.
 export async function GET() {
   return new Response("ok");
 }

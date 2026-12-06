@@ -1,32 +1,17 @@
+import { digestSesionWhatsApp } from "../auth/bearer.ts";
+import { leerAdjunto } from "../media/privados.ts";
 import { rpc } from "./supabase.ts";
 
 const uuidPanel = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 async function verificarSesionPanel(autorizacion: string | null): Promise<string | null> {
   const token = autorizacion?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!token) return null;
-
-  const proyecto = process.env.SUPABASE_URL;
-  const clave = process.env.SUPABASE_PUBLISHABLE_KEY;
-  if (!proyecto || !clave) throw new Error("Falta la configuración de Supabase Auth.");
-  const base = new URL(proyecto);
-  if (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))) {
-    throw new Error("Supabase remoto requiere HTTPS.");
-  }
-  const respuesta = await fetch(new URL("/auth/v1/user", base), {
-    headers: { apikey: clave, Authorization: `Bearer ${token}` },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if ([400, 401, 403].includes(respuesta.status)) return null;
-  if (!respuesta.ok) throw new Error(`Supabase Auth no respondió correctamente (HTTP ${respuesta.status}).`);
-  const usuario = await respuesta.json();
-  if (typeof usuario?.id !== "string" || !uuidPanel.test(usuario.id)) {
-    throw new Error("Supabase Auth devolvió una identidad inválida.");
-  }
-  return usuario.role === "authenticated" && usuario.is_anonymous === false ? usuario.id : null;
+  const digest = token && digestSesionWhatsApp(token);
+  if (!digest) return null;
+  const id = await rpc<string | null>("panel_wa_resolver", { p_sesion_digest: digest });
+  if (id === null) return null;
+  if (typeof id !== "string" || !uuidPanel.test(id)) throw new Error("Sesión de historial inválida.");
+  return id;
 }
 
 const recursos = new Set(["agricultores", "tratos", "liquidaciones", "reclamos", "cargos", "precios", "metricas"]);
@@ -36,8 +21,15 @@ const json = (datos: unknown, status = 200) =>
 
 export async function servirPanel(request: Request, ruta: string[]) {
   try {
-    const asesor = await verificarSesionPanel(request.headers.get("authorization"));
-    if (!asesor) return json({ error: "Sin autorización" }, 401);
+    const usuario = await verificarSesionPanel(request.headers.get("authorization"));
+    if (!usuario) return json({ error: "Sin autorización" }, 401);
+
+    const [recurso, id] = ruta;
+    if (recurso === "medios" && ruta.length === 2 && uuidPanel.test(id)) {
+      const archivo = await rpc<string | null>("panel_personal_medio", { p_usuario: usuario, p_mensaje: id });
+      if (!archivo) return json({ error: "Adjunto no encontrado" }, 404);
+      return await leerAdjunto(archivo, request.headers.get("range"));
+    }
 
     const query = new URL(request.url).searchParams;
     const limite = Number(query.get("limit") ?? 100);
@@ -46,7 +38,6 @@ export async function servirPanel(request: Request, ruta: string[]) {
       return json({ error: "Paginación inválida" }, 400);
     }
 
-    const [recurso, id] = ruta;
     const detalle = ruta.length === 2 && uuidPanel.test(id) ? detalles.get(recurso) : undefined;
     if (!detalle && (ruta.length !== 1 || !recursos.has(recurso))) {
       return json({ error: "Recurso desconocido" }, 404);
@@ -59,8 +50,8 @@ export async function servirPanel(request: Request, ruta: string[]) {
       return json({ error: "Semana inválida" }, 400);
     }
 
-    const datos = await rpc<unknown>("panel_consultar", {
-      p_asesor: asesor,
+    const datos = await rpc<unknown>("panel_personal_consultar", {
+      p_usuario: usuario,
       p_recurso: detalle ?? recurso,
       p_id: detalle ? id : null,
       p_limite: limite,

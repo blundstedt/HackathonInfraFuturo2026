@@ -7,7 +7,7 @@ export function tieneSupabase(): boolean {
   return Boolean(url && clave);
 }
 
-export async function supabase<T>(ruta: string, opciones: RequestInit = {}): Promise<T> {
+export async function respuestaSupabase(ruta: string, opciones: RequestInit = {}): Promise<Response> {
   if (!tieneSupabase()) throw new Error("Faltan las credenciales de Supabase.");
   const base = new URL(process.env.SUPABASE_URL!);
   if (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))) {
@@ -18,9 +18,13 @@ export async function supabase<T>(ruta: string, opciones: RequestInit = {}): Pro
   headers.set("apikey", clave);
   // Las claves opacas sb_secret_ se autentican en el gateway por apikey.
   if (!clave.startsWith("sb_secret_")) headers.set("Authorization", `Bearer ${clave}`);
-  const respuesta = await fetch(new URL(ruta, base), {
+  return fetch(new URL(ruta, base), {
     ...opciones, headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
   });
+}
+
+export async function supabase<T>(ruta: string, opciones: RequestInit = {}): Promise<T> {
+  const respuesta = await respuestaSupabase(ruta, opciones);
   if (!respuesta.ok) throw new Error(`Supabase no pudo completar la operación (HTTP ${respuesta.status}).`);
   const body = await respuesta.text();
   return body ? JSON.parse(body) as T : undefined as T;

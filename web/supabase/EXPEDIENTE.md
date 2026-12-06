@@ -4,31 +4,45 @@
 
 El UUID estable es `casos.id`, expuesto como `caso_id` en el panel. `tratos[].id` identifica una versión. La clave privada `acuerdo.casoId` del bot se resuelve junto con el teléfono exacto del canal. Puede contener ese teléfono. La proyección de `bot_conversaciones` crea el caso al guardar el acuerdo con consentimiento.
 
-Aref llama desde el servidor, después de persistir el turno confirmado y verificar el origen del mensaje, a `emitirComprobante(telefono, claveTrato)` en `web/lib/db/comprobantes.ts`. Devuelve `{caso_id, token, expira_en}` o `null` si no hay trato autorizado. `revocarComprobante(token)` invalida ese enlace. El token aleatorio dura siete días. Entregar por WhatsApp usando un fragmento de URL, por ejemplo `/trato/ver#<token>`, cuando Maxi habilite la página. Mantener el token fuera de las tablas de mensajes, respuestas persistidas, telemetría y logs.
+Tras verificar el origen del mensaje y guardar el turno, el canal puede llamar a `emitirComprobante(telefono, claveTrato)` en `web/lib/db/comprobantes.ts`. Devuelve `{caso_id, token, expira_en}` cuando hay un trato autorizado. El token aleatorio dura siete días y se entrega al agricultor por WhatsApp como fragmento, por ejemplo `/trato/ver#<token>`. `revocarComprobante(token)` invalida ese enlace. Mantén el token fuera de tablas, respuestas persistidas, telemetría y logs.
 
 ## Lectura del panel
 
-El servidor de Next obtiene el access_token de la sesión individual de Supabase Auth y envía `Authorization: Bearer <access_token>` en cada llamada. La API valida la sesión con Supabase Auth. La aplicación elige cómo conservarla en su login. La API no lee cookies. Sólo se consultan los agricultores asignados a ese usuario en `panel_carteras(asesor_id, agricultor_id)`.
+El acceso de un toque descrito aquí es el contrato objetivo. Su publicación requiere integrar la migración 0014 y probar el canje desde el webhook firmado en el despliegue.
 
-GET bajo `/api/panel/` conserva las rutas y formas de listas descritas en `web/lib/db/tipos.ts`: agricultores, agricultores/{uuid}, tratos, liquidaciones, cargos y reclamos. Las tres métricas operativas se calculan sobre esa misma cartera. Precios es una referencia común autenticada. Una cartera vacía devuelve listas vacías y métricas en cero. Mantener la demo visual identificada como ficticia y separada del modo conectado.
+Escribe **Mi historial** al bot o usa el botón de la portada que prepara ese mensaje. El webhook autentica el remitente y envía a su chat un enlace de cinco minutos, válido una sola vez. Al abrir `/panel/abrir#<ticket>`, el navegador canjea el ticket y obtiene una cookie HttpOnly de 24 horas. Cerrar sesión invalida esa credencial en la base. Para volver a entrar basta con pedir otro enlace al bot.
 
-`GET /api/panel/expedientes/{caso_id}` devuelve `{caso_id, acuerdo, liquidacion, conciliacion, reclamo}`. El panel abre el detalle por ese UUID. El agricultor y el asesor consultan el mismo estado comercial con credenciales independientes. Un asesor no recibe el token enviado por WhatsApp.
+Las RPC `panel_wa_emitir`, `panel_wa_canjear`, `panel_wa_resolver` y `panel_wa_salir` están reservadas al servidor. La base guarda únicamente resúmenes SHA-256. En cada lectura comprueba la sesión, el agricultor vinculado y su consentimiento. Un enlace de comprobante autoriza únicamente su trato; abrirlo no inicia una sesión en el historial.
+
+`GET /api/panel/*` admite la cookie del portal o, para clientes autorizados, `Authorization: Bearer <access_token>`. Las listas y la cronología admiten `limit` (1–250, 100 por defecto) y `offset` (desde cero). `agricultores` contiene un máximo de un titular. Las métricas se calculan con sus tratos. Con un teléfono confirmado que aún carece de actividad, las listas comerciales quedan vacías y las métricas en cero. `precios` ofrece la referencia ODEPA que comparten las sesiones autenticadas.
+
+`GET /api/panel/expedientes/{caso_id}` devuelve `{caso_id, acuerdo, liquidacion, conciliacion, reclamo}`. El panel abre el detalle por ese UUID. En la cronología aparecen el texto, la transcripción o los resultados que quedaron registrados. Un mensaje de voz o una foto puede figurar sin su archivo original disponible. El historial comienza con los mensajes que el canal pudo registrar.
+
+### Habilitar en un preview
+
+1. Conecta el preview a un proyecto Supabase de desarrollo y configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` de ese proyecto. Aplica las migraciones pendientes en orden hasta la versión 0014.
+2. Configura el webhook firmado de Vonage y el origen HTTPS del panel. Verifica desde el teléfono autorizado que el enlace abre el historial una vez y que caduca tras cinco minutos.
+3. Configura `PANEL_MODO=real` para probar el historial privado. Deja `PANEL_API_ORIGIN` sin definir cuando el panel y su API están en el mismo despliegue. Los ejemplos y el simulador se usan en un entorno de ensayo aislado con `PANEL_MODO=demo`.
+4. Usa dos cuentas de prueba en perfiles de navegador distintos. Confirma que cada sesión abra su propio trato y que las URLs de la otra devuelvan HTTP 404. Cierra sesión y vuelve a consultar el expediente para verificar que requiere acceso.
 
 ## Lectura del comprobante y PDF
 
-`GET /api/comprobante`, con `Authorization: Bearer <token opaco>`, devuelve las mismas cuatro secciones comerciales, sin `caso_id`. Maxi toma el token del fragmento en el navegador y lo pasa en la cabecera también al generar el PDF. Usar `private, no-store` para toda respuesta privada.
+El agricultor puede abrir un expediente desde su sesión del panel o desde el comprobante que recibió por WhatsApp. `GET /api/comprobante` con `Authorization: Bearer <token opaco>` devuelve las mismas cuatro secciones comerciales sin `caso_id`. El navegador lee el token del fragmento y lo pasa en la cabecera. La descarga desde el panel usa la cookie y `/trato/ver/reclamo?caso=<caso_id>`. La descarga desde el enlace usa el bearer opaco en `/trato/ver/reclamo`. Cada descarga revalida el acceso. Las respuestas privadas llevan `private, no-store`.
 
-El acuerdo corresponde a la última versión y la liquidación a la última confirmada. Su conciliación y reclamo pertenecen a esa misma liquidación. Si el agricultor ya confirmó las cifras y todavía está respondiendo si un cargo estaba acordado, la liquidación ya se puede leer. La conciliación y el reclamo siguen en `null` hasta que termine esa revisión. Las formas comerciales siguen `web/lib/tipos.ts` sin identificadores internos, RUT ni transcripción. El reclamo contiene `concepto: string, monto: number, texto: string | null, recuperado: number`. Todos los montos son CLP. Una sección pendiente vale `null`; una sección conocida sin observaciones contiene `[]`. Un cargo detectado y el dinero recuperado son campos distintos.
+El expediente devuelve la última versión del acuerdo y la última liquidación confirmada. La conciliación y el reclamo corresponden a esa liquidación. Después de confirmar las cifras, la liquidación queda visible. La conciliación y el reclamo aparecen una vez que el agricultor termina de revisar si el cargo estaba pactado. Las formas comerciales siguen `web/lib/tipos.ts` y omiten identificadores internos, RUT y transcripciones. El reclamo contiene `concepto: string, monto: number, texto: string | null, recuperado: number`. Todos los montos se expresan en CLP. Una sección pendiente vale `null`. Para una sección conocida sin observaciones se devuelve `[]`. El cargo detectado y el dinero efectivamente recuperado se registran por separado.
 
 | Situación | HTTP |
 | --- | --- |
-| Sesión de asesor ausente o inválida | 401 |
+| Sesión de WhatsApp ausente o inválida en la API del panel, el JSON o los medios privados | 401 |
+| Descarga privada de PDF sin permiso | 404 |
 | Detalle ajeno, inexistente o expediente sin acuerdo | 404 |
 | Comprobante sin token válido, vencido o revocado | 404 |
 | Falla del servicio de datos o identidad | 503 |
 | Trato con secciones pendientes | 200 |
 
-## Ejemplos ficticios del detalle del asesor
+## Ejemplos sintéticos del contrato
+
+Estos datos son fixtures de prueba. El historial privado se carga a partir de los datos del titular.
 
 ### Trato pendiente de liquidación
 
@@ -140,28 +154,19 @@ foreach ($archivo in (Get-ChildItem supabase/tests/*.sql | Sort-Object Name)) {
 node --experimental-strip-types supabase/tests/contrato.mjs | psql -X -v ON_ERROR_STOP=1
 ```
 
-Las pruebas SQL crean datos ficticios dentro de transacciones y hacen rollback. La última reproduce el guardado del bot y compara ambos lectores con los dos ejemplos publicados arriba.
+Las pruebas SQL crean datos sintéticos en transacciones y hacen rollback. El contrato generado reproduce el guardado por WhatsApp y compara el panel y el comprobante con los dos ejemplos publicados arriba. La semilla y las pruebas pertenecen a una base aislada de desarrollo.
 
-### Dos asesores en un preview de desarrollo
+### Tres números en una prueba de aislamiento
 
-1. Conectar ese despliegue a su propio proyecto Supabase de pruebas. Crear dos usuarios de email en Auth, A y B. Preparar dos agricultores sintéticos con consentimiento, con teléfonos de prueba en formato internacional y un acuerdo por persona.
-2. Desde el SQL Editor de desarrollo insertar en `panel_carteras(asesor_id, agricultor_id)` la pareja (UUID de Auth de A, UUID del agricultor A) y la pareja equivalente para B. La seed de demostración usa identificadores de teléfono no operativos y queda fuera de las métricas.
-3. Iniciar una sesión normal con cada cuenta, en perfiles de navegador separados si está disponible la UI de login. Para probar solo la API, obtener el `access_token` de cada sesión de prueba desde el cliente Supabase y enviarlo como bearer por HTTPS. Guardar las credenciales en el gestor local de secretos.
-4. Leer `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` con cada sesión. En ambos sentidos, consultar el detalle del agricultor y el expediente de la otra cartera debe dar 404. Repetir la lectura propia y verificar 200. Una sesión inválida devuelve 401.
-5. Como servidor del canal emitir un comprobante para A, consultar su API, revocar el token y repetir la lectura. Verificar el acuerdo, los importes y la respuesta 404 después de revocarlo. Los tests SQL también ajustan el vencimiento para probar caducidad sin esperar siete días.
+1. Confirma el número de cada agricultor en una sesión independiente. Para A y B, crea un trato por teléfono en el mismo entorno de pruebas y acepta el consentimiento en WhatsApp. Deja C sin tratos ni mensajes guardados.
+2. Abre el historial de A y B. Verifica que `agricultores`, `tratos`, `liquidaciones`, `cargos`, `reclamos` y `metricas` incluyan solo datos propios. C debe ver el historial vacío.
+3. Copia la URL de un trato propio al otro perfil y comprueba que el detalle, el JSON y el PDF devuelvan 404. La sesión propia debe poder abrir el trato. Un bearer de sesión inválido devuelve 401 en la API del panel.
+4. Emite un comprobante de A, verifica las cifras y revoca ese enlace. Reintenta con la misma credencial para confirmar el 404. Las pruebas SQL también cubren la caducidad y el retiro de consentimiento.
 
 ## Retiro y borrado
 
-La retirada del consentimiento cierra las lecturas de la cartera y del comprobante. Al confirmar el borrado de un trato queda inhabilitado su UUID para ambas lecturas. El borrado cubre los datos comerciales del trato. En la cronología pueden quedar mensajes históricos que el canal guardó solo por agricultor, sin `caso_id`. El borrado íntegro de esa conversación requiere identificar sus mensajes en origen.
+La retirada del consentimiento cierra las lecturas del historial y del comprobante. Al confirmar el borrado de un trato, su UUID deja de abrirse en ambas lecturas. El borrado cubre los datos comerciales y los mensajes asociados al trato. Pueden quedar mensajes del mismo agricultor que se guardaron sin `caso_id`. Para borrar también esos mensajes, hay que identificar la conversación en origen.
 
-## Identidad futura del agricultor
+## Identidad del agricultor
 
-La identidad estable será `agricultores.id`. Registrar la asociación con el teléfono verificado en E.164, su vigencia y la evidencia del consentimiento en WhatsApp. La proyección actual usa el valor exacto guardado por el proveedor. Para los históricos con y sin prefijo +, inventariar y revisar coincidencias antes de imponer unicidad sobre el número normalizado.
-
-Supabase Auth por OTP comprobará el control actual del teléfono. Vincular el UUID de Auth al agricultor después de verificar su identidad. En teléfonos compartidos o reasignados, el asesor debe confirmar a qué persona corresponde el acceso. Cerrar el vínculo anterior y revocar sus sesiones y comprobantes antes de una reasignación. Mantener el consentimiento para recordatorios independiente del consentimiento comercial y del acceso al expediente.
-
-## Habilitación del canal
-
-Aref debe verificar el mensaje entrante antes de identificar al agricultor o descargar medios. En el entorno conectado, habilitar únicamente webhooks autenticados. Emitir después de que `guardarConversacion` complete la proyección, y añadir el enlace a la entrega de WhatsApp después de registrar el turno, para que el bearer quede fuera de `ultimaRespuesta` y de la cronología. Un enlace nuevo es una credencial independiente para el mismo trato. Para retirar un enlace conocido, llamar a `revocarComprobante(token)`. Si el agricultor perdió el teléfono, el administrador puede revocar todos los enlaces del trato en Supabase con `update public.comprobantes set revocado_en = now() where caso_id = :uuid_del_trato and revocado_en is null`, tras verificar al titular. La pérdida del consentimiento inhabilita también la lectura.
-
-Benjamín abre el comprobante con la sesión del asesor en `/trato/ver?caso=<UUID>`. Maxi usa `/api/comprobante` para la lectura del agricultor por fragmento, y el adaptador autenticado del panel para el asesor. Cada descarga de PDF vuelve a verificar el acceso.
+En el modelo anterior, la migración 0011 conserva un vínculo por número canónico para la cuenta de Auth y el agricultor. Una cuenta existente sin teléfono confirmado queda sin historial. Si cambia el teléfono, expira la autorización de ese vínculo hasta comprobar de nuevo el número original. Una nueva cuenta creada con un número ya vinculado queda sin acceso al historial anterior. Los duplicados históricos quedan pendientes de revisión aun si más tarde desaparece una de las filas. Una reasignación requiere comprobar la identidad del titular y resolver el vínculo operativamente. El consentimiento para recordatorios se registra por separado.

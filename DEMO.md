@@ -1,10 +1,10 @@
 # Demo de Acordao AI · 3 minutos
 
-Don Luis es un personaje del caso sintético de la cebolla. Una persona narra y otra maneja el teléfono. El recorrido de ensayo usa el simulador. Presenta WhatsApp en vivo cuando Aref confirme el acceso y el equipo repita el caso en ese teléfono.
+Don Luis es un personaje del caso sintético de la cebolla. Una persona narra y otra maneja el teléfono. Ensaya con datos ficticios en un entorno aislado. Usa WhatsApp en vivo cuando el equipo haya repetido el caso en el teléfono que irá al escenario.
 
 ## Antes de subir al escenario
 
-Abre [las seis láminas](docs/pitch-acordao.pdf) y deja [el video de respaldo](docs/respaldo-cebolla.mp4) descargado. Abre el simulador desde la portada. Para la prueba en WhatsApp, usa el acceso vigente que confirme Aref. Ten a mano la foto sintética de `web/lib/ia/fixtures/liquidacion-cebolla.png`. Ensaya con una conversación de prueba nueva. Si el canal o la IA fallan, anuncia «Video de respaldo del simulador, caso sintético de cebolla» y reproduce el MP4. El video lleva subtítulos en pantalla.
+Abre [las seis láminas](docs/pitch-acordao.pdf) y prepara [el video de respaldo](docs/respaldo-cebolla.mp4). Usa el simulador en un entorno aislado con `PANEL_MODO=demo`. Para ensayar el historial privado, usa un entorno de pruebas con `PANEL_MODO=real` y un número de prueba que pueda recibir su código. Ten a mano la foto sintética de `web/lib/ia/fixtures/liquidacion-cebolla.png`. Si el canal falla, explica que el video reproduce el caso sintético del simulador.
 
 ## Guion y acciones
 
@@ -15,7 +15,7 @@ Abre [las seis láminas](docs/pitch-acordao.pdf) y deja [el video de respaldo](d
 | 0:55–1:20 | Comparación y tarjeta del trato. | «Con ese rechazo y después del flete, Valle Sur dejaría $2.757.600 y Don Pato $2.700.000». Confirmar “Sí” a Valle Sur. Mostrar la tarjeta. «Aquí quedaron el precio, los kilos y quién paga el viaje». |
 | 1:20–1:50 | Foto de la liquidación. | Adjuntar la foto. «Llegaron 9.000 kilos y rechazaron 360. Aquí el comprador registra $2.851.200 de pago». Revisar la lectura y confirmarla con “Sí”. Dejar que se vea la segunda pregunta, sobre el embalaje. |
 | 1:50–2:20 | Hallazgo y mensaje para el comprador. | Responder “No” al embalaje. «Por los kilos aceptados correspondían $2.937.600. El motor encontró $86.400 de embalaje fuera del trato. El flete se pagaba aparte». Pedir el reclamo con “Sí” y mostrar el texto que don Luis puede reenviar. |
-| 2:20–2:40 | Láminas 3 y 4. | «En el comprobante de ejemplo se ven los kilos y el pago. Abramos el PDF y busquemos el mismo embalaje de $86.400. Es un cobro detectado. Solo registramos recuperación cuando se acredita una devolución». |
+| 2:20–2:40 | Láminas 3 y 4. | «Don Luis también puede abrir su historial con el mismo número de WhatsApp. Vemos el trato guardado y el mismo embalaje de $86.400 en el comprobante. La devolución se registra cuando se acredita». Abrir el trato y el PDF si el entorno de ensayo está conectado. |
 | 2:40–3:00 | Láminas 5 y 6. | «Queremos probarlo con una cooperativa o un equipo municipal. Nuestra hipótesis es que la institución financie el servicio para sus agricultores. En el piloto mediremos casos confirmados y devoluciones efectivas. Somos Aref, Daniel, Maxi y Benjamín». |
 
 ## Para las preguntas del jurado
@@ -27,8 +27,8 @@ Abre [las seis láminas](docs/pitch-acordao.pdf) y deja [el video de respaldo](d
 - **¿Qué respalda el reclamo?** El mensaje pide revisar el descuento con el acuerdo adjunto. La aplicación de la Ley 20.656 depende de la regulación por producto. [Texto de la ley, artículo 1](https://www.bcn.cl/leychile/navegar?idNorma=1048555).
 - **¿Quién paga?** El modelo propuesto es institucional. La disposición a pagar y el costo por agricultor se validarían en el piloto.
 
-## Enlace del comprobante
+## Comprobante e historial en el ensayo
 
-En la prueba integrada, crea un trato sintético nuevo. Abre el enlace de WhatsApp (`/trato/ver#…`) y el del mismo trato en el panel con la sesión del asesor. El QR conserva el acceso de quien lo abre. Compara comprador, kilos y líneas entre las dos vistas. Con la liquidación pendiente debe verse el acuerdo. Tras confirmar un cobro fuera del trato, abre el PDF desde la misma página. Pide a Daniel revocar el enlace y intenta descargar el PDF de nuevo desde la pestaña que quedó abierta. Comprueba que la solicitud devuelve 404 incluso con la credencial anterior.
+Crea un trato sintético nuevo en el entorno aislado. Abre el enlace de WhatsApp (`/trato/ver#…`). Desde el mismo chat, pide **Mi historial**, abre el enlace privado y selecciona ese trato. Compara comprador, kilos y líneas. En el estado pendiente se ve el acuerdo. Tras confirmar el cobro fuera de lo pactado, abre el PDF disponible. Repite con otra cuenta y verifica que la URL, el JSON y el PDF del primer agricultor devuelvan 404.
 
-Para ensayar la web existen `/trato/demo-cebolla-pendiente` y `/trato/demo-cebolla`. Identifica ambas vistas como ejemplos de cebolla. Usa el caso de trigo del ensayo local para comprobar que cambian el comprador, los kilos y los importes. Hasta repetir la prueba con el expediente desplegado, presenta la apertura desde WhatsApp y el panel como integración pendiente.
+En `PANEL_MODO=demo`, los ejemplos de cebolla pendiente y confirmada quedan disponibles para el ensayo. Usa el caso de trigo para verificar que comprador, kilos e importes cambian según los datos. Para probar revocación, retira el token de WhatsApp de la cuenta de pruebas y repite su descarga. El enlace revocado devuelve 404 y el titular conserva su acceso al trato desde el panel mientras el consentimiento siga vigente.

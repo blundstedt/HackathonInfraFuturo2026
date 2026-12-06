@@ -1,23 +1,14 @@
--- Ejecutar después de aplicar todas las migraciones, con un rol administrador.
+-- Ejecutar con todas las migraciones en una base de pruebas.
 begin;
 
-insert into auth.users(id, role) values
-  ('c0110000-0000-4000-8000-000000000001','authenticated'),
-  ('c0110000-0000-4000-8000-000000000002','authenticated'),
-  ('c0110000-0000-4000-8000-000000000003','authenticated');
 insert into agricultores(id, telefono, nombre, consentimiento_at) values
   ('c0120000-0000-4000-8000-000000000001','+12025550121','Panel fixture A',now()),
   ('c0120000-0000-4000-8000-000000000002','+12025550122','Panel fixture B',now()),
   ('c0120000-0000-4000-8000-000000000003','demo-acordao-panel-fixture','Panel fixture demo',now()),
   ('c0120000-0000-4000-8000-000000000004','sim:c0120000-0000-4000-8000-000000000004','Panel fixture sim',now()),
-  ('c0120000-0000-4000-8000-000000000005','demo','Panel fixture legacy',now());
-insert into panel_carteras(asesor_id, agricultor_id) values
-  ('c0110000-0000-4000-8000-000000000001','c0120000-0000-4000-8000-000000000001'),
-  ('c0110000-0000-4000-8000-000000000001','c0120000-0000-4000-8000-000000000003'),
-  ('c0110000-0000-4000-8000-000000000001','c0120000-0000-4000-8000-000000000004'),
-  ('c0110000-0000-4000-8000-000000000001','c0120000-0000-4000-8000-000000000005'),
-  ('c0110000-0000-4000-8000-000000000002','c0120000-0000-4000-8000-000000000002');
-
+  ('c0120000-0000-4000-8000-000000000005','demo','Panel fixture legacy',now()),
+  ('c0120000-0000-4000-8000-000000000006','+12025550124','Panel fixture sin verificar',now()),
+  ('c0120000-0000-4000-8000-000000000007','+12025550125','Panel fixture sin usuario',now());
 do $$
 declare
   a uuid;
@@ -44,6 +35,11 @@ begin
   end loop;
 end $$;
 
+insert into mensajes(agricultor_id,caso_id,direccion,tipo,contenido) values
+  ('c0120000-0000-4000-8000-000000000001',null,'entrante','texto','Mensaje propio sin trato'),
+  ('c0120000-0000-4000-8000-000000000002',null,'entrante','texto','Mensaje ajeno sin trato'),
+  ('c0120000-0000-4000-8000-000000000001','c0130000-0000-4000-8000-000000000002','entrante','texto','Mensaje de trato ajeno');
+
 -- Una observación histórica puede tener dos claves foráneas válidas que discrepan.
 with lectura_ajena as (
   insert into liquidaciones(caso_id,datos)
@@ -56,20 +52,36 @@ from lectura_ajena;
 
 do $$
 declare
-  firma text := 'public.panel_consultar(uuid,text,uuid,integer,bigint,text,date)';
+  firma text := 'public.panel_personal_consultar(uuid,text,uuid,integer,bigint,text,date)';
 begin
   if has_function_privilege('anon',firma,'execute') or has_function_privilege('authenticated',firma,'execute')
     or has_table_privilege('authenticated','public.panel_carteras','select,insert')
-    or has_table_privilege('anon','public.panel_cartera_operativa','select') then
+    or has_schema_privilege('authenticated','panel_identidad','usage')
+    or has_table_privilege('service_role','panel_identidad.usuarios','select,insert')
+    or has_table_privilege('service_role','public.panel_carteras','select')
+    or to_regprocedure('public.panel_consultar(uuid,text,uuid,integer,bigint,text,date)') is not null then
     raise exception 'El cliente puede consultar el alcance o ejecutar el RPC';
   end if;
 end $$;
 
 set local role service_role;
+
+do $$
+begin
+  if not panel_wa_emitir('12025550121',repeat('d1',32))
+    or not panel_wa_emitir('+12025550122',repeat('d2',32))
+    or not panel_wa_canjear(repeat('d1',32),repeat('c1',32))
+    or not panel_wa_canjear(repeat('d2',32),repeat('c2',32))
+    or panel_wa_emitir('+12025550123',repeat('d3',32))
+    or panel_wa_emitir('demo',repeat('d4',32)) then
+    raise exception 'La emisión debe encontrar sólo titulares con un teléfono y consentimiento';
+  end if;
+  perform set_config('prueba.wa_titular', panel_wa_resolver(repeat('c1',32))::text, true);
+end $$;
 do $$
 declare
-  ana uuid := 'c0110000-0000-4000-8000-000000000001';
-  bea uuid := 'c0110000-0000-4000-8000-000000000002';
+  ana uuid := current_setting('prueba.wa_titular')::uuid;
+  bea uuid := panel_wa_resolver(repeat('c2',32));
   vacio uuid := 'c0110000-0000-4000-8000-000000000003';
   campo_a uuid := 'c0120000-0000-4000-8000-000000000001';
   campo_b uuid := 'c0120000-0000-4000-8000-000000000002';
@@ -78,56 +90,62 @@ declare
   recurso text;
   salida jsonb;
 begin
-  if panel_consultar(ana,'agricultores',null,100,0,null,null)#>>'{0,id}' is distinct from campo_a::text
-    or panel_consultar(bea,'agricultores',null,100,0,null,null)#>>'{0,id}' is distinct from campo_b::text
-    or panel_consultar(ana,'agricultores',null,100,1,null,null) <> '[]'::jsonb then
-    raise exception 'La cartera incluye agricultores ajenos o simulados';
+  if panel_personal_consultar(ana,'agricultores',null,100,0,null,null)#>>'{0,id}' is distinct from campo_a::text
+    or panel_personal_consultar(bea,'agricultores',null,100,0,null,null)#>>'{0,id}' is distinct from campo_b::text
+    or panel_personal_consultar(ana,'agricultores',null,100,1,null,null) <> '[]'::jsonb then
+    raise exception 'La historia incluye agricultores ajenos o simulados';
   end if;
 
-  if panel_consultar(ana,'agricultor',campo_b,100,0,null,null) is not null
-    or panel_consultar(ana,'expediente',caso_b,100,0,null,null) is not null
-    or panel_consultar(bea,'agricultor',campo_a,100,0,null,null) is not null
-    or panel_consultar(bea,'expediente',caso_a,100,0,null,null) is not null
-    or panel_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000003',100,0,null,null) is not null
-    or panel_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000004',100,0,null,null) is not null then
+  if panel_personal_consultar(ana,'agricultor',campo_b,100,0,null,null) is not null
+    or panel_personal_consultar(ana,'expediente',caso_b,100,0,null,null) is not null
+    or panel_personal_consultar(bea,'agricultor',campo_a,100,0,null,null) is not null
+    or panel_personal_consultar(bea,'expediente',caso_a,100,0,null,null) is not null
+    or panel_personal_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000003',100,0,null,null) is not null
+    or panel_personal_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000004',100,0,null,null) is not null then
     raise exception 'La API permite leer un expediente ajeno o simulado';
   end if;
 
   foreach recurso in array array['agricultores','tratos','liquidaciones','cargos','reclamos'] loop
-    if jsonb_array_length(panel_consultar(ana,recurso,null,100,0,null,null)) is distinct from 1
-      or panel_consultar(vacio,recurso,null,100,0,null,null) is distinct from '[]'::jsonb then
+    if jsonb_array_length(panel_personal_consultar(ana,recurso,null,100,0,null,null)) is distinct from 1
+      or panel_personal_consultar(vacio,recurso,null,100,0,null,null) is distinct from '[]'::jsonb then
       raise exception 'Alcance incorrecto en %', recurso;
     end if;
   end loop;
-  if panel_consultar(ana,'metricas',null,100,0,null,null) is distinct from
-       '{"tratos_registrados":1,"cobros_detectados":1,"total_recuperado":5}'::jsonb
-    or panel_consultar(vacio,'metricas',null,100,0,null,null) is distinct from
-       '{"tratos_registrados":0,"cobros_detectados":0,"total_recuperado":0}'::jsonb then
-    raise exception 'Las métricas no respetan la cartera';
+  if panel_personal_consultar('c0110000-0000-4000-8000-000000000004','agricultores',null,100,0,null,null) <> '[]'
+    or panel_personal_consultar('c0110000-0000-4000-8000-000000000005','agricultores',null,100,0,null,null) <> '[]' then
+    raise exception 'La cuenta sin teléfono verificado recibió un historial';
   end if;
-  if panel_consultar(ana,'precios',null,100,0,'cebolla','2026-11-30') is distinct from
-     panel_consultar(vacio,'precios',null,100,0,'cebolla','2026-11-30') then
+  if panel_personal_consultar(ana,'metricas',null,100,0,null,null) is distinct from
+       '{"tratos_registrados":1,"cobros_detectados":1,"total_recuperado":5}'::jsonb
+    or panel_personal_consultar(vacio,'metricas',null,100,0,null,null) is distinct from
+       '{"tratos_registrados":0,"cobros_detectados":0,"total_recuperado":0}'::jsonb then
+    raise exception 'Las métricas muestran tratos ajenos';
+  end if;
+  if panel_personal_consultar(ana,'precios',null,100,0,'cebolla','2026-11-30') is distinct from
+     panel_personal_consultar(vacio,'precios',null,100,0,'cebolla','2026-11-30') then
     raise exception 'Las referencias de precios deben ser comunes';
   end if;
 
-  salida := panel_consultar(ana,'agricultor',campo_a,100,0,null,null);
-  if jsonb_array_length(salida->'eventos') is distinct from 4
+  salida := panel_personal_consultar(ana,'agricultor',campo_a,100,0,null,null);
+  if jsonb_array_length(salida->'eventos') is distinct from 5
     or exists (
       select from jsonb_array_elements(salida->'eventos') e
       where e->>'tipo' in ('trato','liquidacion') and e#>>'{datos,casoId}' is distinct from caso_a::text
-    ) or salida::text like '%bot-no-publicar-%' then
+    ) or salida::text like '%bot-no-publicar-%'
+    or salida::text not like '%Mensaje propio sin trato%'
+    or salida::text like '%ajeno%' then
     raise exception 'La cronología no usa el UUID canónico: %', salida;
   end if;
 
-  salida := panel_consultar(ana,'expediente',caso_a,100,0,null,null);
+  salida := panel_personal_consultar(ana,'expediente',caso_a,100,0,null,null);
   if salida->>'caso_id' is distinct from caso_a::text
     or not (salida ?& array['acuerdo','liquidacion','conciliacion','reclamo'])
     or salida::text like '%bot-no-publicar-%' then
     raise exception 'Forma incorrecta de expediente: %', salida;
   end if;
 
-  if panel_consultar(ana,'tratos',null,100,0,null,null)#>>'{0,datos,casoId}' is distinct from caso_a::text
-    or panel_consultar(ana,'liquidaciones',null,100,0,null,null)#>>'{0,datos,casoId}' is distinct from caso_a::text then
+  if panel_personal_consultar(ana,'tratos',null,100,0,null,null)#>>'{0,datos,casoId}' is distinct from caso_a::text
+    or panel_personal_consultar(ana,'liquidaciones',null,100,0,null,null)#>>'{0,datos,casoId}' is distinct from caso_a::text then
     raise exception 'Las listas no usan el UUID canónico';
   end if;
 end $$;
@@ -137,12 +155,12 @@ update agricultores set consentimiento_at = null where id = 'c0120000-0000-4000-
 set local role service_role;
 do $$
 declare
-  ana uuid := 'c0110000-0000-4000-8000-000000000001';
+  ana uuid := current_setting('prueba.wa_titular')::uuid;
 begin
-  if panel_consultar(ana,'agricultor','c0120000-0000-4000-8000-000000000001',100,0,null,null) is not null
-    or panel_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000001',100,0,null,null) is not null
-    or panel_consultar(ana,'tratos',null,100,0,null,null) is distinct from '[]'::jsonb
-    or panel_consultar(ana,'metricas',null,100,0,null,null) is distinct from
+  if panel_personal_consultar(ana,'agricultor','c0120000-0000-4000-8000-000000000001',100,0,null,null) is not null
+    or panel_personal_consultar(ana,'expediente','c0130000-0000-4000-8000-000000000001',100,0,null,null) is not null
+    or panel_personal_consultar(ana,'tratos',null,100,0,null,null) is distinct from '[]'::jsonb
+    or panel_personal_consultar(ana,'metricas',null,100,0,null,null) is distinct from
        '{"tratos_registrados":0,"cobros_detectados":0,"total_recuperado":0}'::jsonb then
     raise exception 'La retirada del consentimiento no cerró las consultas del panel';
   end if;

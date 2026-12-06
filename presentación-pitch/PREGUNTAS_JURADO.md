@@ -1,6 +1,6 @@
 # Acordao AI · Preguntas del jurado
 
-Respuestas para la mesa o el escenario. El caso de cebolla es sintético. El recorrido de WhatsApp y el panel de asesor del deck son ilustraciones. Al presentar, se puede actualizar el estado de una función que el equipo haya probado de punta a punta. [Guion operativo](DEMO_GUION.md)
+Respuestas para la mesa o el escenario. El caso de cebolla es sintético. Las vistas del deck ilustran el recorrido de WhatsApp y el historial privado del agricultor. Al presentar, indicar qué pasos se verificaron de punta a punta. [Guion operativo](DEMO_GUION.md)
 
 ## Preguntas sobre el problema y el impacto
 
@@ -20,7 +20,7 @@ Respuestas para la mesa o el escenario. El caso de cebolla es sintético. El rec
 
 **¿Qué hace la IA? ¿Y si lee mal la foto?** «La IA está prevista para leer el documento y trabajar con la voz. El agricultor escucha lo leído y confirma, corrige o pide repetir. Si algo sigue ilegible, hacen falta otra foto o el dato confirmado. Recién entonces el programa calcula y coteja la línea con el acuerdo». [Diseño del flujo](CONTEXTO.md)
 
-**¿Qué puedo usar hoy?** «Lo que podemos mostrar con este material es el recorrido ilustrado, la liquidación sintética y sus cálculos reproducibles. El MVP de venta y cobro está en construcción. El panel del asesor es una propuesta». Si se validó WhatsApp antes de la ronda, nombrar los pasos que efectivamente se ejecutaron y ofrecer repetirlos. [Criterios para demo en vivo](DEMO_GUION.md)
+**¿Qué puedo usar hoy?** «Este material muestra el recorrido con una liquidación sintética y cálculos reproducibles. En Mi historial, el agricultor abre el enlace privado que pide a Acordao por WhatsApp para volver a sus tratos y mensajes guardados». Si se validó WhatsApp antes de la ronda, nombrar los pasos ejecutados y ofrecer repetirlos. [Criterios para demo en vivo](DEMO_GUION.md)
 
 **¿Qué aporta frente a un precio de ODEPA o una consulta a la IA?** «ODEPA da una referencia de mercado. Aquí importan dos ofertas que recibió esa persona, cuánto le cuesta entregar y qué condiciones guardó. Al llegar el pago podemos señalar la línea del papel que explica la diferencia con su trato». [Fuentes y diferenciación](FUENTES.md)
 
@@ -30,7 +30,7 @@ Respuestas para la mesa o el escenario. El caso de cebolla es sintético. El rec
 
 **¿Pueden decirme qué sembrar? ¿De dónde saldrían los datos?** «Nuestra visión es preguntar voluntariamente qué piensa sembrar cada productor y devolver una señal agregada por comuna. Antes habría que comprobar si hay participación suficiente, si la muestra representa bien la zona y si sirve para decidir. Hoy trabajamos en vender y cobrar». [Visión y límites](../docs/PROPUESTA.md)
 
-**¿Quién ve el caso y quién contacta al comprador?** «En el diseño, el agricultor escoge si reenvía la consulta. Una persona de confianza puede recibir copia si él la autoriza. Antes del piloto hay que probar cómo se da ese permiso y qué puede ver un asesor». [Diseño de permisos](../docs/PROPUESTA.md)
+**¿Quién ve el caso y quién contacta al comprador?** «El historial es del agricultor. Puede compartir el enlace temporal al comprobante de un trato y decide si reenvía al comprador el mensaje de consulta que preparó Acordao». [Diseño de permisos](../docs/PROPUESTA.md)
 
 ## Evaluación para la ronda
 

@@ -3,8 +3,8 @@ import { datosDelTrato, datosDeLiquidacion, tituloCobro, cobrosParaReclamar, typ
 import { CodigoQR } from "./[id]/qr";
 import s from "./trato.module.css";
 
-export function HojaTrato({ trato, etiqueta, ruta, descarga }: {
-  trato: Comprobante; etiqueta: string; ruta: string; descarga: ReactNode;
+export function HojaTrato({ trato, etiqueta, ruta, descarga, descargaComprobante }: {
+  trato: Comprobante; etiqueta: string; ruta: string; descarga: ReactNode; descargaComprobante?: ReactNode;
 }) {
   const { acuerdo, liquidacion, conciliacion } = trato;
   const cobros = cobrosParaReclamar(conciliacion);
@@ -26,6 +26,7 @@ export function HojaTrato({ trato, etiqueta, ruta, descarga }: {
       <dl className={s.detalle}>{datosDelTrato(acuerdo).map(([nombre, valor]) =>
         <div key={nombre}><dt>{nombre}</dt><dd>{valor}</dd></div>)}</dl>
     </section>
+    {descargaComprobante}
     <section className={s.qr}><CodigoQR ruta={ruta} /><div><h2>Abrir en otro teléfono</h2>
       <p>Apunta la cámara al código para ver este mismo trato.</p></div></section>
   </main>;

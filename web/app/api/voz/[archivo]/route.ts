@@ -1,12 +1,13 @@
-// Audio de una respuesta del bot, para mandarlo por WhatsApp. Formato: /api/voz/<texto en base64url>.mp3
-// Si ya se generó en esta instancia se sirve de memoria; si no (Vercel), se genera de nuevo con ElevenLabs.
-import { sintetizarVoz } from "@/lib/ia";
-
+// Respaldo local. Solo sirve audios ya preparados por el webhook en la misma instancia.
 const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
+const privado = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 
 export async function GET(_request: Request, { params }: { params: Promise<{ archivo: string }> }) {
-  const clave = (await params).archivo.replace(/\.mp3$/, "");
-  const audio = audios.get(clave) ?? (await sintetizarVoz(Buffer.from(clave, "base64url").toString("utf8")));
-  if (!audio) return new Response("sin voz", { status: 404 });
-  return new Response(audio, { headers: { "content-type": "audio/mpeg", "cache-control": "public, max-age=3600" } });
+  if (process.env.VERCEL) return new Response(null, { status: 404, headers: privado });
+
+  const { archivo } = await params;
+  const clave = /^([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\.mp3$/i.exec(archivo)?.[1];
+  const audio = clave ? audios.get(clave) : null;
+  if (!audio) return new Response(null, { status: 404, headers: privado });
+  return new Response(audio, { headers: { ...privado, "content-type": "audio/mpeg" } });
 }
