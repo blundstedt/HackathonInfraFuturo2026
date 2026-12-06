@@ -54,7 +54,9 @@ async function consultar<T>(recurso: string, offset = 0, limit = 250): Promise<T
   }
 
   const respuesta = await solicitarApi(recurso, offset, limit);
-  if (respuesta.status === 401 || respuesta.status === 403) redirect("/panel/acceso");
+  if (respuesta.status === 401 || respuesta.status === 403) {
+    redirect(await bearerAsesor() ? "/panel/acceso?aviso=sesion" : "/panel/acceso");
+  }
   if (respuesta.status === 404 && (recurso.startsWith("agricultores/") || recurso.startsWith("expedientes/"))) return null as T;
   if (!respuesta.ok) throw new Error("Error al consultar el panel");
   return respuesta.json();

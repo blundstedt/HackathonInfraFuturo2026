@@ -1,6 +1,9 @@
 // Servidor de ensayo local. Solo intercepta las lecturas del expediente sintético.
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { once } from "node:events";
 import next from "next";
 import { createInterface } from "node:readline";
@@ -69,7 +72,10 @@ export async function abrirEnsayo() {
 
 if (import.meta.main) {
   const ensayo = await abrirEnsayo();
-  console.log("Ensayo disponible en", new URL(ensayo.url).origin);
+  const temporal = await mkdtemp(join(tmpdir(), "acordao-pdf-"));
+  const enlace = join(temporal, "enlace.txt");
+  await writeFile(enlace, ensayo.url, { mode: 0o600 });
+  console.log("El enlace del ensayo local está en", enlace);
   console.log("Escribe confirmado, vencido o revocado. Escribe salir para terminar.");
   try {
     for await (const orden of createInterface({ input: process.stdin })) {
@@ -79,5 +85,5 @@ if (import.meta.main) {
         console.log("Estado:", orden);
       }
     }
-  } finally { await ensayo.cerrar(); }
+  } finally { await ensayo.cerrar(); await rm(temporal, { recursive: true, force: true }); }
 }

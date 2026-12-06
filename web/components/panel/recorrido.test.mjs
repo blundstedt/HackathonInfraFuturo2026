@@ -233,7 +233,7 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
     assert.ok(!htmlVacio.includes(datos.titular.id));
     const fueraDeCartera = await solicitar("/panel/agricultores/" + datos.ajeno.id, "cartera-prueba");
     const htmlAjeno = await fueraDeCartera.text();
-    assert.ok(fueraDeCartera.status === 404 || /NEXT_HTTP_ERROR_FALLBACK;404/.test(htmlAjeno),
+    assert.equal(fueraDeCartera.status, 404,
       "El expediente ajeno debe devolverse como no encontrado.");
     assert.match(htmlAjeno, /Expediente no encontrado/);
     assert.ok(!htmlAjeno.includes(datos.ajeno.nombre));
