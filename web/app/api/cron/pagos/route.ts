@@ -108,6 +108,7 @@ export async function GET(request: Request) {
     ejecutarPagos(flagV2),
     // El mantenimiento es independiente del envío y opcional mientras se despliega el esquema.
     flagV2 ? rpc<void>("cron_v2_mantenimiento", {}).catch(() => undefined) : undefined,
+    flagV2 ? rpc<void>("canal_v2_fotos_purgar", {}).catch(() => undefined) : undefined,
   ]);
   return respuesta;
 }

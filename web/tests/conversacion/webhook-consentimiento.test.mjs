@@ -91,16 +91,17 @@ function firmar(cuerpo) {
 }
 const texto = (telefono, uuid, t) => ({ channel: "whatsapp", message_uuid: uuid, from: telefono, to: "14157386102", message_type: "text", text: t });
 const audio = (telefono, uuid) => ({ channel: "whatsapp", message_uuid: uuid, from: telefono, to: "14157386102", message_type: "audio", audio: { url: "https://api-us.nexmo.com/v3/media/audio?token=secreto-del-medio" } });
-async function postear(e) {
+async function postear(e, esperado = 200) {
   const cuerpo = JSON.stringify(e);
   const res = await POST(new Request("https://acordao.test/api/vonage", { method: "POST", body: cuerpo, headers: { "content-type": "application/json", host: "acordao.test", authorization: firmar(cuerpo) } }));
-  assert.equal(res.status, 200);
+  assert.equal(res.status, esperado);
+  if (esperado === 503) assert.equal(res.headers.get("retry-after"), "5");
 }
 async function esperarTareas() {
   const tareas = (globalThis.__tareasAfter ??= []);
   while (tareas.length) await Promise.all(tareas.splice(0));
 }
-const decir = async (e) => { const desde = enviados.length; await postear(e); await esperarTareas(); return enviados.slice(desde); };
+const decir = async (e, esperado = 200) => { const desde = enviados.length; await postear(e, esperado); await esperarTareas(); return enviados.slice(desde); };
 const dicho = (envios, a) => envios.filter((m) => m.to === a).map((m) => m.text ?? m.custom?.text?.body ?? m.image?.caption ?? "").join("\n");
 const conversacion = (telefono) => db.tabla("bot_conversaciones").find((f) => f.telefono === telefono)?.estado;
 const ficha = (telefono) => db.tabla("agricultores").find((a) => a.telefono === telefono);
@@ -391,6 +392,10 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
   delete process.env.AGENTE_V2;
   sembrar(B);
   const registradas = new Set();
+  let entradaPendiente;
+  let memoria = { revision: 0, contexto: {}, pendientes: [] };
+  let sinCola = false;
+  let turnoOcupado = false;
   let ultimaSalida = null;
   let finalizadas = 0;
   let resultado;
@@ -416,21 +421,45 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
         assert.equal(datos.p_telefono, B);
         db.tabla("bot_conversaciones").find(f => f.telefono === B).estado = datos.p_estado;
         return Response.json("ok");
+      case "/rest/v1/rpc/canal_v2_encolar":
+        if (sinCola) return Response.json({ code: "PGRST202" }, { status: 404 });
+        assert.equal(datos.p_sujeto, sujeto);
+        if (!registradas.has(datos.p_evento)) entradaPendiente = datos.p_entrada;
+        return Response.json(registradas.has(datos.p_evento) && !ultimaSalida);
+      case "/rest/v1/rpc/canal_v2_primera_entrada":
+        return Response.json(entradaPendiente ?? null);
       case "/rest/v1/rpc/canal_v2_reservar":
         assert.equal(datos.p_sujeto, sujeto);
         assert.equal(datos.p_ambito, "real");
+        if (turnoOcupado) return Response.json({ estado: "ocupado" });
         if (registradas.has(datos.p_evento)) return Response.json({ estado: "duplicado" });
         registradas.add(datos.p_evento);
         return Response.json({ estado: "reservado", lease: reserva });
       case "/rest/v1/rpc/canal_v2_leer":
-        return Response.json({ revision: 0, contexto: {}, pendientes: [] });
+        return Response.json(memoria);
+      case "/rest/v1/rpc/canal_v2_guardar":
+        assert.equal(datos.p_lease, reserva);
+        assert.equal(datos.p_revision, memoria.revision);
+        memoria = { ...datos.p_memoria, revision: memoria.revision + 1 };
+        return Response.json("ok");
       case "/rest/v1/rpc/canal_v2_finalizar":
         assert.equal(datos.p_lease, reserva);
-        assert.equal(datos.p_revision, 0);
+        assert.equal(datos.p_revision, memoria.revision);
+        memoria = { ...datos.p_memoria, revision: memoria.revision + 1 };
         assert.equal(datos.p_memoria.contexto.voz, "texto");
         finalizadas++;
+        entradaPendiente = undefined;
         ultimaSalida = datos.p_salidas[0];
         return Response.json("ok");
+      case "/rest/v1/canal_v2_outbox":
+        assert.equal(datos.sujeto, "eq." + sujeto);
+        return Response.json(ultimaSalida ? [{ estado: "pendiente" }] : []);
+      case "/rest/v1/rpc/canal_v2_reservar_salida_durable":
+        if (sinCola) return Response.json({ code: "PGRST202" }, { status: 404 });
+        if (!ultimaSalida) return Response.json(null);
+        return Response.json({ id: "outbox-1", lease: reserva, contenido: ultimaSalida, telefono: A, durable: true, intentos: 0 });
+      case "/rest/v1/rpc/canal_v2_iniciar_envio":
+        return Response.json(true);
       case "/rest/v1/rpc/canal_v2_reservar_salida":
         if (!ultimaSalida) return Response.json(null);
         return Response.json({ id: "outbox-1", lease: reserva, contenido: ultimaSalida, telefono: A });
@@ -473,7 +502,7 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
 
   stt.siguiente = async () => "solo texto por favor";
   const audioV2 = audio(A, "v2-audio-firmado");
-  assert.match(dicho(await decir(audioV2), A), /solo por escrito/);
+  assert.match(dicho(await decir(audioV2, 503), A), /solo por escrito/);
   assert.equal(descargas.length, inicial + 1);
   assert.equal(finalizadas, 1);
   assert.equal(resultado.p_estado, "aceptado");
@@ -501,4 +530,17 @@ test("corte firmado A/B: V2 usa lease y outbox del titular y V1 sigue con su mem
   assert.equal(legadoReactivado, false);
   assert.match(dicho(await decir(texto(B, "v1-reacepta-por-canal", "ACEPTO USAR ACORDAO")), B), /Quedó anotado tu permiso/);
   assert.equal(legadoReactivado, true);
+
+  // Durante el despliegue escalonado 0021 conserva la entrega en Vonage.
+  process.env.COMERCIAL_V2 = "1";
+  delete process.env.AGENTE_V2;
+  sinCola = true;
+  turnoOcupado = true;
+  const transicion = audio(A, "v2-sin-migracion");
+  await decir(transicion, 503);
+  assert.equal(descargas.length, inicial + 1);
+  turnoOcupado = false;
+  assert.match(dicho(await decir(transicion), A), /solo por escrito/);
+  await decir(transicion);
+  assert.equal(descargas.length, inicial + 2);
 });

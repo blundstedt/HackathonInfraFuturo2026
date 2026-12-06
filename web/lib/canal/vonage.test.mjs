@@ -92,3 +92,28 @@ test("el comprobante usa la URL confiable de su entorno y un token en el fragmen
   assert.equal(await enlace(), null);
   assert.equal(pedir.mock.callCount(), 3);
 });
+
+test("medios: dos redirecciones HTTPS validadas con un plazo y sin credenciales entre orígenes", async () => {
+  const pedidos = [];
+  const pedir = async (u, init) => {
+    pedidos.push({ host: u.hostname, ...init });
+    if (pedidos.length === 1) return new Response(null, { status: 401 });
+    if (pedidos.length === 2) return Response.redirect("https://api-eu.nexmo.com/v3/media/b");
+    return respuesta(200, "image/jpeg");
+  };
+  await descargarMedio("https://api-us.nexmo.com/v3/media/a", "image", () => "Basic prueba", pedir);
+  assert.deepEqual(pedidos.map(p => p.headers.Authorization), [undefined, "Basic prueba", undefined]);
+  assert.ok(pedidos.every(p => p.redirect === "manual" && p.signal === pedidos[0].signal));
+  for (const destino of ["https://sitio.example/foto", "http://api.nexmo.com/foto", "https://api.nexmo.com:81/foto"]) {
+    let llamadas = 0;
+    await assert.rejects(descargarMedio("https://api-us.nexmo.com/v3/media/a", "image", () => "", async () => {
+      llamadas++; return Response.redirect(destino);
+    }));
+    assert.equal(llamadas, 1);
+  }
+  let saltos = 0;
+  await assert.rejects(descargarMedio("https://api.nexmo.com/a", "image", () => "", async () => {
+    saltos++; return Response.redirect("https://api.nexmo.com/b");
+  }), /Redirección/);
+  assert.equal(saltos, 3);
+});

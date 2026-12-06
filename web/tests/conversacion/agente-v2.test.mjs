@@ -102,10 +102,10 @@ test("cuatro ofertas en un mensaje: se aceptan N, dentro del tope de pasos", asy
   assert.ok(t.svc.llamadas.length <= 8);
 });
 
-test("más de cinco pasos: el resto se descarta", () => {
+test("más de cinco pasos: el lote completo se valida antes de distribuir su ejecución", () => {
   const p = validarPlan(plan(Array.from({ length: 8 }, () => ({ herramienta: "pendientes", args: {} }))));
-  assert.equal(p.pasos.length, 5);
-  assert.ok(p.descartes.some((d) => /más de 5/.test(d)));
+  assert.equal(p.pasos.length, 8);
+  assert.deepEqual(p.descartes, []);
 });
 
 test("pregunta histórica a mitad de flujo: consulta sin mutar y sin perder el foco", async () => {
@@ -184,12 +184,14 @@ test("confirmación expirada: no guarda y avisa", async () => {
   assert.equal([...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0].pagos.length, 0);
 });
 
-test("cambiar de tema cancela la confirmación pendiente", async () => {
+test("cambiar de tema conserva la confirmación y permite cancelarla explícitamente", async () => {
   const t = armar({ planes: (x) => (x.includes("pago") ? plan([{ herramienta: "guardar_pago", args: { pago: { fecha: "2026-12-05", monto: 100000 } } }]) : x.includes("trato") ? { intencion: "consultar", pasos: [{ herramienta: "listar_casos", args: {} }] } : plan([{ herramienta: "crear_caso", args: {} }])) });
   await t.hablar("registro");
   await t.hablar("pago de 100 mil");
   const r = await t.hablar("muéstrame mis tratos");
-  assert.match(r.texto, /Dejé sin guardar lo anterior/);
+  assert.match(r.texto, /Sigue pendiente/);
+  assert.equal(t.memoria().pendientes.length, 1);
+  await t.hablar("cancelar");
   assert.equal(t.memoria().pendientes.length, 0);
   assert.equal([...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0].pagos.length, 0);
 });
@@ -444,4 +446,179 @@ test("simulador separado por actor: dos titulares no comparten memoria ni tratos
   assert.equal(t.svc.almacen.get(OTRO.sujeto).casos.size, 1);
   assert.notEqual(t.memoria().focoCasoId, t.canal.memorias.get(OTRO.sujeto).focoCasoId);
   assert.ok(r.respuestas.length);
+});
+
+test("audio con tres ofertas, otra venta, abono y recordatorio se retoma por lotes sin replanificar", async () => {
+  const t = armar({ transcribir: async () => "Para mis papas me ofrecen A, B y C. Antes vendí nueces a D, me abonó 200 mil y recuérdame cobrar.",
+    planes: () => plan([
+      { herramienta: "crear_caso", args: { producto: "papas" } },
+      oferta("A", 100), oferta("B", 200), oferta("C", 300),
+      { herramienta: "crear_caso", args: { producto: "nueces" } },
+      oferta("D", 900, { id: "oferta-D" }),
+      { herramienta: "guardar_acuerdo", args: { ofertaId: "oferta-D" } },
+      { herramienta: "guardar_pago", args: { pago: { fecha: "2026-12-05", monto: 200000 } } },
+      { herramienta: "recordatorio", args: { fecha: "2026-12-08", activo: true } },
+    ]) });
+  const inicio = await t.hablar(undefined, { audio: { base64: "AAAA", mimeType: "audio/ogg" } });
+  assert.match(inicio.texto, /Conservé 4 solicitudes/);
+  const segunda = await t.hablar("seguir");
+  assert.match(segunda.texto, /acordada la oferta de D/);
+  const tercera = await t.hablar("sí");
+  assert.match(tercera.texto, /pago informado de \$200\.000/);
+  await t.hablar("sí");
+  assert.equal(t.ia.llamadas.planificar.length, 1);
+  const [papas, nueces] = [...t.svc.almacen.get(ACTOR.sujeto).casos.values()];
+  assert.deepEqual(papas.ofertas.map(o => o.comprador), ["A", "B", "C"]);
+  assert.equal(papas.pagos.length, 0);
+  assert.equal(nueces.acuerdos[0].oferta.comprador, "D");
+  assert.deepEqual(nueces.pagos.map(p => p.monto), [200000]);
+  assert.equal(nueces.recordatorio.fecha, "2026-12-08");
+  assert.equal(t.memoria().contexto.lotes, undefined);
+});
+
+test("sí y además confirma únicamente lo mostrado y conserva la nueva petición", async () => {
+  const t = armar({ planes: texto => texto.includes("oferta nueva") ? plan([oferta("Pepe", 400)]) :
+    plan([{ herramienta: "crear_caso", args: { producto: "maíz" } },
+      { herramienta: "guardar_pago", args: { pago: { fecha: "2026-12-06", monto: 200000 } } }]) });
+  await t.hablar("anota este pago");
+  const respuesta = await t.hablar("sí, y además anota la oferta nueva");
+  assert.match(respuesta.texto, /quedó guardado/);
+  assert.match(respuesta.texto, /oferta de Pepe/);
+  assert.equal([...t.svc.almacen.get(ACTOR.sujeto).casos.values()][0].pagos.length, 1);
+});
+
+test("timeout durante escritura: espera el RPC, reconcilia su payload y evita nuevas escrituras", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "crear_caso", args: { producto: "papas" } }, oferta("B", 300)]) });
+  const original = t.svc.ejecutar.bind(t.svc);
+  let retrasar = true;
+  t.svc.ejecutar = async (actor, cmd) => {
+    const r = await original(actor, cmd);
+    if (retrasar && cmd.tipo === "crear") {
+      retrasar = false;
+      await new Promise(resolve => setTimeout(resolve, 75));
+    }
+    return r;
+  };
+  t.deps.presupuestoMs = 30;
+  const r = await t.hablar("anota");
+  assert.equal(r.estado, "error");
+  assert.equal(mutaciones(t.svc).length, 1);
+  const fin = await procesarTurnoV2({ eventoId: "ev-1", texto: "anota" }, ACTOR, t.svc, t.deps);
+  assert.equal(fin.estado, "procesado");
+  const casos = [...t.svc.almacen.get(ACTOR.sujeto).casos.values()];
+  assert.equal(casos.length, 1);
+  assert.equal(casos[0].ofertas.length, 1);
+  assert.deepEqual(mutaciones(t.svc)[0].comando, mutaciones(t.svc)[1].comando);
+  assert.equal(t.ia.llamadas.planificar.length, 1);
+});
+
+test("plan tardío tras abortar la lectura no efectúa cambios ni guarda memoria", async () => {
+  let resolver;
+  const t = armar();
+  t.deps.ia.planificar = async (_e, signal) => {
+    assert.equal(signal.aborted, false);
+    await new Promise(resolve => { resolver = resolve; });
+    return plan([{ herramienta: "crear_caso", args: { producto: "tardío" } }]);
+  };
+  t.deps.presupuestoMs = 25;
+  const antes = structuredClone(t.memoria());
+  const r = await t.hablar("venta");
+  assert.equal(r.estado, "error");
+  resolver();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(mutaciones(t.svc).length, 0);
+  assert.deepEqual(t.memoria(), antes);
+});
+
+test("agrupa pagos de dos tratos explícitos, pide un sí para ambos y no los intercambia", async () => {
+  const t = armar({ planes: (texto) => texto === "dos pagos" ? plan([
+    { herramienta: "guardar_pago", args: { casoId: "caso-1", pago: { monto: 200000, fecha: "2026-12-04" } } },
+    { herramienta: "guardar_pago", args: { casoId: "caso-2", pago: { monto: 150000, fecha: "2026-12-05" } } },
+  ]) : plan([{ herramienta: "crear_caso", args: { producto: texto } }]) });
+  await t.hablar("papas");
+  await t.hablar("nueces");
+  const pregunta = await t.hablar("dos pagos");
+  assert.match(pregunta.voz, /200\.000.*papas/s);
+  assert.match(pregunta.voz, /150\.000.*nueces/s);
+  assert.match(pregunta.voz, /Confirmas los dos pagos/);
+  await t.hablar("parece");
+  const [papas, nueces] = [...t.svc.almacen.get(ACTOR.sujeto).casos.values()];
+  assert.deepEqual([papas.pagos.length, nueces.pagos.length], [0, 0]);
+  const si = await t.hablar("sí");
+  assert.match(si.texto, /guardados los dos pagos/);
+  assert.deepEqual([papas.pagos[0].monto, nueces.pagos[0].monto], [200000, 150000]);
+});
+
+test("foto temporal se recupera dentro del chat sin reenviar y permite corregir un campo OCR antes de confirmar", async () => {
+  const imagen = { mimeType: "image/jpeg", base64: "/9j/AA==" };
+  const lectura = { tipo: "liquidacion", comprador: "Agro Sur", kgRecibidos: 10,
+    totalLiquidado: 8000, lineas: [{ concepto: "Papas", monto: 9000 }] };
+  const t = armar({
+    leerImagen: async () => lectura,
+    registrarEvidencia: async (_actor, caso, foto) => {
+      assert.equal(caso, "caso-1");
+      assert.deepEqual(foto, imagen);
+      return { id: "e-1", tipo: "foto", creadoEn: "2026-12-06T10:00:00Z", hash: "cc".repeat(32) };
+    },
+    planes: texto => plan([{ herramienta: "crear_caso", args: { producto: texto } }, oferta(texto === "papas" ? "Agro Sur" : "Valle", 700)]),
+  });
+  let recuperada = 0;
+  t.deps.guardarFotoTemporal = async (actor, foto) => {
+    assert.deepEqual(actor, ACTOR);
+    assert.deepEqual(foto, imagen);
+    return "ref-privada";
+  };
+  t.deps.recuperarFotoTemporal = async (actor, ref) => {
+    assert.deepEqual(actor, ACTOR);
+    assert.equal(ref, "ref-privada");
+    recuperada++;
+    return imagen;
+  };
+  await t.hablar("papas"); await t.hablar("nueces");
+  await t.hablar(undefined, { imagen });
+  assert.doesNotMatch(JSON.stringify(t.memoria()), /\/9j\/AA==/);
+  const si = await t.hablar("sí");
+  assert.equal(recuperada, 1);
+  assert.match(si.texto, /confirmo/);
+  assert.equal(t.memoria().contexto.fotoPendiente, undefined);
+  await t.hablar("sí");
+  const corregida = await t.hablar("corrige el total a 9.000");
+  assert.match(corregida.texto, /Corregí total.*9\.000/);
+  await t.hablar("sí");
+  const caso = t.svc.almacen.get(ACTOR.sujeto).casos.get("caso-1");
+  assert.equal(caso.liquidaciones.length, 1);
+  assert.equal(caso.liquidaciones[0].totalLiquidado, 9000);
+  assert.deepEqual(caso.liquidaciones[0].evidenciaIds, ["e-1"]);
+});
+
+test("recupera un audio ya transcrito si el planificador agota el tiempo", async () => {
+  let transcripciones = 0;
+  const t = armar({ transcribir: async () => { transcripciones++; return "un trato de papas"; } });
+  t.deps.presupuestoMs = 25;
+  t.deps.ia.planificar = () => new Promise(() => {});
+  const entrada = { eventoId: "audio-largo", audio: { base64: "AAAA", mimeType: "audio/ogg" } };
+  assert.equal((await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps)).estado, "error");
+  t.deps.ia.planificar = async () => plan([{ herramienta: "crear_caso", args: { producto: "papas" } }]);
+  assert.equal((await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps)).estado, "procesado");
+  assert.equal(transcripciones, 1);
+  assert.equal(t.memoria().contexto.audioTranscrito, undefined);
+});
+
+test("una liquidación extensa o una oferta con demasiados cargos nunca se guarda parcialmente", async () => {
+  const cargos = Array.from({ length: 7 }, (_, i) => ({ concepto: "cargo " + i, tipo: "fijo", valor: 1 }));
+  const lineas = Array.from({ length: 31 }, (_, i) => ({ concepto: "línea " + i, monto: 1 }));
+  const t = armar({ planes: () => plan([oferta("A", 100, { cargos }), { herramienta: "guardar_liquidacion", args: { liquidacion: { lineas } } }]) });
+  const r = await t.hablar("anota el documento");
+  assert.match(r.texto, /No anoté ese documento incompleto/);
+  assert.equal(mutaciones(t.svc).length, 0);
+});
+
+test("fallo transitorio al transcribir permite reentregar el evento sin pedir otro audio", async () => {
+  let llamadas = 0;
+  const t = armar({ transcribir: async () => { if (++llamadas === 1) throw new Error("transitorio"); return "Anota papas"; },
+    planes: () => plan([{ herramienta: "crear_caso", args: { producto: "papas" } }]) });
+  const entrada = { eventoId: "audio-reintentado", audio: { base64: "AAAA", mimeType: "audio/ogg" } };
+  assert.equal((await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps)).estado, "error");
+  assert.equal((await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps)).estado, "procesado");
+  assert.equal(mutaciones(t.svc).length, 1);
 });

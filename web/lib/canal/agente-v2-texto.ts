@@ -15,7 +15,7 @@ const SI = /^(si|sii+|si po|si pues|si confirmo|si lo confirmo|confirmo|confirma
 const NO = /^(no|nop|no po|no gracias|cancela|cancelar|cancelalo|no lo guardes|no guardes|no lo confirmo|dejalo|dejalo asi|olvidalo|nada)$/;
 const DUDA = /\b(no se|ni idea|no estoy segur[oa]|puede ser|a lo mejor|quizas|tal vez|capaz|depende|mmm+|veamos|no tengo claro)\b/;
 // «ya» y «bueno» no bastan: se usan para cualquier cosa («ya, y después?»). Se pide un sí o un no claro.
-const AMBIGUO = /^(ya|ya po|yaa+|ya pues|bueno|bueno po|ya bueno|ahi vemos)$/;
+const AMBIGUO = /^(ya|ya po|yaa+|ya pues|bueno|bueno po|ya bueno|parece|parece que si|ahi vemos)$/;
 
 export function clasificarConfirmacion(texto: string): ClaseConfirmacion {
   const t = normalizar(texto);
@@ -82,12 +82,21 @@ export function plantillaLista(casos: Caso[]): string {
 }
 
 export function plantillaAgregados(datos: Dict, casos: number): string {
-  const l = [`Revisé ${casos} trato${casos === 1 ? "" : "s"}.`];
+  const l = [datos.alcance === "página" ? "En los tratos que revisé ahora:" : esNumero(datos.totalVentas) ? `Tienes ${datos.totalVentas} venta${datos.totalVentas === 1 ? "" : "s"} en el período.` : `Revisé ${casos} trato${casos === 1 ? "" : "s"}.`];
   const campo = (k: string, etiqueta: string) => { const v = datos[k]; if (esNumero(v)) l.push(`${etiqueta}: ${clp(v)}.`); };
+  campo("saldoConocido", "Pendiente según tus registros");
+  if (esNumero(datos.saldosEstimados) && datos.saldosEstimados > 0) l.push(`Incluye ${datos.saldosEstimados} saldo${datos.saldosEstimados === 1 ? "" : "s"} estimado${datos.saldosEstimados === 1 ? "" : "s"} antes de liquidar.`);
   campo("vendidoConocido", "Vendido conocido");
   campo("pagosInformados", "Pagos que me contaste");
   campo("pagosDocumentados", "Pagos con respaldo");
-  campo("saldoConocido", "Saldo conocido");
+  campo("liquidadoConocido", "Liquidado");
+  if (datos.hallazgosConFecha !== false) {
+    campo("perjuicioIdentificado", "Diferencias desfavorables identificadas");
+    if (esNumero(datos.diferenciasInciertas) && datos.diferenciasInciertas > 0) l.push(`Diferencias todavía inciertas: ${datos.diferenciasInciertas}.`);
+  }
+  campo("recuperado", "Recuperado con respaldo");
+  if (esNumero(datos.diferenciasPendientes) && datos.diferenciasPendientes > 0) l.push(`Diferencias por aclarar: ${datos.diferenciasPendientes}.`);
+  if (esNumero(datos.pagosInformados) && esNumero(datos.pagosDocumentados) && datos.pagosInformados > datos.pagosDocumentados) l.push("Falta acreditar parte de los pagos que me contaste.");
   const inciertos = datos.casosConSaldoIncierto;
   if (esNumero(inciertos) && inciertos > 0) l.push(`Ojo: en ${inciertos} trato${inciertos === 1 ? "" : "s"} faltan datos, así que no son totales exactos.`);
   return l.join(" ");
@@ -124,13 +133,18 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
     if (!l.length) l.push("Revisé la liquidación, pero todavía no puedo decir si cuadra.");
   } else if (tipo === "saldo") {
     const known = (k: string, e: string) => { const v = datos[k]; if (esNumero(v)) l.push(`${e}: ${clp(v)}.`); };
+    if (esNumero(datos.deudaInformada)) l.push(`Quedan por pagar ${clp(datos.deudaInformada)} según lo que me contaste.`);
+    else if (esNumero(datos.saldoInformado) && datos.saldoInformado >= 0) l.push(`Quedan por pagar ${clp(datos.saldoInformado)} según lo que me contaste.`);
+    else if (esNumero(datos.saldoPrevistoAcuerdo)) l.push(`Según tu acuerdo y los pagos que anotaste, quedarían ${clp(datos.saldoPrevistoAcuerdo)} antes de liquidar.`);
+    if (esNumero(datos.excesoInformado) && datos.excesoInformado > 0) l.push(`Hay ${clp(datos.excesoInformado)} de abonos en exceso por revisar.`);
+    if (esNumero(datos.pagosInformados) && esNumero(datos.pagosDocumentados) && datos.pagosInformados > datos.pagosDocumentados) l.push("Falta acreditar el pago informado.");
     known("obligacionConocida", "Lo que se sabe que te deben");
     known("pagosInformados", "Pagos que me contaste");
     known("pagosDocumentados", "Pagos con respaldo");
     if (esNumero(datos.deudaDocumentada) && esNumero(datos.excesoDocumentado) && datos.excesoDocumentado > 0) {
       l.push(`Queda por pagar ${clp(datos.deudaDocumentada)}. Hay ${clp(datos.excesoDocumentado)} de pago en exceso.`);
     } else if (esNumero(datos.saldoDocumentado)) l.push(`Saldo con respaldo: ${clp(datos.saldoDocumentado)}.`);
-    else if (esNumero(datos.saldoInformado)) l.push(`Saldo según lo que me contaste: ${clp(datos.saldoInformado)}.`);
+
     if (!l.length) l.push("Todavía no tengo cifras para armar el saldo.");
     if (m.faltantes.length || m.estado !== "completo") l.push(`Ojo: no es un saldo definitivo; ${faltanteTxt(m.faltantes) || "faltan datos"}.`);
   } else if (tipo === "precio_minimo") {
@@ -150,6 +164,8 @@ export function plantillaMotor(tipo: string, m: ResultadoMotor, caso: Caso | und
         const rango = f.neto === undefined && f.netoMin !== undefined && f.netoMax !== undefined ? `entre ${clp(f.netoMin)} y ${clp(f.netoMax)}` : clp(f.neto ?? f.netoMin ?? 0);
         l.push(`• ${nombreOferta(caso, f.ofertaId)}: ${rango}${mejores.has(f.ofertaId) ? " (la que más conviene)" : ""}`);
       }
+      const condicionales = Array.isArray(datos.mejoresCondicionalesIds) ? datos.mejoresCondicionalesIds.filter((id): id is string => typeof id === "string") : [];
+      if (condicionales.length) l.push(`Si los precios tienen la misma base de IVA, ${lista(condicionales.map(id => nombreOferta(caso, id)))} dejaría${condicionales.length > 1 ? "n" : ""} más.`);
       const um = Array.isArray(datos.umbrales) ? datos.umbrales : [];
       const u = um.find((x): x is { [k: string]: Json } => !!x && typeof x === "object" && !Array.isArray(x) && esNumero(x.rechazo));
       if (u && esNumero(u.rechazo)) l.push(`Con ${porcentaje(u.rechazo)} de rechazo, ${nombreOferta(caso, String(u.ofertaId ?? ""))} y ${nombreOferta(caso, String(u.alternativaId ?? ""))} dejan el mismo monto neto.`);
@@ -172,12 +188,9 @@ export const MENSAJES_ERROR: Record<string, string> = {
   needs_confirmation: "Necesito que me confirmes antes de guardar.",
 };
 
-// Voz corta (15–25 s): la cifra (primera línea), la advertencia («Ojo») y la pregunta final.
+// La nota incluye cifras, condiciones y la pregunta que ve el agricultor en el chat.
 export function vozDe(texto: string): string {
-  if (texto.length <= 360) return texto;
-  const lineas = texto.split("\n").filter(Boolean);
-  const claves = [lineas[0], ...lineas.filter((x, i) => i > 0 && /^Ojo|provisional/.test(x)), lineas.at(-1)!];
-  return [...new Set(claves)].join(" ").slice(0, 420);
+  return texto.replace(/https?:\/\/\S+/g, "el enlace que dejé por escrito").replace(/^[•] /gm, "").trim();
 }
 
 export const AVISO_CONSENTIMIENTO =

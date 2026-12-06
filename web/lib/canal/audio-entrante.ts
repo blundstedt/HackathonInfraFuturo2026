@@ -11,12 +11,12 @@ export type LecturaAudio =
 
 const MIN_CARACTERES = 2;
 
-export async function transcribirConConsentimiento(archivo: { base64: string; mimeType: string }, consentimiento: boolean): Promise<LecturaAudio> {
+export async function transcribirConConsentimiento(archivo: { base64: string; mimeType: string }, consentimiento: boolean, signal?: AbortSignal): Promise<LecturaAudio> {
   if (consentimiento !== true) throw new Error("No se transcribe un audio sin consentimiento.");
   try {
     const bytes = Buffer.from(archivo.base64, "base64");
     if (bytes.byteLength === 0) return { ok: false, motivo: "ilegible" };
-    const texto = (await dependenciasAudio.transcribir(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, archivo.mimeType)).trim();
+    const texto = (await dependenciasAudio.transcribir(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, archivo.mimeType, signal)).trim();
     // Un audio sin voz suele volver como "." o "(ruido)": no es un mensaje.
     const letras = texto.replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
     return letras.length < MIN_CARACTERES ? { ok: false, motivo: "ilegible" } : { ok: true, texto };

@@ -11,6 +11,7 @@ test("un fallo de mantenimiento V2 mantiene el aviso V1 del titular no migrado",
   let reservas = 0, mantenimiento = 0, envios = 0;
   t.mock.method(globalThis, "fetch", async url => {
     switch (new URL(url).pathname) {
+      case "/rest/v1/rpc/canal_v2_fotos_purgar": return Response.json(0);
       case "/rest/v1/rpc/cron_v2_mantenimiento": mantenimiento++; return new Response(null, { status: 404 });
       case "/rest/v1/rpc/cron_v2_conciliar_interrumpidos": case "/rest/v1/recordatorios_pago": return new Response(null, { status: 204 });
       case "/rest/v1/rpc/cron_v2_pendientes": return Response.json([]);

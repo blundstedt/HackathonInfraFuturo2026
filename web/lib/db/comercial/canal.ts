@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import type { Actor, Json, MemoriaAgente, PuertoCanal } from "../../comercial/contrato.ts";
-import { rpc } from "../supabase.ts";
+import { respuestaSupabase, rpc, supabase } from "../supabase.ts";
 
+export type EventoVonage = {
+  message_uuid: string; from: string; to: string; message_type: string;
+  text?: string; image?: { url?: string; caption?: string }; audio?: { url?: string };
+};
 type ReservaTurno = Awaited<ReturnType<PuertoCanal["reservarTurno"]>>;
-type SalidaReservada = { id: string; lease: string; contenido: Json; telefono: string };
+type SalidaReservada = { id: string; lease: string; contenido: Json; telefono: string; durable?: boolean; intentos?: number };
 
 function identidad(actor: Actor) {
   if (actor.canal !== "whatsapp" && actor.canal !== "simulador") {
@@ -17,10 +21,22 @@ function huella(eventoId: string) {
   return createHash("sha256").update(eventoId).digest("hex");
 }
 
+// Durante el despliegue sólo la ausencia explícita del RPC permite usar 0021.
+// Un error de red o una respuesta ambigua nunca cambian de camino de escritura.
+async function rpcCola<T>(nombre: string, args: object): Promise<T | undefined> {
+  const respuesta = await respuestaSupabase("/rest/v1/rpc/" + nombre, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args),
+  });
+  const datos = await respuesta.json();
+  if (respuesta.status === 404 && datos?.code === "PGRST202") return undefined;
+  if (!respuesta.ok) throw new Error("Cola de WhatsApp temporalmente no disponible");
+  return datos as T;
+}
+
 function revisarMemoria(memoria: MemoriaAgente): MemoriaAgente {
   return {
     ...memoria,
-    pendientes: memoria.pendientes.filter(p => Date.parse(p.expiraEn) > Date.now()),
+    pendientes: memoria.pendientes.filter(p => Date.parse(p.expiraEn) > Date.now() || Boolean(memoria.contexto.borradorConfirmacion)),
   };
 }
 
@@ -87,20 +103,58 @@ export function crearPuertoCanal(llamar: typeof rpc = rpc) {
     },
 
 
+    encolar(actor: Actor, evento: EventoVonage) {
+      if (actor.canal !== "whatsapp") throw new Error("Sólo WhatsApp recibe eventos del proveedor");
+      return rpcCola<boolean>("canal_v2_encolar", {
+        p_sujeto: actor.sujeto, p_evento: huella("vonage:" + evento.message_uuid), p_entrada: evento,
+      });
+    },
+
+    async salidaAnteriorPendiente(actor: Actor, evento: string) {
+      if (actor.canal !== "whatsapp") throw new Error("Solo WhatsApp tiene salida externa");
+      const filas = await supabase<{ estado: string }[]>("/rest/v1/canal_v2_outbox?" + new URLSearchParams({
+        select: "estado", ambito: "eq.real", sujeto: "eq." + actor.sujeto, evento: "eq." + huella(evento), order: "orden.asc",
+      }));
+      const primero = filas.find(fila => !["aceptado", "entregado"].includes(fila.estado));
+      return primero?.estado === "pendiente" || primero?.estado === "enviando";
+    },
+
+    primeraEntrada(sujeto: string) {
+      return llamar<EventoVonage | null>("canal_v2_primera_entrada", { p_sujeto: sujeto });
+    },
+
+    listarEntradasPendientes() {
+      return rpcCola<{ sujeto: string }[]>("canal_v2_pendientes_entrada", {});
+    },
+
     listarSalidasPendientes() {
       return llamar<{ sujeto: string }[]>("canal_v2_pendientes_salida", {});
     },
 
     reservarSalida(actor: Actor) {
       if (actor.canal !== "whatsapp") throw new Error("Solo WhatsApp tiene salida externa");
-      return llamar<SalidaReservada | null>("canal_v2_reservar_salida", { p_sujeto: actor.sujeto });
+      const args = { p_sujeto: actor.sujeto };
+      return rpcCola<SalidaReservada | null>("canal_v2_reservar_salida_durable", args).then(
+        salida => salida === undefined ? llamar<SalidaReservada | null>("canal_v2_reservar_salida", args) : salida,
+      );
     },
 
-    resultadoSalida(
+    iniciarEnvio(actor: Actor, salida: Pick<SalidaReservada, "id" | "lease">) {
+      if (actor.canal !== "whatsapp") throw new Error("Solo WhatsApp tiene salida externa");
+      return llamar<boolean>("canal_v2_iniciar_envio", { p_sujeto: actor.sujeto, p_id: salida.id, p_lease: salida.lease });
+    },
+
+    async resultadoSalida(
       actor: Actor, salida: Pick<SalidaReservada, "id" | "lease">,
-      estado: "aceptado" | "reintentar" | "revisar", proveedorId?: string,
+      estado: "aceptado" | "reintentar" | "revisar", proveedorId?: string, esperaMs?: number,
     ) {
       if (actor.canal !== "whatsapp") throw new Error("Solo WhatsApp tiene salida externa");
+      if (estado === "reintentar") {
+        const aplazada = await rpcCola<boolean>("canal_v2_aplazar_salida", {
+          p_sujeto: actor.sujeto, p_id: salida.id, p_lease: salida.lease, p_espera_ms: esperaMs ?? 0,
+        });
+        if (aplazada !== undefined) return aplazada;
+      }
       return llamar<boolean>("canal_v2_resultado_salida", {
         p_sujeto: actor.sujeto, p_id: salida.id, p_lease: salida.lease,
         p_estado: estado, p_proveedor_id: proveedorId ?? null,

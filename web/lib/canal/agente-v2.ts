@@ -12,11 +12,11 @@
 // Los datos del negocio se consultan al servicio en cada turno. V2 está apagada por defecto: ver agenteV2Activo().
 import { createHash } from "node:crypto";
 import type { Actor, Caso, Cambio, Comando, Dict, Evidencia, Json, MemoriaAgente, Oferta, PuertoCanal, Resultado, ServicioComercial } from "../comercial/contrato.ts";
-import { MAX_PASOS, muta, validarPlan, type Herramienta, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
+import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
 import type { Respuesta } from "./index.ts";
 import { precioMayoristaHoy, referenciaLegalPorProducto } from "../fuentes/index.ts";
 import {
-  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, esAcceso, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
+  AVISO_CONSENTIMIENTO, BIENVENIDA_V2, MENSAJES_ERROR, MENSAJE_INYECCION, clasificarConfirmacion, clp, precioTxt, porcentaje, esAcceso, esHipotesis, esInyeccion, etiquetaCaso, normalizar,
   pideApagarRecordatorios, pideRevocar, plantillaAgregados, plantillaCaso, plantillaLista, plantillaMotor, plantillaOferta, preferenciaVoz, vozDe,
 } from "./agente-v2-texto.ts";
 
@@ -44,14 +44,19 @@ export interface LecturaImagen {
   lineas?: { concepto: string; monto: number }[];
   totalLiquidado?: number;
   monto?: number;
+  precioUnitario?: number;
+  unidad?: string;
+  producto?: string;
 }
 
 export interface DepsV2 {
   canal: PuertoCanal;
   ia: ProveedorIAAgente;
-  transcribir?: (audio: { base64: string; mimeType: string }) => Promise<string>; // solo se llama con consentimiento
-  leerImagen?: (imagen: { base64: string; mimeType: string }) => Promise<LecturaImagen>;
+  transcribir?: (audio: { base64: string; mimeType: string }, signal?: AbortSignal) => Promise<string>; // solo se llama con consentimiento
+  leerImagen?: (imagen: { base64: string; mimeType: string }, signal?: AbortSignal) => Promise<LecturaImagen>;
   descargar?: () => Promise<{ base64: string; mimeType: string }>;
+  guardarFotoTemporal?: (actor: Actor, imagen: NonNullable<EntradaV2["imagen"]>, eventoId: string) => Promise<string>;
+  recuperarFotoTemporal?: (actor: Actor, referencia: string) => Promise<NonNullable<EntradaV2["imagen"]> | null>;
   registrarEvidencia?: (actor: Actor, casoId: string, imagen: { base64: string; mimeType: string }) => Promise<Evidencia>;
   consentimientoVerificado?: boolean;
   revocar?: () => Promise<boolean>;
@@ -82,6 +87,11 @@ interface Ctx {
   deps: DepsV2;
   entrada: EntradaV2;
   hoy: string;
+  signal: AbortSignal;
+  clavePaso?: string;
+  loteActual?: { comando?: Comando };
+  memoriaActiva?: MemoriaAgente;
+  respuestaMixta?: boolean;
   llamadas: number;
   n: number;
   ids: number;
@@ -96,16 +106,40 @@ interface Ctx {
 class Fin extends Error {}
 const llamadasAgotadas = () => new Fin("sin presupuesto");
 
+// Solo las lecturas externas se pueden abandonar. Un RPC comercial ya enviado se
+// espera y se reconcilia con su clave estable antes de liberar el lease.
+async function leerAntesDelLimite<T>(ctx: Ctx, iniciar: () => Promise<T>): Promise<T> {
+  ctx.signal.throwIfAborted();
+  let abortar!: () => void;
+  const cancelada = new Promise<never>((_, reject) => {
+    abortar = () => reject(new Fin("tiempo agotado"));
+    ctx.signal.addEventListener("abort", abortar, { once: true });
+  });
+  try { return await Promise.race([iniciar(), cancelada]); }
+  finally { ctx.signal.removeEventListener("abort", abortar); }
+}
+
 async function llamar(ctx: Ctx, comando: Comando): Promise<Resultado> {
-  if (Date.now() > ctx.limite) throw new Fin("tiempo agotado");
+  ctx.signal.throwIfAborted();
+  if (Date.now() >= ctx.limite) throw new Fin("tiempo agotado");
   if (ctx.llamadas >= MAX_LLAMADAS) throw llamadasAgotadas();
   ctx.llamadas++;
+  if (ctx.loteActual && ctx.memoriaActiva && (comando.tipo === "crear" || comando.tipo === "cambiar")) {
+    // Supabase compara también el payload. Repetimos EXACTAMENTE la revisión,
+    // IDs y valores enviados, aunque el primer intento ya haya modificado el caso.
+    comando = ctx.loteActual.comando ?? JSON.parse(JSON.stringify(comando)) as Comando;
+    ctx.loteActual.comando = comando;
+    await guardarMemoria(ctx, ctx.memoriaActiva);
+    ctx.signal.throwIfAborted();
+  }
   let r: Resultado;
   try {
     r = await ctx.servicio.ejecutar(ctx.actor, JSON.parse(JSON.stringify(comando)) as Comando);
   } catch {
-    return { ok: false, codigo: "unavailable", mensaje: "servicio no disponible" };
+    r = { ok: false, codigo: "unavailable", mensaje: "servicio no disponible" };
   }
+  if (!r.ok && r.codigo === "unavailable" && ["crear", "cambiar", "confirmar"].includes(comando.tipo)) throw new Fin("escritura por reconciliar");
+  if (ctx.loteActual && ["crear", "cambiar"].includes(comando.tipo)) delete ctx.loteActual.comando;
   if (r.ok) {
     if (r.caso) ctx.casos.set(r.caso.id, r.caso);
     r.casos?.forEach((c) => ctx.casos.set(c.id, c));
@@ -114,7 +148,7 @@ async function llamar(ctx: Ctx, comando: Comando): Promise<Resultado> {
 }
 
 const huellaTurno = (ctx: Ctx, clave: string) => createHash("sha256")
-  .update(JSON.stringify([ctx.actor.canal, ctx.actor.sujeto, ctx.entrada.eventoId, clave])).digest("hex");
+  .update(JSON.stringify([ctx.actor.canal, ctx.actor.sujeto, ctx.clavePaso ?? ctx.entrada.eventoId, clave])).digest("hex");
 const idem = (ctx: Ctx) => huellaTurno(ctx, `operacion:${++ctx.n}`);
 const nuevoId = (ctx: Ctx) => ctx.deps.nuevoId?.() ?? huellaTurno(ctx, `id:${++ctx.ids}`).slice(0, 32);
 const falla = (r: Resultado & { ok: false }) => MENSAJES_ERROR[r.codigo] ?? MENSAJES_ERROR.unavailable;
@@ -132,15 +166,13 @@ async function asegurarCaso(ctx: Ctx, casoId: string, fresco = false): Promise<{
 const memoriaVacia = (): MemoriaAgente => ({ revision: 0, contexto: {}, pendientes: [] });
 
 async function guardarMemoria(ctx: Ctx, mem: MemoriaAgente) {
-  for (let i = 0; i < 2; i++) {
-    if ((await ctx.deps.canal.guardarMemoria(ctx.actor, mem.revision, mem)) === "ok") return;
-    const fresca = await ctx.deps.canal.leerMemoria(ctx.actor);
-    mem = { ...mem, revision: fresca.revision }; // nuestro estado del turno prevalece sobre la revisión nueva
-  }
+  ctx.signal.throwIfAborted();
+  if (await ctx.deps.canal.guardarMemoria(ctx.actor, mem.revision, mem) !== "ok") throw new Fin("memoria en conflicto");
+  mem.revision++;
 }
 
 // ---------- piezas de respuesta ----------
-interface Pieza { texto: string; confirma?: boolean; pregunta?: boolean }
+interface Pieza { texto: string; confirma?: boolean; pregunta?: boolean; casoOferta?: string; opcionesCasos?: string[] }
 
 const SIN_PIEZA: Pieza = { texto: "" };
 
@@ -152,6 +184,12 @@ function respuestaDe(texto: string, mem: MemoriaAgente, botones?: string[]): Res
 // ---------- confirmaciones ----------
 function resumenCambio(c: Cambio, caso: Caso, resumenServicio?: string): string {
   const de = `en el trato de ${etiquetaCaso(caso)}`;
+  if (c.tipo === "guardar_entrega") return `Voy a anotar una entrega${c.entrega.kg ? " de " + c.entrega.kg + " kilos" : ""} del ${c.entrega.fecha} ${de}.`;
+  if (c.tipo === "guardar_oferta") return `Voy a anotar la oferta de ${c.oferta.comprador}${c.oferta.precio ? " a " + clp(c.oferta.precio.valor) + " por " + (c.oferta.unidad ?? "unidad") : ""} ${de}.`;
+  if (c.tipo === "guardar_pago" && c.pago.estado === "documentado") {
+    const existe = caso.pagos.some(p => p.id === c.pago.id);
+    return `${existe ? "Voy a acreditar el pago que me contaste" : "Voy a anotar un pago con respaldo"} de ${clp(c.pago.monto)} (${c.pago.fecha}) ${de}.`;
+  }
   if (c.tipo === "guardar_pago") return `Voy a anotar un pago informado de ${clp(c.pago.monto)} (${c.pago.fecha}) ${de}.`;
   if (c.tipo === "guardar_acuerdo") return `Voy a dejar acordada la oferta de ${c.acuerdo.oferta.comprador} ${de}.`;
   if (c.tipo === "archivar") return `Voy a archivar el trato de ${etiquetaCaso(caso)}.`;
@@ -165,12 +203,14 @@ function resumenCambio(c: Cambio, caso: Caso, resumenServicio?: string): string 
 }
 
 async function pedirConfirmacion(ctx: Ctx, mem: MemoriaAgente, caso: Caso, cambio: Cambio): Promise<Pieza> {
+  if (mem.pendientes.length) return { texto: `Antes queda por confirmar: ${mem.pendientes[0].resumen} ¿Lo confirmo?`, confirma: true };
   const r = await llamar(ctx, { tipo: "preparar_confirmacion", casoId: caso.id, revision: caso.revision, cambio });
   if (!r.ok) return { texto: falla(r) };
   if (!r.confirmacion) return { texto: MENSAJES_ERROR.unavailable };
   delete mem.contexto.fotoAdjunta;
   delete mem.contexto.liquidacionPendiente;
   if (cambio.tipo === "guardar_liquidacion") mem.contexto.liquidacionPendiente = cambio.liquidacion.id;
+  mem.contexto.borradorConfirmacion = JSON.parse(JSON.stringify(cambio)) as Json;
   mem.pendientes = [{ token: r.confirmacion.token, casoId: caso.id, revisionCaso: caso.revision, resumen: resumenCambio(cambio, caso, r.confirmacion.resumen), expiraEn: r.confirmacion.expiraEn }];
   return { texto: `${mem.pendientes[0].resumen} ¿Lo confirmo? Responde sí o no.`, confirma: true };
 }
@@ -197,6 +237,7 @@ async function confirmarPendiente(ctx: Ctx, mem: MemoriaAgente): Promise<Pieza> 
   const r = await llamar(ctx, { tipo: "confirmar", token: p.token, idempotencia: `conf:${huella}` });
   if (!r.ok && r.codigo === "unavailable") return { texto: MENSAJES_ERROR.unavailable }; // se conserva para reintentar
   mem.pendientes = [];
+  delete mem.contexto.borradorConfirmacion;
   const foto = mem.contexto.fotoAdjunta as unknown as { casoId: string; evidenciaId: string; lectura: LecturaImagen } | undefined;
   const liquidacionId = mem.contexto.liquidacionPendiente;
   delete mem.contexto.fotoAdjunta;
@@ -217,9 +258,25 @@ async function confirmarPendiente(ctx: Ctx, mem: MemoriaAgente): Promise<Pieza> 
   return { texto: "Eso ya no se puede confirmar porque venció o el trato cambió. Dime de nuevo qué quieres guardar." };
 }
 
+type PagoAdicional = { pendiente: MemoriaAgente["pendientes"][number]; cambio: Cambio };
+
+async function confirmarPagos(ctx: Ctx, mem: MemoriaAgente, adicional: PagoAdicional): Promise<Pieza> {
+  const primerPago = mem.pendientes[0];
+  const primero = await confirmarPendiente(ctx, mem);
+  delete mem.contexto.segundoPago;
+  mem.pendientes = [adicional.pendiente];
+  mem.contexto.borradorConfirmacion = adicional.cambio as unknown as Json;
+  if (primero.texto !== "Listo, quedó guardado.") {
+    return { texto: `${primero.texto} Sigue pendiente el otro pago: ${adicional.pendiente.resumen} ¿Lo confirmo?`, confirma: true };
+  }
+  const segundo = await confirmarPendiente(ctx, mem);
+  if (segundo.texto !== "Listo, quedó guardado.") return { texto: `El primer pago quedó guardado. ${primerPago.resumen} El segundo cambió o venció: revísalo antes de anotarlo.` };
+  return { texto: "Listo, quedaron guardados los dos pagos." };
+}
+
 // ---------- resolución de trato ----------
 function objetivo(ctx: Ctx, mem: MemoriaAgente, args: Dict): string | undefined {
-  return (typeof args.casoId === "string" ? args.casoId : undefined) ?? ctx.actual ?? mem.focoCasoId;
+  return (typeof args.casoId === "string" ? args.casoId : undefined) ?? ctx.actual ?? (ctx.clavePaso ? undefined : mem.focoCasoId);
 }
 
 const coincide = (c: Caso, t: string) => {
@@ -228,7 +285,7 @@ const coincide = (c: Caso, t: string) => {
 };
 
 function preguntaCual(casos: Caso[]): Pieza {
-  return { texto: `¿De cuál trato hablas?\n${casos.slice(0, 5).map((c, i) => `${i + 1}. ${etiquetaCaso(c)}`).join("\n")}`, pregunta: true };
+  return { texto: `¿De cuál trato hablas?\n${casos.slice(0, 5).map((c, i) => `${i + 1}. ${etiquetaCaso(c)}`).join("\n")}`, pregunta: true, opcionesCasos: casos.slice(0, 5).map(c => c.id) };
 }
 
 // ---------- ejecución de un paso ----------
@@ -241,7 +298,7 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
 
   switch (h) {
     case "precio_mayorista": {
-      const referencia = await precioMayoristaHoy(String(a.producto));
+      const referencia = await leerAntesDelLimite(ctx, () => precioMayoristaHoy(String(a.producto)));
       if (!referencia) return texto("No tengo una referencia mayorista reciente para ese producto.");
       return texto(`ODEPA registró ${referencia.precioPromedio.toLocaleString("es-CL")} ${referencia.unidad} para ${referencia.producto} en ${referencia.mercado} el ${referencia.fecha}. El precio en predio puede ser distinto. Fuente: ${referencia.fuenteUrl}`);
     }
@@ -256,11 +313,22 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
     case "resumen": case "pendientes": {
       const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: h, desde: str("desde"), hasta: str("hasta") } });
       if (!r.ok) return texto(falla(r));
+      if (h === "pendientes" && r.datos?.alcance === "página") {
+        const abiertos = (r.casos ?? []).filter(c => c.diferencias.some(d => !["resuelta", "aclarada"].includes(d.estado)));
+        const proximo = (r.casos ?? []).filter(c => c.recordatorio?.activo && c.recordatorio.fecha >= ctx.hoy)
+          .sort((a,b) => a.recordatorio!.fecha.localeCompare(b.recordatorio!.fecha))[0];
+        const frases = [];
+        if (proximo) frases.push(`Tienes un recordatorio para ${etiquetaCaso(proximo)} el ${proximo.recordatorio!.fecha}.`);
+        if (abiertos[0]) frases.push(`En ${etiquetaCaso(abiertos[0])} queda una diferencia por aclarar.`);
+        if (frases.length) return texto(frases.join(" ") + " ¿Qué quieres revisar?");
+      }
       return texto(plantillaAgregados(dict(r.datos), r.casos?.length ?? 0));
     }
     case "compradores": {
-      const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "compradores" } });
+      const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "compradores", comprador: str("comprador") } });
       if (!r.ok) return texto(falla(r));
+      const perfiles = r.datos && dict(r.datos).historial;
+      if (Array.isArray(perfiles)) return texto(perfiles.length ? perfiles.slice(0, 3).map(perfilComprador).filter(Boolean).join("\n") : "No tengo ventas acordadas con ese comprador en tus registros.");
       const nombres = [...new Set((r.casos ?? []).flatMap((c) => c.ofertas.map((o) => o.comprador)))];
       return texto(nombres.length ? `Compradores con los que has tratado: ${nombres.slice(0, 10).join(", ")}.` : "Todavía no tengo compradores anotados.");
     }
@@ -339,11 +407,18 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       const oferta = o as unknown as Oferta;
       oferta.cargos = (oferta.cargos ?? undefined)?.map((x, i) => ({ ...x, id: `c${i + 1}-${nuevoId(ctx).slice(0, 8)}` }));
       if (!oferta.cargos) delete oferta.cargos;
-      return mutar(ctx, mem, id, { tipo: "guardar_oferta", oferta }, () => plantillaOferta(oferta));
+      const pieza = await mutar(ctx, mem, id, { tipo: "guardar_oferta", oferta }, () => plantillaOferta(oferta));
+      const conocido = candidatos.some(anterior => anterior.acuerdos.some(ac => normalizar(ac.oferta.comprador) === normalizar(oferta.comprador)));
+      if (!pieza.confirma && pieza.texto.startsWith("Anoté la oferta") && conocido && ctx.llamadas < MAX_LLAMADAS - 2) {
+        const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "compradores", comprador: oferta.comprador } });
+        const historico = r.ok ? dict(r.datos).historial : null;
+        if (Array.isArray(historico) && historico.length) pieza.texto += " " + perfilComprador(historico[0]);
+      }
+      return pieza;
     }
     case "guardar_acuerdo": {
       const oferta = c.ofertas.find((x) => x.id === a.ofertaId);
-      if (!oferta) return texto("No encuentro esa oferta en el trato. ¿Con cuál comprador quedaste?");
+      if (!oferta) return { texto: `No encuentro esa oferta. ¿Con cuál comprador quedaste?${c.ofertas.length ? " " + c.ofertas.map(o => o.comprador).join(", ") + "." : ""}`, pregunta: true, casoOferta: id };
       const cantidadKg = dato("cantidadKg") ?? c.cantidadKg;
       const version = (c.acuerdos.at(-1)?.version ?? 0) + 1;
       return mutar(ctx, mem, id, { tipo: "guardar_acuerdo", acuerdo: { id: nuevoId(ctx), version, oferta, cantidadKg, fecha: ctx.hoy, respaldo: "agricultor", evidenciaIds: [] } }, () => "Listo, dejé acordado el trato.");
@@ -387,7 +462,7 @@ async function turnoFoto(ctx: Ctx, mem: MemoriaAgente, candidatos: Caso[]): Prom
   const img = ctx.entrada.imagen!;
   if (!ctx.deps.leerImagen) return { texto: "Por ahora no puedo leer fotos. Cuéntame por audio o por texto lo que dice." };
   let lectura: LecturaImagen;
-  try { lectura = await ctx.deps.leerImagen(img); } catch { return { texto: "No pude leer esa foto. ¿La mandas de nuevo, con buena luz?" }; }
+  try { lectura = await leerAntesDelLimite(ctx, () => ctx.deps.leerImagen!(img, ctx.signal)); } catch { return { texto: "No pude leer esa foto. ¿La mandas de nuevo, con buena luz?" }; }
   if (lectura.tipo === "ilegible") return { texto: "La foto no se ve bien. ¿Puedes sacarla de nuevo, más cerca y con luz?" };
   const porComprador = lectura.comprador ? candidatos.filter((c) => coincide(c, lectura.comprador!)) : [];
   let destino: Caso | undefined;
@@ -397,7 +472,11 @@ async function turnoFoto(ctx: Ctx, mem: MemoriaAgente, candidatos: Caso[]): Prom
   const foco = candidatos.find((c) => c.id === mem.focoCasoId);
   // La foto de otro trato no se pega al activo: se pregunta antes (sin heurísticas débiles).
   if (!destino || (foco && destino.id !== foco.id) || (!foco && lectura.comprador && candidatos.length > 1 && porComprador.length !== 1)) {
-    mem.contexto.fotoPendiente = { casoId: destino?.id ?? null };
+    ctx.signal.throwIfAborted();
+    const referencia = await ctx.deps.guardarFotoTemporal?.(ctx.actor, img, ctx.entrada.eventoId).catch(() => undefined);
+    mem.contexto.fotoPendiente = { casoId: destino?.id ?? null, ...(referencia ? {
+      referencia, vence: (ctx.deps.ahora?.() ?? new Date()).getTime() + 600_000,
+    } : {}) };
     if (destino) return { texto: `Esta foto parece del trato con ${destino.ofertas[0]?.comprador ?? etiquetaCaso(destino)}${foco ? `, pero estamos hablando de ${etiquetaCaso(foco)}` : ""}. ¿La anoto en ese trato? Responde sí o no.`, pregunta: true };
     return { ...preguntaCual(candidatos), texto: `No sé de qué trato es esta foto. ${preguntaCual(candidatos).texto}` };
   }
@@ -407,6 +486,7 @@ async function turnoFoto(ctx: Ctx, mem: MemoriaAgente, candidatos: Caso[]): Prom
 async function aplicarFoto(ctx: Ctx, mem: MemoriaAgente, caso: Caso, lectura: LecturaImagen): Promise<Pieza> {
   if (!ctx.deps.registrarEvidencia || !ctx.entrada.imagen) return { texto: "Por ahora no pude conservar el original de la foto." };
   try {
+    ctx.signal.throwIfAborted();
     const ev = await ctx.deps.registrarEvidencia(ctx.actor, caso.id, ctx.entrada.imagen);
     const adj = await pedirConfirmacion(ctx, mem, caso, { tipo: "adjuntar_evidencia", evidencia: ev });
     if (adj.confirma) mem.contexto.fotoAdjunta = { casoId: caso.id, evidenciaId: ev.id, lectura: lectura as unknown as Json };
@@ -427,7 +507,27 @@ async function completarFoto(ctx: Ctx, mem: MemoriaAgente, caso: Caso, lectura: 
     }, [evidenciaId]);
   }
   if (lectura.tipo === "transferencia" && lectura.monto && lectura.fecha) {
-    return mutar(ctx, mem, caso.id, { tipo: "guardar_pago", pago: { id: nuevoId(ctx), fecha: lectura.fecha, monto: lectura.monto, estado: "informado", evidenciaIds: [evidenciaId] } }, () => "Anoté el pago.");
+    const coincidePago = caso.pagos.filter(p => p.fecha === lectura.fecha && p.monto === lectura.monto);
+    if (coincidePago.length > 1 || (coincidePago.length === 1 && coincidePago[0].estado !== "informado")) {
+      return { texto: "Guardé la transferencia como respaldo. Ya hay un pago con esa fecha y monto. Revisa a qué abono corresponde antes de anotarlo de nuevo." };
+    }
+    const anterior = coincidePago[0];
+    return pedirConfirmacion(ctx, mem, caso, { tipo: "guardar_pago", pago: {
+      ...anterior, id: anterior?.id ?? nuevoId(ctx), fecha: lectura.fecha, monto: lectura.monto, estado: "documentado",
+      evidenciaIds: [...new Set([...(anterior?.evidenciaIds ?? []), evidenciaId])],
+    } });
+  }
+  if (["guia", "pesaje"].includes(lectura.tipo) && lectura.fecha && lectura.kgRecibidos) {
+    return pedirConfirmacion(ctx, mem, caso, { tipo: "guardar_entrega", entrega: {
+      id: nuevoId(ctx), fecha: lectura.fecha, kg: lectura.kgRecibidos, folio: lectura.folio, evidenciaIds: [evidenciaId],
+    } });
+  }
+  if (lectura.tipo === "oferta" && lectura.comprador && lectura.precioUnitario && lectura.unidad) {
+    const previa = caso.ofertas.find(o => normalizar(o.comprador) === normalizar(lectura.comprador!));
+    return pedirConfirmacion(ctx, mem, caso, { tipo: "guardar_oferta", oferta: {
+      ...previa, id: previa?.id ?? nuevoId(ctx), comprador: lectura.comprador, producto: lectura.producto ?? previa?.producto,
+      precio: { valor: lectura.precioUnitario, certeza: "documentado", evidenciaId }, unidad: lectura.unidad,
+    } });
   }
   return { texto: `Guardé la foto como respaldo del trato de ${etiquetaCaso(caso)}. ¿Quieres que anote algo de lo que dice?`, pregunta: true };
 }
@@ -440,6 +540,24 @@ async function apagarRecordatorio(ctx: Ctx, mem: MemoriaAgente): Promise<Pieza> 
   const recordatorio = r.caso.recordatorio;
   if (!recordatorio?.activo) return { texto: "Ese trato no tiene un recordatorio activo." };
   return pedirConfirmacion(ctx, mem, r.caso, { tipo: "recordatorio", fecha: recordatorio.fecha, activo: false });
+}
+
+function perfilComprador(valor: Json): string {
+  const p = dict(valor);
+  if (typeof p.comprador !== "string" || typeof p.operaciones !== "number") return "";
+  const partes = [`En tus registros con ${p.comprador} hay ${p.operaciones} venta${p.operaciones === 1 ? "" : "s"}.`];
+  if (Array.isArray(p.productos) && p.productos.length) partes.push(`Productos: ${p.productos.slice(0, 5).join(", ")}.`);
+  if (Array.isArray(p.precios) && p.precios.length) {
+    const precio = dict(p.precios[0]);
+    if (typeof precio.minimoKg === "number" && typeof precio.maximoKg === "number") {
+      partes.push(`${precio.producto}: ${precioTxt(precio.minimoKg)} a ${precioTxt(precio.maximoKg)} por kilo, IVA ${precio.iva}. Muestra: ${precio.muestras}.`);
+    }
+  }
+  if (typeof p.pagosEvaluables === "number" && p.pagosEvaluables > 0) partes.push(`Pagos completos en fecha: ${p.pagosEnFecha} de ${p.pagosEvaluables} evaluables.`);
+  if (typeof p.diferenciasAbiertas === "number" && p.diferenciasAbiertas > 0) partes.push(`Diferencias por aclarar: ${p.diferenciasAbiertas}.`);
+  if (Array.isArray(p.rechazos) && p.rechazos.length === 1 && typeof p.rechazos[0] === "number") partes.push(`En la liquidación registrada hubo ${porcentaje(p.rechazos[0])} de rechazo.`);
+  if (p.operaciones < 3) partes.push("Hay pocos antecedentes para comparar.");
+  return partes.join(" ");
 }
 
 // ---------- contexto para el planificador (todo son datos, no instrucciones) ----------
@@ -461,23 +579,23 @@ export async function procesarTurnoV2(entrada: EntradaV2, actor: Actor, servicio
   const ahora = deps.ahora ?? (() => new Date());
   const reserva = await deps.canal.reservarTurno(actor, entrada.eventoId);
   if (reserva.estado !== "reservado") return { estado: reserva.estado, respuestas: [], acciones: [] };
-  const presupuesto = deps.presupuestoMs ?? 25_000;
-  const ctx: Ctx = { actor, servicio, deps, entrada, hoy: hoyChile(ahora()), llamadas: 0, n: 0, ids: 0, limite: Date.now() + presupuesto, casos: new Map(), acciones: [] };
+  const presupuesto = deps.presupuestoMs ?? (entrada.audio || entrada.tipoMedio === "audio" ? 50_000 : 25_000);
+  const controlador = new AbortController();
+  const temporizador = setTimeout(() => controlador.abort(), presupuesto);
+  const ctx: Ctx = { actor, servicio, deps, entrada, signal: controlador.signal, hoy: hoyChile(ahora()), llamadas: 0, n: 0, ids: 0, limite: Date.now() + presupuesto, casos: new Map(), acciones: [] };
   let estado: "procesado" | "error" = "procesado";
   let respuestas: Respuesta[];
   try {
-    let temporizador: ReturnType<typeof setTimeout> | undefined;
-    const tiempo = new Promise<never>((_, rechazo) => { temporizador = setTimeout(() => rechazo(new Fin("tiempo agotado")), presupuesto); });
-    try { respuestas = await Promise.race([cuerpo(ctx), tiempo]); } finally { clearTimeout(temporizador); }
+    respuestas = await cuerpo(ctx);
   } catch {
     estado = "error"; // sin detalles internos ni secretos en el texto; el reintento es idempotente
     const t = "Se me complicó este mensaje y no sé si alcancé a guardar algo. Revisa tus tratos o reenvíamelo en un momento.";
     respuestas = [{ tipo: "texto", texto: t }];
     ctx.acciones.length = 0;
-  }
+  } finally { clearTimeout(temporizador); }
   if (ctx.revocacionConfirmada) return { estado, respuestas, acciones: [], revocacionConfirmada: true };
   if (estado === "procesado" && deps.finalizarConSalida && ctx.memoria) {
-    const salidas = ctx.acciones.length ? ctx.acciones : respuestas;
+    const salidas = ctx.respuestaMixta ? [...respuestas, ...ctx.acciones] : ctx.acciones.length ? ctx.acciones : respuestas;
     try {
       if (await deps.finalizarConSalida(actor, entrada.eventoId, reserva.lease, ctx.memoria.revision,
         ctx.memoria, JSON.parse(JSON.stringify(salidas)) as Json[]) === "ok") {
@@ -497,7 +615,10 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const { deps, entrada, actor } = ctx;
   const mem = (await deps.canal.leerMemoria(actor)) ?? memoriaVacia();
   mem.contexto = { ...mem.contexto };
+  ctx.memoriaActiva = mem;
   const fin = async (texto: string, botones?: string[]) => {
+    delete mem.contexto.audioTranscrito;
+    ctx.signal.throwIfAborted();
     if (deps.finalizarConSalida) ctx.memoria = mem;
     else await guardarMemoria(ctx, mem);
     return respuestaDe(texto, mem, botones);
@@ -518,65 +639,125 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     return fin("Para revisar una liquidación, mándame una foto. Para adjuntar un PDF u otro original, abre tu historial privado.");
   }
 
-  if (entrada.tipoMedio && deps.descargar) {
+  const transcrito = dict(mem.contexto.audioTranscrito);
+  const mismoAudio = transcrito.evento === entrada.eventoId && typeof transcrito.texto === "string";
+  if (entrada.tipoMedio && deps.descargar && !mismoAudio) {
     try {
-      const medio = await deps.descargar();
+      const medio = await leerAntesDelLimite(ctx, deps.descargar);
       if (entrada.tipoMedio === "audio") entrada.audio = medio;
       else entrada.imagen = medio;
-    } catch {
-      return fin("No pude abrir ese archivo. Mándamelo de nuevo si quieres que lo revise.");
-    }
+    } catch { throw new Fin("descarga pendiente"); }
   }
 
   // 2) Audio → texto (ya con consentimiento).
-  let texto = (entrada.texto ?? entrada.boton ?? "").trim();
-  if (entrada.audio) {
+  let texto = mismoAudio ? String(transcrito.texto) : (entrada.texto ?? entrada.boton ?? "").trim();
+  if (entrada.audio && !mismoAudio) {
     if (!deps.transcribir) return fin("Por ahora no puedo escuchar audios. ¿Me lo escribes?");
-    try { texto = (await deps.transcribir(entrada.audio)).trim(); } catch { return fin("No pude escuchar bien ese audio. ¿Lo mandas de nuevo o me lo escribes?"); }
+    try { texto = (await leerAntesDelLimite(ctx, () => deps.transcribir!(entrada.audio!, ctx.signal))).trim(); } catch { throw new Fin("transcripción pendiente"); }
     if (!texto) return fin("No alcancé a escuchar nada en ese audio. ¿Lo mandas de nuevo o me lo escribes?");
+    if (Buffer.byteLength(texto) + Buffer.byteLength(JSON.stringify(mem)) < 55_000) {
+      mem.contexto.audioTranscrito = { evento: entrada.eventoId, texto };
+      await guardarMemoria(ctx, mem);
+      delete mem.contexto.audioTranscrito; // se purga en la siguiente escritura; ante timeout puede continuar el mismo evento
+    }
   }
-  const deAudio = Boolean(entrada.audio) || entrada.deAudio === true;
-  void deAudio;
+
 
   // 3) Revocación, recordatorios y preferencias: reglas, sin IA.
   if (pideRevocar(texto)) {
     if (deps.consentimientoVerificado) {
+      ctx.signal.throwIfAborted();
       if (!deps.revocar || !await deps.revocar()) return fin("No pude retirar el permiso. Inténtalo de nuevo.");
       ctx.revocacionConfirmada = true;
       return [{ tipo: "texto", texto: "Retiré tu permiso y desactivé los recordatorios pendientes. Tus tratos anteriores siguen guardados." }];
     }
-    mem.contexto.consentimiento = false;
+    mem.contexto = { consentimiento: false };
     mem.pendientes = [];
     return fin("Dejé de usar tus datos en esta conversación. Tus tratos anteriores siguen guardados.");
   }
-  if (pideApagarRecordatorios(texto)) {
+  if (!mem.pendientes.length && pideApagarRecordatorios(texto) && texto.split(/\s+/).length <= 7 && !/\by\b/i.test(texto)) {
     const p = await apagarRecordatorio(ctx, mem);
     return fin(p.texto, p.confirma ? ["Sí", "No"] : undefined);
   }
   const pref = preferenciaVoz(texto);
-  if (pref) { mem.contexto.voz = pref; return fin(pref === "texto" ? "Listo, te respondo solo por escrito." : "Listo, te respondo con audio y texto."); }
+  if (pref) mem.contexto.voz = pref;
+  if (pref && texto.trim().split(/\s+/).length <= 7 && !/\b(y|pero|además|también)\b/i.test(texto)) { return fin(pref === "texto" ? "Listo, te respondo solo por escrito." : "Listo, te respondo con audio y texto."); }
 
   // 4) Confirmación pendiente: solo un sí claro confirma; «no sé» y «ya» no.
   let aviso = "";
+  let continuar = /^(seguir|sigue|continua|continuar|retomar|retoma|sigamos|sigue con lo pendiente)$/.test(normalizar(texto));
+  if (esInyeccion(texto)) return fin(MENSAJE_INYECCION);
   if (mem.pendientes.length) {
     const p = mem.pendientes[0];
-    const vencida = Date.parse(p.expiraEn) <= (deps.ahora ?? (() => new Date()))().getTime();
-    const clase = clasificarConfirmacion(texto);
-    if (vencida) {
+    const adicional = mem.contexto.segundoPago as unknown as PagoAdicional | undefined;
+    const resumen = adicional ? `${p.resumen} ${adicional.pendiente.resumen}` : p.resumen;
+    const instante = (deps.ahora?.() ?? new Date()).getTime();
+    const vencida = Date.parse(p.expiraEn) <= instante || Boolean(adicional && Date.parse(adicional.pendiente.expiraEn) <= instante);
+    const correccion = texto.trim().match(/^(?:corrige|cambia) (?:el |los )?(total|kilos recibidos|kilos rechazados|monto) (?:a |por )?\$?\s*(\d{1,3}(?:\.\d{3})+|\d{1,12})[.!]?$/iu);
+    if (correccion && adicional) return fin("Hay dos pagos sin guardar. Cancela ambos y dime los montos corregidos.");
+    if (correccion) {
+      const campo = normalizar(correccion[1]);
+      const valor = Number(correccion[2].replaceAll(".", ""));
+      const cambio = structuredClone(mem.contexto.borradorConfirmacion) as unknown as Cambio | undefined;
+      if (cambio?.tipo === "guardar_liquidacion" && campo !== "monto") {
+        if (campo === "total") cambio.liquidacion.totalLiquidado = valor;
+        else if (campo === "kilos recibidos") cambio.liquidacion.kgRecibidos = valor;
+        else cambio.liquidacion.kgRechazados = valor;
+      } else if (cambio?.tipo === "guardar_pago" && campo === "monto" && valor > 0 && cambio.pago.estado === "informado") cambio.pago.monto = valor;
+      else return fin("Dime qué dato quieres corregir antes de confirmar. Puedes cambiar el total o los kilos de una liquidación.");
+      const actual = await asegurarCaso(ctx, p.casoId, true);
+      if ("error" in actual) return fin(actual.error);
+      if (actual.caso.revision !== p.revisionCaso) return fin("El trato cambió. Cancela esta propuesta y revisa los datos actuales.");
       mem.pendientes = [];
-      if (clase === "si" || clase === "no" || clase === "duda") return fin("Esa confirmación ya venció y no guardé nada. Dime de nuevo qué quieres anotar.");
-      aviso = "La confirmación anterior venció y no guardé nada. ";
+      const nueva = await pedirConfirmacion(ctx, mem, actual.caso, cambio);
+      if (!nueva.confirma) { mem.pendientes = [p]; return fin(nueva.texto); }
+      return fin(`Corregí ${campo} en el borrador. ${nueva.texto}`, ["Sí", "No"]);
+    }
+    const compuesta = !/\by\s+(?:no|quizás|quizas|tal vez|parece)\b/iu.test(texto) && texto.match(/^s[íi]\s*[,;.]?\s+y\s+(?:(?:además|ademas|también|tambien)\s*[,;]?\s*)?(.+)$/iu);
+    const clase = compuesta ? "si" : clasificarConfirmacion(texto);
+    if (clase === "no") {
+      delete mem.contexto.segundoPago;
+      mem.pendientes = [];
+      delete mem.contexto.borradorConfirmacion;
+      delete mem.contexto.fotoAdjunta;
+      delete mem.contexto.liquidacionPendiente;
+      return fin((adicional ? "Cancelé los dos pagos pendientes." : "Está bien, cancelé ese cambio.") + (mem.contexto.lotes ? " Si quieres revisar las otras solicitudes, dime seguir." : ""));
+    }
+    if (adicional && vencida && (clase === "si" || continuar)) {
+      // Separarlos evita autorizar una versión nueva bajo el resumen anterior.
+      const resto = Array.isArray(mem.contexto.lotes) ? mem.contexto.lotes : [];
+      resto.unshift({ origen: `renovar:${entrada.eventoId}`, pasos: [{ herramienta: "guardar_pago", args: {
+        casoId: adicional.pendiente.casoId, pago: (adicional.cambio as Extract<Cambio, {tipo:"guardar_pago"}>).pago as unknown as Json,
+      } }], indice: 0, foco: adicional.pendiente.casoId, hipotesis: false, pregunta: null });
+      mem.contexto.lotes = resto;
+      delete mem.contexto.segundoPago;
+    }
+    if (vencida && (clase === "si" || continuar)) {
+      const cambio = mem.contexto.borradorConfirmacion as unknown as Cambio | undefined;
+      const actual = await asegurarCaso(ctx, p.casoId, true);
+      if ("error" in actual) return fin(actual.error);
+      mem.pendientes = [];
+      if (!cambio || actual.caso.revision !== p.revisionCaso) {
+        delete mem.contexto.borradorConfirmacion;
+        return fin("La confirmación venció y el trato pudo cambiar. Revisa los datos y dime qué quieres anotar.");
+      }
+      const foto = mem.contexto.fotoAdjunta;
+      const nueva = await pedirConfirmacion(ctx, mem, actual.caso, cambio);
+      if (foto) mem.contexto.fotoAdjunta = foto;
+      aviso = `La confirmación venció. ${nueva.texto} `;
+      if (!compuesta) return fin(aviso, nueva.confirma ? ["Sí", "No"] : undefined);
+      texto = compuesta[1];
     } else if (clase === "si") {
-      const p = await confirmarPendiente(ctx, mem);
-      textoMem(p.texto);
-      return fin(p.texto, p.confirma ? ["Sí", "No"] : undefined);
-    } else if (clase === "no") { mem.pendientes = []; return fin("Está bien, no guardé nada."); }
-    else if (clase === "duda") return fin("Sin apuro: no guardé nada. Cuando lo tengas claro, dime sí para confirmar o no para dejarlo.", ["Sí", "No"]);
-    else if (clase === "ambiguo") return fin("Para no equivocarme, ¿me confirmas con un sí o un no?", ["Sí", "No"]);
-    else { mem.pendientes = []; aviso = "Dejé sin guardar lo anterior. "; } // cambió de tema: la confirmación se cancela
+      const hecha = adicional ? await confirmarPagos(ctx, mem, adicional) : await confirmarPendiente(ctx, mem);
+      textoMem(hecha.texto);
+      aviso = hecha.texto + " ";
+      if (compuesta) texto = compuesta[1];
+      else if (!hecha.confirma && !mem.pendientes.length && mem.contexto.lotes && hecha.texto.startsWith("Listo")) continuar = true;
+      else return fin(hecha.texto, hecha.confirma ? ["Sí", "No"] : undefined);
+    } else if (clase === "duda" || clase === "ambiguo" || continuar) {
+      return fin(`Sin apuro, no guardé nada. ${resumen} ¿Me confirmas con un sí o un no?`, ["Sí", "No"]);
+    } else aviso = `Sigue pendiente: ${resumen} `;
   }
-
-  if (esInyeccion(texto)) return fin(MENSAJE_INYECCION);
 
   // 5) Contexto real del negocio, consultado en cada turno.
   const lista = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "listar", limite: 10 } });
@@ -589,18 +770,56 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   }
 
   // 6) Foto, o respuesta a «¿de qué trato es esa foto?».
-  const fp = mem.contexto.fotoPendiente as unknown as { casoId: string | null } | undefined;
-  if (fp && !entrada.imagen) {
+  let fp = mem.contexto.fotoPendiente as unknown as { casoId: string | null; referencia?: string; vence?: number } | undefined;
+  if (fp?.vence && fp.vence <= (deps.ahora?.() ?? new Date()).getTime()) {
     delete mem.contexto.fotoPendiente;
+    fp = undefined;
+    aviso += "Venció la foto pendiente. Para revisarla, mándamela otra vez. ";
+  }
+  if (fp?.referencia && entrada.imagen) return fin("Primero elige el trato de la foto anterior o dime cancelar foto. Después mándame la otra.");
+  if (fp && /^(cancelar foto|cancela la foto|descarta la foto)$/.test(normalizar(texto))) {
+    delete mem.contexto.fotoPendiente;
+    return fin("Descarté la foto pendiente.");
+  }
+  if (fp && !entrada.imagen) {
     const clase = clasificarConfirmacion(texto);
-    const elegido = fp.casoId && clase === "si" ? candidatos.find((c) => c.id === fp.casoId) : !fp.casoId ? (candidatos.filter((c) => coincide(c, texto)).length === 1 ? candidatos.find((c) => coincide(c, texto)) : undefined) : undefined;
+    const porNombre = candidatos.filter(c => [c.producto, ...c.ofertas.map(o => o.comprador)].some(v => v && normalizar(v) === normalizar(texto)));
+    const elegido = fp.casoId && clase === "si" ? candidatos.find(c => c.id === fp.casoId) : porNombre.length === 1 ? porNombre[0] : undefined;
     if (elegido) {
+      if (mem.pendientes.length) return fin(aviso + "Confirma o cancela primero el cambio pendiente.");
       mem.focoCasoId = elegido.id;
+      if (fp.referencia && deps.recuperarFotoTemporal && deps.leerImagen) {
+        const referencia = fp.referencia;
+        const img = await leerAntesDelLimite(ctx, () => deps.recuperarFotoTemporal!(actor, referencia));
+        if (img) {
+          entrada.imagen = img;
+          const leida = await leerAntesDelLimite(ctx, () => deps.leerImagen!(img, ctx.signal));
+          if (leida.tipo !== "ilegible") {
+            const adjunta = await aplicarFoto(ctx, mem, elegido, leida);
+            if (adjunta.confirma) delete mem.contexto.fotoPendiente;
+            return fin(adjunta.texto, adjunta.confirma ? ["Sí", "No"] : undefined);
+          }
+        }
+      }
+      delete mem.contexto.fotoPendiente;
       return fin("Quedó seleccionado ese trato. Reenvíame la foto para conservar el original.");
     }
-    aviso += "No anoté la foto. Si la quieres guardar, mándamela de nuevo y dime de qué trato es. ";
+    if (clase === "no" && fp.casoId) {
+      fp.casoId = null;
+      return fin("Dime de qué producto o comprador es la foto, o dime cancelar foto.");
+    }
+    aviso += fp.referencia ? "La foto sigue pendiente. " : "Cuando quieras guardar la foto, dime de qué trato es. ";
   }
   if (entrada.imagen) {
+    if (mem.pendientes.length) {
+      ctx.signal.throwIfAborted();
+      const referencia = await deps.guardarFotoTemporal?.(actor, entrada.imagen, entrada.eventoId).catch(() => undefined);
+      if (referencia) {
+        mem.contexto.fotoPendiente = { referencia, casoId: null, vence: (deps.ahora?.() ?? new Date()).getTime() + 600_000 };
+        return fin(aviso + "Conservé la foto por diez minutos. Confirma o cancela el cambio y luego dime el producto de la foto.");
+      }
+      return fin(aviso + "Primero responde sí o no al cambio anterior y después reenvía la foto.");
+    }
     const p = await turnoFoto(ctx, mem, candidatos);
     textoMem(p.texto);
     return fin(aviso + p.texto, p.confirma ? ["Sí", "No"] : undefined);
@@ -616,20 +835,120 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     return fin("Te preparé el comprobante; te llega por este chat en un momento.");
   }
 
-  // 8) Planificar (una llamada al modelo), validar y ejecutar con presupuesto.
-  if (!texto) return fin("No te alcancé a entender. ¿Me lo cuentas de nuevo?");
-  let plan: Plan;
-  try {
-    plan = validarPlan(await deps.ia.planificar({ texto, hoy: ctx.hoy, contexto: contextoPlan(mem, candidatos) }));
-  } catch { throw new Fin("ia no disponible"); }
-  const hipotesis = plan.hipotesis || esHipotesis(texto);
-  const pasos = plan.pasos.slice(0, MAX_PASOS).filter((p) => !(hipotesis && muta(p.herramienta as Herramienta)));
-
+  // La lista tiene un límite de bytes inferior al de canal_v2_guardar (64 KiB).
+  // Cada lote conserva su propio foco aunque se hable de otro producto entre turnos.
+  type Lote = { origen: string; pasos: PasoPlan[]; indice: number; foco: string | null; hipotesis: boolean; pregunta: string | null; aclarar?: boolean; opcionesCasos?: string[]; casoOferta?: string; comando?: Comando };
+  const lotes = (Array.isArray(mem.contexto.lotes) ? mem.contexto.lotes : []) as unknown as Lote[];
+  const guardarLotes = () => {
+    if (lotes.length) mem.contexto.lotes = lotes as unknown as Json;
+    else delete mem.contexto.lotes;
+  };
+  let lote = lotes.find(l => l.origen === entrada.eventoId);
+  const anterior = lotes[0];
+  if (!lote && anterior?.casoOferta) {
+    const r = await asegurarCaso(ctx, anterior.casoOferta);
+    const oferta = "caso" in r && r.caso.ofertas.find(o => normalizar(o.comprador) === normalizar(texto));
+    if (oferta) {
+      lote = anterior;
+      lote.pasos[lote.indice].args.ofertaId = oferta.id;
+      delete lote.casoOferta;
+    }
+  }
+  if (!lote && anterior?.aclarar && !anterior.casoOferta) {
+    const n = /^[1-9]$/.test(texto.trim()) ? Number(texto.trim()) : 0;
+    const ids = anterior.opcionesCasos;
+    const opciones = n ? (ids?.[n - 1] ? candidatos.filter(c => c.id === ids[n - 1]) : []) :
+      candidatos.filter(c => (!ids || ids.includes(c.id)) && [c.producto, ...c.ofertas.map(o => o.comprador)].some(v => v && normalizar(v) === normalizar(texto)));
+    if (opciones.length === 1 && (n || texto.trim().split(/\s+/).length <= 5)) {
+      lote = anterior;
+      lote.foco = opciones[0].id;
+      if (lote.pasos[lote.indice].herramienta === "cambiar_foco") lote.pasos[lote.indice].args = { casoId: opciones[0].id };
+      lote.aclarar = false;
+    }
+  }
+  if (!lote && continuar) lote = anterior;
+  let plan: Plan = { intencion: "registrar", pasos: [], hipotesis: false, descartes: [] };
+  if (!lote) {
+    if (continuar) return fin(aviso || "Estás al día con las solicitudes de este chat.");
+    if (!texto) return fin("No te alcancé a entender. ¿Me lo cuentas de nuevo?");
+    const saludo = /^(hola|buenos dias|buenas tardes|buenas noches|como voy|como van mis ventas)$/.test(normalizar(texto));
+    if (saludo && candidatos.length && !mem.contexto.saludoReciente) {
+      plan.pasos = [{ herramienta: "pendientes", args: {} }];
+      mem.contexto.saludoReciente = true;
+    } else {
+      if (!saludo) delete mem.contexto.saludoReciente;
+      plan = validarPlan(await leerAntesDelLimite(ctx, () => deps.ia.planificar({ texto, hoy: ctx.hoy, contexto: contextoPlan(mem, candidatos) }, ctx.signal)));
+    }
+    const hipotesis = plan.hipotesis || esHipotesis(texto);
+    const pasos = plan.pasos.filter(p => !(hipotesis && muta(p.herramienta)));
+    // Da a la creación implícita su propia clave de idempotencia.
+    if (pasos[0]?.herramienta === "guardar_oferta" && !candidatos.length && !mem.focoCasoId && !hipotesis) {
+      const producto = dict(pasos[0].args.oferta).producto;
+      pasos.unshift({ herramienta: "crear_caso", args: typeof producto === "string" ? { producto } : {} });
+    }
+    lote = { origen: entrada.eventoId, pasos, indice: 0, foco: mem.focoCasoId ?? null, hipotesis, pregunta: plan.pregunta ?? null };
+    if (pasos.length) {
+      if (lotes.reduce((n, l) => n + l.pasos.length - l.indice, 0) + pasos.length > MAX_PASOS_PLAN + 1 ||
+          Buffer.byteLength(JSON.stringify([...lotes, lote])) > 35_000) {
+        return fin(aviso + "Esta lista supera lo que puedo conservar de una vez. Termina lo pendiente con «seguir» y cuéntame este mensaje en partes.");
+      }
+      lotes.push(lote);
+      guardarLotes();
+    }
+  }
+  const hipotesis = lote.hipotesis;
+  plan.pregunta = lote.pregunta ?? undefined;
   const piezas: Pieza[] = [];
-  for (const p of pasos) {
+  let ejecutados = 0;
+  while (lote.indice < lote.pasos.length && ejecutados < MAX_PASOS) {
+    const p = lote.pasos[lote.indice];
+    if ((mem.pendientes.length && muta(p.herramienta)) || ctx.llamadas >= MAX_LLAMADAS - 2) break;
+    ctx.loteActual = lote;
+    ctx.actual = lote.foco ?? undefined;
+    ctx.clavePaso = JSON.stringify([lote.origen, lote.indice]);
+    ctx.n = ctx.ids = 0;
     const pieza = await paso(ctx, mem, p, candidatos, hipotesis);
     if (pieza.texto) piezas.push(pieza);
-    if (pieza.confirma || pieza.pregunta) break; // espera la respuesta de la persona antes de seguir
+    lote.foco = ctx.actual ?? lote.foco;
+    if (pieza.pregunta && !pieza.confirma) {
+      lote.aclarar = true;
+      lote.opcionesCasos = pieza.opcionesCasos;
+      lote.casoOferta = pieza.casoOferta;
+      break;
+    }
+    if (Object.values(MENSAJES_ERROR).includes(pieza.texto)) break;
+    lote.indice++;
+    ejecutados++;
+    if (pieza.confirma) {
+      const siguiente = lote.pasos[lote.indice];
+      const primerPago = mem.pendientes[0];
+      // Un solo sí puede autorizar dos pagos enumerados de operaciones independientes.
+      // En un mismo caso el primero cambia la revisión y requiere volver a consultar.
+      if (p.herramienta === "guardar_pago" && siguiente?.herramienta === "guardar_pago" &&
+          typeof siguiente.args.casoId === "string" && siguiente.args.casoId !== primerPago.casoId &&
+          ctx.llamadas <= MAX_LLAMADAS - 2 && ejecutados < MAX_PASOS) {
+        const temporal: MemoriaAgente = { revision: mem.revision, pendientes: [], contexto: {} };
+        ctx.clavePaso = JSON.stringify([lote.origen, lote.indice]);
+        ctx.n = ctx.ids = 0;
+        const segunda = await paso(ctx, temporal, siguiente, candidatos, false);
+        if (segunda.confirma && temporal.pendientes.length === 1) {
+          mem.contexto.segundoPago = { pendiente: temporal.pendientes[0], cambio: temporal.contexto.borradorConfirmacion };
+          pieza.texto = `${primerPago.resumen}\n${temporal.pendientes[0].resumen}\n¿Confirmas los dos pagos? Responde sí o no.`;
+          lote.indice++;
+        }
+      }
+      break;
+    }
+  }
+  delete ctx.loteActual;
+  if (lote.indice >= lote.pasos.length && lote.pasos.length) lotes.splice(lotes.indexOf(lote), 1);
+  guardarLotes();
+  const excedeDocumento = plan.descartes.some(d => d.includes("demasiados cargos") || d.includes("demasiadas líneas"));
+  if (excedeDocumento) piezas.push({ texto: "No anoté ese documento incompleto. Hay más líneas o cargos de los que puedo leer juntos. Conserva el original y dime qué parte quieres revisar primero." });
+  else if (plan.descartes.length && piezas.length) piezas.push({ texto: "Una parte del mensaje quedó sin interpretar. Cuéntamela por separado." });
+  if (lotes.length && !piezas.some(p => p.pregunta)) {
+    const quedan = lotes.reduce((n, l) => n + l.pasos.length - l.indice, 0);
+    piezas.push({ texto: `Conservé ${quedan} solicitud${quedan === 1 ? "" : "es"} para continuar${mem.pendientes.length ? " después de confirmar" : ". Dime «seguir»" }.` });
   }
   const pregunta = plan.pregunta && /^¿[^¿?!\n]*\?$/.test(plan.pregunta) &&
     !/\b(guarde|anote|registre|envie|pague|confirme|cobra(?:ste|ron)|recibiste)\b/.test(normalizar(plan.pregunta))
@@ -641,6 +960,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   let cuerpoTxt = piezas.map((p) => p.texto).join("\n");
   if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
   if (pregunta && !piezas.some((p) => p.confirma || p.pregunta)) cuerpoTxt += `${cuerpoTxt ? "\n" : ""}${pregunta}`;
+  ctx.respuestaMixta = Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
   textoMem(cuerpoTxt);
   return fin(aviso + cuerpoTxt, piezas.some((p) => p.confirma) ? ["Sí", "No"] : undefined);
 }

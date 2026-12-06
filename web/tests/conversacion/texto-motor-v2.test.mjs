@@ -39,3 +39,11 @@ test("el texto separa deuda y exceso y conserva el precio por unidad", () => {
   });
   assert.match(precio, /333,34 por kg/);
 });
+
+test("el saldo hablado prioriza deuda informada y distingue el pago pendiente de respaldo", () => {
+  const salida = plantillaMotor("saldo", { estado: "completo", advertencias: [], faltantes: [],
+    datos: { deudaInformada: 700000, saldoDocumentado: 900000, pagosInformados: 200000, pagosDocumentados: 0 } });
+  assert.match(salida.split("\n")[0], /700\.000 según lo que me contaste/);
+  assert.match(salida, /acreditar el pago/);
+  assert.match(salida, /Saldo con respaldo: \$900\.000/);
+});

@@ -7,7 +7,7 @@ import type { Respuesta } from "@/lib/canal";
 type Mensaje = { de: "yo"; texto?: string; imagenUrl?: string } | { de: "bot"; r: Respuesta };
 
 type Envio = { texto: string } | { boton: string } | { imagen: Blob } | { ejemplo: ProductoDemo };
-const MAX_FOTO = 8 * 1024 * 1024;
+const MAX_FOTO = 4 * 1024 * 1024;
 
 function hablar(texto?: string) {
   // MOCK de ElevenLabs: voz del navegador.
@@ -23,6 +23,8 @@ export default function Simulador() {
   const [texto, setTexto] = useState("");
   const [cargando, setCargando] = useState(false);
   const [voz, setVoz] = useState(true);
+  const [v2, setV2] = useState(false);
+  const ultimoIntento = useRef<{ clave: string | Blob; id: string } | null>(null);
   const [producto, setProducto] = useState<ProductoDemo>(productoDemoInicial);
   const [aviso, setAviso] = useState("");
   const enviando = useRef(false);
@@ -75,12 +77,15 @@ export default function Simulador() {
         return;
       }
       if (imagen && imagen.size > MAX_FOTO) {
-        setAviso("La foto es muy grande. Elige una que pese hasta 8 MB.");
+        setAviso("La foto es muy grande. Elige una que pese hasta 4 MB.");
         return;
       }
 
       const form = new FormData();
-      form.set("telefono", "demo");
+      const clave = "imagen" in datos ? datos.imagen : "ejemplo" in datos ? "ejemplo/" + datos.ejemplo
+        : ("boton" in datos ? "boton/" : "texto/") + mensaje;
+      if (ultimoIntento.current?.clave !== clave) ultimoIntento.current = { clave, id: crypto.randomUUID() };
+      form.set("eventoId", ultimoIntento.current.id);
       if ("texto" in datos) form.set("texto", mensaje);
       if ("boton" in datos) form.set("boton", mensaje);
       if (imagen) form.set("imagen", imagen, imagen instanceof File ? imagen.name : "liquidacion.png");
@@ -91,16 +96,18 @@ export default function Simulador() {
         return;
       }
       if (res.status === 413) {
-        setAviso("La foto es muy grande. Elige una que pese hasta 8 MB.");
+        setAviso("La foto es muy grande. Elige una que pese hasta 4 MB.");
         return;
       }
       if (!res.ok) throw new Error();
 
-      const resultado = (await res.json()) as { respuestas?: Respuesta[] } | null;
+      const resultado = (await res.json()) as { respuestas?: Respuesta[]; version?: string } | null;
       const respuestas = resultado?.respuestas;
       if (!Array.isArray(respuestas) || respuestas.length === 0 || respuestas.some(r => !r || typeof r !== "object")) throw new Error();
       if (reiniciar && !respuestas.some(r => r.tipo === "aviso" && r.texto === "Conversación reiniciada.")) throw new Error();
 
+      ultimoIntento.current = null;
+      setV2(resultado?.version === "v2");
       const recibidos = respuestas.map((r): Mensaje => ({ de: "bot", r }));
       if (reiniciar) {
         fotos.current.forEach(url => URL.revokeObjectURL(url));
@@ -138,7 +145,7 @@ export default function Simulador() {
         <header className="bg-[#075e54] text-white px-4 py-3 flex items-center justify-between">
           <div>
             <div className="font-semibold">Acordao</div>
-            <div className="text-xs opacity-80">Simulador de WhatsApp · chat de prueba</div>
+            <div className="text-xs opacity-80">{v2 ? "Simulador V2 local · sin envíos externos" : "Simulador de WhatsApp · chat de prueba"}</div>
           </div>
           <label className="text-xs flex items-center gap-1">
             <input type="checkbox" disabled={cargando} checked={voz} onChange={(e) => { setVoz(e.target.checked); if (!e.target.checked) window.speechSynthesis?.cancel(); }} /> Leer con voz del navegador

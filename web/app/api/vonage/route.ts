@@ -18,12 +18,14 @@ import {
 import { atenderTurnoVonageV2, canalVonageV2, corteWhatsAppActivo, despacharSalidasVonage, whatsappV2Operativo } from "@/lib/canal/vonage-v2";
 import type { Mensaje } from "@/lib/db/tipos";
 import { marcarEnvio, marcarEnvioPorUuid, registrarTurno } from "@/lib/db/mensajes";
+import { demoraVonage, solicitarEnvioVonage } from "@/lib/canal/vonage-envio";
+import type { EventoVonage } from "@/lib/db/comercial/canal";
 import { descargarMedio, estadoDesdeVonage, verificarFirma } from "@/lib/canal/vonage";
 import { sintetizarVoz } from "@/lib/ia";
 import type { AdjuntoEntrante } from "@/lib/media/privados";
 import { subirNotaDeVoz, subirTarjeta, usarStorage } from "@/lib/media";
 import { GET as tarjeta } from "../tarjeta/route";
-import { logCanal } from "@/lib/canal/log-seguro";
+import { logCanal, seudonimo } from "@/lib/canal/log-seguro";
 import { ejecutarComandoCanal, interpretarComandoCanal, puertoConsentimiento, textoMediaSinConsentimiento, textoReenvio, type EstadoCanal } from "@/lib/canal/consentimiento";
 import { procesarEventoReservado, puertoEventos, type Intento } from "@/lib/canal/eventos-webhook";
 import { textoAudioFalla, textoAudioIlegible, textoMedioFalla, transcribirConConsentimiento } from "@/lib/canal/audio-entrante";
@@ -70,43 +72,43 @@ async function enviar(to: string, from: string, r: Respuesta, origen: string, si
       : sinVistaPrevia
         ? { ...base, message_type: "custom", custom: { type: "text", text: { body: r.texto, preview_url: false } } }
         : { ...base, message_type: "text", text: r.tipo === "botones" ? `${r.texto}\n\nResponde: ${r.botones.join(" / ")}` : r.texto };
-  const res = await fetch(API, {
-    method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" },
-    body: JSON.stringify(cuerpo),
-  }).catch(() => null);
-  if (!res?.ok) {
+  const res = await solicitarEnvioVonage(API, auth(), cuerpo);
+  if (!res.ok) {
+    if (res.status >= 500 || res.status === 408) throw new Error("Envío de resultado incierto");
     logCanal("envio_no_entregado", { datos: { status: res?.status } });
-    return respaldo ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
+    return respaldo && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429
+      ? enviar(to, from, { tipo: "texto", texto: respaldo }, origen) : undefined;
   }
   if ("voz" in r && r.voz) {
     // Si la nota de voz falla, el texto ya salió con lo mismo: no hace falta avisar nada más.
     await enviarVoz(to, from, r.voz, origen).catch(() => logCanal("voz_no_enviada"));
   }
   const { message_uuid } = (await res.json().catch(() => ({}))) as { message_uuid?: string };
-  if (message_uuid && respaldo) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
+  if (!message_uuid) throw new Error("Aceptación sin identificador");
+  if (respaldo) respaldos.set(message_uuid, { to, from, texto: respaldo, origen });
   return message_uuid;
 }
 
 // Nota de voz corta con ElevenLabs, después del texto. Se genera antes de avisar a Vonage para que la descarga sea rápida.
 const audios: Map<string, ArrayBuffer> = ((globalThis as { __audios?: Map<string, ArrayBuffer> }).__audios ??= new Map());
 async function enviarVoz(to: string, from: string, texto: string, origen: string): Promise<void> {
-  if (usarStorage()) {
-    const url = await subirNotaDeVoz(texto).catch((e) => (logCanal("adjunto_saliente_no_preparado", { causa: e }), null));
-    if (url) await enviarAudio(to, from, url);
-    return;
-  }
-  const audio = await sintetizarVoz(texto).catch(() => null);
-  if (!audio) return;
+  const url = await prepararVoz(texto, origen);
+  if (url) await enviarAudio(to, from, url);
+}
+
+async function prepararVoz(texto: string, origen: string): Promise<string | null> {
+  if (usarStorage()) return subirNotaDeVoz(texto);
+  const audio = await sintetizarVoz(texto);
+  if (!audio) return null;
   const clave = randomUUID();
   audios.set(clave, audio);
   setTimeout(() => audios.delete(clave), 10 * 60 * 1000).unref();
-  await enviarAudio(to, from, `${origen}/api/voz/${clave}.mp3`);
+  return `${origen}/api/voz/${clave}.mp3`;
 }
 
 async function enviarAudio(to: string, from: string, url: string): Promise<void> {
-  await new Promise((ok) => setTimeout(ok, 1100));
   const cuerpo = { to, from, channel: "whatsapp", message_type: "audio", audio: { url } };
-  const res = await fetch(API, { method: "POST", redirect: "error", headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  const res = await solicitarEnvioVonage(API, auth(), cuerpo);
   if (!res.ok) logCanal("audio_rechazado", { datos: { status: res.status } });
 }
 
@@ -136,16 +138,21 @@ No lo compartas.`
   await enviar(to, from, { tipo: "texto", texto }, origen, Boolean(enlace));
 }
 
-type EventoVonage = { message_uuid: string; from: string; to: string; message_type: string; text?: unknown; image?: { url?: unknown; caption?: unknown }; audio?: { url?: unknown } };
-
 function contenidoSalida(valor: Json) {
   return valor && typeof valor === "object" && !Array.isArray(valor) ? valor : {};
 }
 
 async function despacharV2(actor: Actor, desde: string, origen: string) {
-  await despacharSalidasVonage(actor, async (telefono, valor, referencia) => {
+  await despacharSalidasVonage(actor, async (telefono, valor, referencia, iniciar, intentos) => {
     const r = contenidoSalida(valor);
     const base = { channel: "whatsapp", from: desde, to: telefono.replace(/^\+/, ""), client_ref: referencia };
+    if (r.tipo === "voz" && typeof r.texto === "string") {
+      if (!process.env.ELEVENLABS_API_KEY || !process.env.ELEVENLABS_VOICE_ID) return { estado: "revisar" };
+      const url = await prepararVoz(r.texto, origen).catch(() => null);
+      if (!url) return { estado: intentos < 3 ? "reintentar" : "revisar" };
+      if (!await iniciar()) return { estado: "revisar" };
+      return enviarSalidaProveedor({ ...base, message_type: "audio", audio: { url } });
+    }
     let texto: string;
     let privado = false;
     if (r.tipo === "enviar_enlace_panel" || r.tipo === "enviar_comprobante") {
@@ -172,19 +179,23 @@ async function despacharV2(actor: Actor, desde: string, origen: string) {
     }
     const cuerpo = privado ? { ...base, message_type: "custom", custom: { type: "text", text: { body: texto, preview_url: false } } }
       : { ...base, message_type: "text", text: texto };
-    const respuesta = await fetch(API, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
-      headers: { Authorization: auth(), "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-    if (respuesta.status === 429) return { estado: "reintentar" };
-    if (!respuesta.ok) return { estado: "revisar" };
-    const leida = await respuesta.json() as { message_uuid?: unknown };
-    if (typeof leida.message_uuid !== "string" || !leida.message_uuid) return { estado: "revisar" };
-    return { estado: "aceptado", proveedorId: leida.message_uuid };
+    if (!await iniciar()) return { estado: "revisar" };
+    return enviarSalidaProveedor(cuerpo);
   }, async (telefono, valor) => {
     const r = contenidoSalida(valor);
     if (typeof r.voz === "string" && r.voz && await consultarElegibilidadWhatsApp(telefono).then(c => c.estado === "v2")) {
       await enviarVoz(telefono.replace(/^\+/, ""), desde, r.voz, origen);
     }
   });
+}
+
+async function enviarSalidaProveedor(cuerpo: object) {
+  const respuesta = await solicitarEnvioVonage(API, auth(), cuerpo);
+  if (respuesta.status === 429) return { estado: "reintentar", esperaMs: demoraVonage(respuesta) } as const;
+  if (!respuesta.ok) return { estado: "revisar" } as const;
+  const leida = await respuesta.json() as { message_uuid?: unknown };
+  return typeof leida.message_uuid === "string" && leida.message_uuid
+    ? { estado: "aceptado", proveedorId: leida.message_uuid } as const : { estado: "revisar" } as const;
 }
 
 const aceptarV2 = (texto: string) => /^acepto usar acordao$/i.test(texto.trim().replace(/[.!]$/, ""));
@@ -204,33 +215,28 @@ async function atenderV2(m: EventoVonage, actor: Actor, turnoId: string, origen:
     return descargarMedio(url, media === "imagen" ? "image" : "audio", auth);
   } : undefined;
   const ejecutar = () => atenderTurnoVonageV2({ ...actor }, { ...input }, descargar, () => retirarConsentimientoWhatsApp(m.from));
-  let r = await ejecutar();
-  if (r.estado === "error") {
-    await esperar(1500);
-    r = await ejecutar();
-  }
+  const r = await ejecutar();
   if (r.revocacionConfirmada) {
-    for (const salida of r.respuestas) await enviar(m.from, desde, salida, origen);
-    return;
-  }
-  if (r.errorConfirmado) {
-    // Solo si la base cerró el turno como error y no se pudo confirmar una salida.
-    // El aviso se reserva aparte y no se repite si el proveedor reentrega el evento.
-    const avisoId = `${turnoId}:aviso`;
-    const aviso = await puertoEventos().reservar(avisoId);
+    // El retiro purga también la cola. Conserva sólo la huella deduplicadora del canal.
+    const aviso = await puertoEventos().reservar(turnoId);
     if (aviso.estado === "reservado") {
       try {
         for (const salida of r.respuestas) await enviar(m.from, desde, salida, origen);
       } finally {
-        await puertoEventos().finalizar(avisoId, aviso.lease, "procesado");
+        await puertoEventos().finalizar(turnoId, aviso.lease, "procesado");
       }
     }
-    return;
   }
-  if (r.estado !== "ocupado" && whatsappV2Operativo()) await despacharV2(actor, desde, origen);
+  return r;
 }
 
-const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+// Cada invocación procesa como máximo un turno. El proveedor reentrega cada
+// webhook pendiente y despierta otro trabajador si la instancia desaparece.
+async function despertarCola(actor: Actor, desde: string, origen: string) {
+  const entrada = await canalVonageV2.primeraEntrada(actor.sujeto);
+  if (entrada) await atenderV2(entrada, actor, "vonage:" + entrada.message_uuid, origen);
+  if (whatsappV2Operativo()) await despacharV2(actor, desde, origen);
+}
 
 // Guarda el turno solo si la persona tiene consentimiento activo. `salidas` ya incluye lo que se le va a decir.
 async function guardarTurno(m: EventoVonage, turnoId: string, contenido: string | null, extra: Record<string, unknown>, salidas: Mensaje[], archivo?: AdjuntoEntrante, clave?: string) {
@@ -249,13 +255,14 @@ const comoSalidas = (mensajes: Respuesta[]): Mensaje[] =>
 // Envía una lista de respuestas, anota el estado de cada una y respeta el ritmo del sandbox. Devuelve cuántas salieron.
 async function enviarRespuestas(m: EventoVonage, turnoId: string, mensajes: Respuesta[], origen: string, reemplazo?: (r: Respuesta) => Respuesta) {
   for (const [i, r] of mensajes.entries()) {
+    let incierto = false;
     const uuid = await enviar(m.from, m.to, reemplazo ? reemplazo(r) : r, origen).catch(() => {
+      incierto = true;
       logCanal("envio_fallido", { usuario: m.from });
       return undefined;
     });
-    await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+    await marcarEnvio(`${turnoId}:${i + 1}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: incierto ? "revisar" : "rechazada" })
       .catch(() => logCanal("estado_envio_no_registrado", { usuario: m.from }));
-    await esperar(1100); // el sandbox permite 1 mensaje por segundo
   }
 }
 
@@ -412,18 +419,17 @@ async function atenderEvento(m: EventoVonage, origen: string, turnoId: string, u
       logCanal("copia_sin_autorizacion", { usuario: m.from });
       await marcarEnvio(`${turnoId}:${posicion}`, { estado: "omitida", motivo: "sin_autorizacion" }).catch(() => {});
       await enviar(m.from, m.to, avisoCopiaOmitida(copia.nombre), origen).catch(() => undefined);
-      await esperar(1100);
       continue;
     }
+    let incierto = false;
     const uuid = await enviar(copia.telefono, m.to, { tipo: "texto", texto: copia.texto }, origen).catch(() => {
+      incierto = true;
       logCanal("copia_no_enviada", { usuario: m.from });
       return undefined;
     });
-    await marcarEnvio(`${turnoId}:${posicion}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: "rechazada" })
+    await marcarEnvio(`${turnoId}:${posicion}`, uuid ? { estado: "aceptada", message_uuid: uuid, aceptada_at: new Date().toISOString() } : { estado: incierto ? "revisar" : "rechazada" })
       .catch(() => logCanal("estado_envio_no_registrado", { usuario: m.from }));
-    await esperar(1100);
-    await enviar(m.from, m.to, avisoCopia(copia.nombre, Boolean(uuid)), origen).catch(() => undefined);
-    await esperar(1100);
+    await enviar(m.from, m.to, incierto ? { tipo: "texto", texto: "WhatsApp no confirmó si recibió la copia. Consulta con tu persona de confianza." } : avisoCopia(copia.nombre, Boolean(uuid)), origen).catch(() => undefined);
   }
   // El enlace al historial lleva un secreto: se manda aparte y no queda guardado en el chat.
   if (pidioHistorial) await enviarEnlaceHistorial(m.from, m.to, origen).catch(() => logCanal("acceso_historial_no_enviado", { usuario: m.from }));
@@ -476,8 +482,31 @@ export async function POST(request: Request) {
     if (corteWhatsAppActivo() || await retiroWhatsAppLegadoDisponible()) {
       const corte = await consultarElegibilidadWhatsApp(m.from);
       if (corte.estado === "v2" && whatsappV2Operativo()) {
-        after(() => atenderV2(m as EventoVonage, corte.actor, turnoId, origen).catch(e => logCanal("evento_fallido", { causa: e })));
-        return new Response("ok");
+        if (typeof m.message_uuid !== "string" || m.message_uuid.length > 160 || !/^\+?[1-9]\d{7,14}$/.test(m.to)) {
+          return new Response("evento inválido", { status: 400 });
+        }
+        const evento: EventoVonage = { message_uuid: m.message_uuid, from: m.from, to: m.to, message_type: m.message_type };
+        if (m.message_type === "text" && typeof m.text === "string") evento.text = m.text;
+        if (m.message_type === "image" && typeof m.image?.url === "string") {
+          evento.image = { url: m.image.url, ...(typeof m.image.caption === "string" ? { caption: m.image.caption } : {}) };
+        }
+        if (m.message_type === "audio" && typeof m.audio?.url === "string") evento.audio = { url: m.audio.url };
+        const atendido = await canalVonageV2.encolar(corte.actor, evento);
+        if (atendido) return new Response("ok");
+        if (atendido === undefined) {
+          // 0021 aún desplegada: Vonage conserva el mensaje mientras otro turno
+          // tiene el lease; sólo acusamos recibo tras la confirmación efectiva.
+          const r = await atenderV2(evento, corte.actor, turnoId, origen);
+          if (r?.revocacionConfirmada) return new Response("ok");
+          if (r?.estado === "procesado" || r?.estado === "duplicado") {
+            await despacharV2(corte.actor, m.to.replace(/^\+/, ""), origen);
+            if (!await canalVonageV2.salidaAnteriorPendiente(corte.actor, turnoId)) return new Response("ok");
+          }
+          return new Response("pendiente", { status: 503, headers: { "Retry-After": "5" } });
+        }
+        after(() => despertarCola(corte.actor, m.to.replace(/^\+/, ""), origen)
+          .catch(() => logCanal("turno_pendiente", { datos: { correlacion: seudonimo(turnoId) } })));
+        return new Response("pendiente", { status: 503, headers: { "Retry-After": "5" } });
       }
       const texto = m.message_type === "text" ? String(m.text ?? "").trim() : "";
       if (corte.estado === "pausado" && corte.motivo !== "identidad_ambigua" && interpretarComandoCanal(texto)?.tipo === "revocar") {
@@ -541,9 +570,11 @@ export async function GET(request: Request) {
       return new Response("servicio no disponible", { status: 503, headers: { "Cache-Control": "no-store" } });
     }
     try {
-      const pendientes = await canalVonageV2.listarSalidasPendientes();
-      const resultados = await Promise.allSettled(pendientes.slice(0, 5).map(({ sujeto }) =>
-        despacharV2({ sujeto, canal: "whatsapp" }, desde, origen)));
+      const [entradas, salidas] = await Promise.all([canalVonageV2.listarEntradasPendientes(), canalVonageV2.listarSalidasPendientes()]);
+      const sujetos = [...new Set([...(entradas ?? []).slice(0, 5), ...salidas.slice(0, 5)].map(p => p.sujeto))];
+      const resultados = await Promise.allSettled(sujetos.map(sujeto => entradas === undefined
+        ? despacharV2({ sujeto, canal: "whatsapp" }, desde, origen)
+        : despertarCola({ sujeto, canal: "whatsapp" }, desde, origen)));
       const completo = resultados.every(resultado => resultado.status === "fulfilled");
       return new Response(completo ? "ok" : "error de despacho", { status: completo ? 200 : 503, headers: { "Cache-Control": "no-store" } });
     } catch {
