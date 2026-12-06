@@ -185,6 +185,7 @@ function conciliarCambio(
         ...diferencia,
         ...(registrada ? {
           estado: registrada.estado,
+          ...(registrada.seguimiento ? { seguimiento: registrada.seguimiento } : {}),
           evidenciaIds: [...new Set([...registrada.evidenciaIds, ...diferencia.evidenciaIds])],
           ...(registrada.recuperado !== undefined ? { recuperado: registrada.recuperado } : {}),
         } : {}),
@@ -276,8 +277,18 @@ function resolverDiferencia(caso: Caso, cambio: Extract<Cambio, { tipo: "resolve
     const monto = diferencia.monto;
     const total = acreditados.reduce((suma, abono) => suma + Math.min(monto - suma, abono.monto), 0);
     resuelta.recuperado = total;
+    if (total < monto) resuelta.estado = diferencia.estado === "resuelta" || diferencia.estado === "aclarada"
+      ? "pendiente" : diferencia.estado;
     resuelta.evidenciaIds = [...new Set([...resuelta.evidenciaIds, ...acreditados.flatMap(abono => abono.evidenciaIds)])];
   }
+  if (cambio.estado === "resuelta" && !cambio.pagoId && (diferencia.recuperado ?? 0) > 0 &&
+      (diferencia.recuperado ?? 0) < (diferencia.monto ?? 0) && !cambio.nota?.trim()) {
+    return error("Explica cómo se aclaró el importe restante antes de cerrar la diferencia.");
+  }
+  resuelta.seguimiento = [...(diferencia.seguimiento ?? []), {
+    fecha: new Date().toISOString(), estado: resuelta.estado,
+    ...(cambio.nota ? { nota: cambio.nota.trim() } : {}), ...(cambio.pagoId ? { pagoId: cambio.pagoId } : {}),
+  }];
   return actualizado({ ...caso, diferencias: reemplazar(caso.diferencias, resuelta) });
 }
 

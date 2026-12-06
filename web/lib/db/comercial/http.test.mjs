@@ -49,11 +49,35 @@ test("el servicio comprueba visibilidad, CAS y disponibilidad del motor", async 
   assert.equal((await componerServicioComercial().ejecutar(actor, consultar)).codigo, "unavailable");
 });
 
-test("un pago informado o un caso de monto incierto no ocultan el saldo documentado conocido", async () => {
-  const casos = [{ id: "A", diferencias: [] }, { id: "B", diferencias: [] }];
-  const repo = { habilitado: disponible, listar: async () => ({ casos, cursor: "siguiente" }) };
-  const motor = { ejecutar: ({ id }) => id === "A" ? { estado: "completo", datos: { obligacionConocida: 100, pagosInformados: 20, pagosDocumentados: 20, saldoDocumentado: 80 } }
-    : { estado: "faltan_datos", datos: { pagosInformados: 5, pagosDocumentados: 0 } } };
-  const r = await crearServicioComercial(motor, repo).ejecutar(actor, { tipo: "consultar", consulta: { tipo: "resumen" } });
-  assert.deepEqual(r.datos, { vendidoConocido: 100, pagosInformados: 25, pagosDocumentados: 20, saldoConocido: 80, casosConSaldoIncierto: 1, alcance: "página", parcial: true });
+test("el resumen recorre más de una página y conserva la deuda por venta", async () => {
+  const casos = Array.from({ length: 101 }, (_, i) => ({ id: String(i),
+    acuerdos: [{ fecha: "2026-12-02", oferta: { comprador: "Valle", id: "A" } }], diferencias: [], pagos: [], entregas: [], liquidaciones: [] }));
+  casos.push({ id: "borrador", acuerdos: [], diferencias: [] });
+  const repo = { habilitado: disponible, listar: async (_actor, q) =>
+    q.cursor ? { casos: casos.slice(100) } : { casos: casos.slice(0, 100), cursor: "siguiente" } };
+  const motor = { ejecutar: ({ id }, q) => q.tipo === "evaluar" ? { datos: { ofertas: [{ bruto: 900000 }] } }
+    : { datos: id === "100" ? { pagosInformados: 5 } : { obligacionConocida: 900000, pagosInformados: 200000,
+        pagosDocumentados: 0, deudaInformada: id === "0" ? 0 : 700000, deudaDocumentada: 900000, saldoInformado: -800000 } } };
+  const r = await crearServicioComercial(motor, repo).ejecutar(actor, { tipo: "consultar", consulta: { tipo: "resumen", limite: 2 } });
+  assert.equal(r.casos.length, 2);
+  assert.equal(r.datos.alcance, "período");
+  assert.equal(r.datos.totalVentas, 101);
+  assert.equal(r.datos.saldoConocido, 99 * 700000);
+  assert.equal(r.datos.saldoDocumentado, 100 * 900000);
+  assert.equal(r.datos.pagosInformados, 100 * 200000 + 5);
+  assert.equal(r.datos.casosConSaldoIncierto, 1);
+  assert.equal(r.datos.parcial, true);
+});
+
+test("una cuota agotada distingue la acción y rechaza antes de mutar", async () => {
+  const comandos = [consultar, { tipo: "crear", idempotencia: "x" }, { tipo: "confirmar", token: "x", idempotencia: "y" }];
+  const grupos = [];
+  for (const cmd of comandos) {
+    const res = await servirComando(solicitud(cmd), { ejecutar: () => assert.fail("escritura inesperada") }, session,
+      async (_a, grupo) => { grupos.push(grupo); return false; });
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get("Retry-After"), "600");
+    assert.equal((await res.json()).codigo, "rate_limited");
+  }
+  assert.deepEqual(grupos, ["lectura", "escritura", "confirmacion"]);
 });

@@ -31,6 +31,15 @@ export function costoCargo(cargo: Cargo, entregados: number, aceptados: number |
   }
 }
 
+// Los comprobantes en CLP redondean el bruto y los costos por separado.
+export function importesEnPesos(bruto: number, costos: number) {
+  const ingresoBruto = Math.round(bruto);
+  const costosEnteros = Math.round(costos);
+  const neto = ingresoBruto - costosEnteros;
+  if (![ingresoBruto, costosEnteros, neto].every(Number.isSafeInteger)) return;
+  return { ingresoBruto, costos: costosEnteros, neto };
+}
+
 export function calcularOferta(oferta: Oferta, cantidad: number | undefined, rechazo: number | undefined) {
   const faltantes: string[] = [];
   const supuestos: string[] = [];
@@ -83,13 +92,13 @@ export function calcularOferta(oferta: Oferta, cantidad: number | undefined, rec
   if (!numero(costos) || (bruto !== undefined && !numero(bruto))) faltantes.push("monto fuera de rango");
   const neto = faltantes.length === 0 && bruto !== undefined ? bruto - costos : undefined;
   if (neto !== undefined) {
-    const costoFacturado = Math.round(costos + ajustePorRedondeo);
-    if (!Number.isSafeInteger(costoFacturado)) {
+    const facturado = importesEnPesos(bruto!, costos + ajustePorRedondeo);
+    if (!facturado) {
       faltantes.push("costos fuera de rango");
       return { fila, neto: undefined, faltantes, supuestos };
     }
-    fila.costos = costoFacturado;
-    fila.neto = Math.round(bruto!) - costoFacturado;
+    fila.costos = facturado.costos;
+    fila.neto = facturado.neto;
   }
   return { fila, neto, faltantes, supuestos };
 }

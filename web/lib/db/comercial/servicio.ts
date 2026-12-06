@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Actor, Cambio, Caso, Comando, Consulta, MotorComercial, Resultado, ServicioComercial } from "../../comercial/contrato.ts";
+import type { Actor, Cambio, Caso, Comando, Consulta, Dict, MotorComercial, Resultado, ServicioComercial } from "../../comercial/contrato.ts";
+import { historialCompradores } from "../../motor/historial.ts";
+import { acumularCaso, crearTotales } from "./resumen.ts";
 import { aplicarCambio, validarComando } from "./cambios.ts";
 import { crearRepositorioComercial, type RepositorioComercial } from "./repositorio.ts";
 
@@ -23,7 +25,11 @@ function resumenCambio(c: Cambio, caso: Caso) {
       const linea = caso.liquidaciones.find(l => l.id === c.liquidacionId)?.lineas.find(l => l.id === c.lineaId);
       return "Marcar " + (linea?.concepto ?? c.lineaId).slice(0, 120) + (linea ? " de $" + Math.abs(linea.monto).toLocaleString("es-CL") : "") + " como " + c.respuesta.replaceAll("_", " ");
     }
-    case "resolver_diferencia": return "Cambiar " + (caso.diferencias.find(d => d.id === c.diferenciaId)?.concepto ?? c.diferenciaId).slice(0, 120) + " a " + c.estado.replaceAll("_", " ");
+    case "resolver_diferencia": {
+      const concepto = (caso.diferencias.find(d => d.id === c.diferenciaId)?.concepto ?? c.diferenciaId).slice(0, 120);
+      return c.pagoId ? "Acreditar el recupero de " + concepto + " y cerrar si está cubierto por completo."
+        : "Cambiar " + concepto + " a " + c.estado.replaceAll("_", " ");
+    }
     case "adjuntar_evidencia": return "Adjuntar evidencia " + c.evidencia.tipo + " al caso";
     case "recordatorio": return c.activo ? "Autorizar recordatorio de pago para el " + c.fecha : "Desactivar recordatorio de pago";
     case "archivar": return "Archivar este caso y conservar su historial";
@@ -38,26 +44,50 @@ async function consultar(repo: RepositorioComercial, actor: Actor, q: Consulta, 
     if (!caso) return noEncontrado();
     return { ok: true, caso, ...(q.tipo === "documentos" ? { datos: { evidencias: caso.evidencias } } : {}) };
   }
-  const pagina = await repo.listar(actor, q);
-  if (q.tipo !== "pendientes" && q.tipo !== "resumen") return { ok: true, ...pagina };
-  if (!motor) return noDisponible();
-  const totales = { vendidoConocido: 0, pagosInformados: 0, pagosDocumentados: 0, saldoConocido: 0, casosConSaldoIncierto: 0 };
-  const casos: Caso[] = [];
-  for (const caso of pagina.casos) {
-    const saldo = motor.ejecutar(caso, { tipo: "saldo" });
-    const d = saldo.datos;
-    const incierto = saldo.estado !== "completo" || !Number.isSafeInteger(d.saldoDocumentado);
-    if (q.tipo === "pendientes" && !incierto && Number(d.deudaDocumentada ?? d.saldoDocumentado) <= 0 && !caso.diferencias.some(x => x.estado === "pendiente")) continue;
-    casos.push(caso);
-    if (incierto) totales.casosConSaldoIncierto++;
-    const fuentes = { vendidoConocido: "obligacionConocida", pagosInformados: "pagosInformados", pagosDocumentados: "pagosDocumentados", saldoConocido: "saldoDocumentado" } as const;
-    for (const clave of Object.keys(fuentes) as (keyof typeof fuentes)[]) {
-      const monto = d[fuentes[clave]];
-      if (typeof monto === "number" && Number.isSafeInteger(monto)) totales[clave] += monto;
-      if (!Number.isSafeInteger(totales[clave])) return fallo("invalid", "El subtotal supera el rango admitido.");
+  if (q.tipo === "compradores") {
+    const lista = await repo.listar(actor, q);
+    const historial: Caso[] = [];
+    let cursor: string | undefined;
+    let bytes = 0;
+    for (let i = 0; i < 100; i++) {
+      const pagina = !q.cursor && !cursor && q.limite === 100 ? lista : await repo.listar(actor, { ...q, limite: 100, cursor });
+      for (const caso of pagina.casos) {
+        bytes += Buffer.byteLength(JSON.stringify(caso));
+        if (bytes > 16 * 1024 * 1024) return fallo("unavailable", "Elige un período más corto para revisar los compradores.");
+        historial.push(caso);
+      }
+      if (!pagina.cursor) return { ok: true, ...lista, datos: { historial: historialCompradores(historial, q.comprador) } };
+      if (pagina.cursor === cursor) return noDisponible();
+      cursor = pagina.cursor;
     }
+    return fallo("unavailable", "Elige un período más corto para revisar los compradores.");
   }
-  return { ok: true, ...pagina, casos, datos: { ...totales, alcance: "página", parcial: Boolean(q.cursor || pagina.cursor || totales.casosConSaldoIncierto) } };
+  if (q.tipo !== "resumen" && q.tipo !== "pendientes") return { ok: true, ...await repo.listar(actor, q) };
+  if (!motor) return noDisponible();
+
+  const totales = crearTotales();
+  const comparaciones: Dict[] = [];
+  const casos: Caso[] = [];
+  const esResumen = q.tipo === "resumen";
+  const limite = q.limite ?? 25;
+  let cursor = esResumen ? undefined : q.cursor;
+  const vistos = new Set<string>();
+  for (let i = 0; i < 100; i++) {
+    const pagina = await repo.listar(actor, { ...q, cursor, limite: esResumen ? 100 : limite });
+    for (const caso of pagina.casos) {
+      if (vistos.has(caso.id)) return noDisponible();
+      vistos.add(caso.id);
+      if (!acumularCaso(totales, caso, q, motor, comparaciones)) continue;
+      if (casos.length < limite) casos.push(caso);
+      if (!Object.values(totales).every(Number.isSafeInteger)) return fallo("invalid", "El total supera el rango admitido.");
+    }
+    if (!esResumen || !pagina.cursor) return { ok: true, casos, ...(!esResumen && pagina.cursor ? { cursor: pagina.cursor } : {}),
+      datos: { ...totales, comparaciones, alcance: esResumen ? "período" : "página", fechaPeriodo: "movimiento_comercial",
+        hallazgosConFecha: !q.desde && !q.hasta, parcial: totales.casosConSaldoIncierto > 0 || totales.ventasSinPrecioCompleto > 0 } };
+    if (pagina.cursor === cursor) return noDisponible();
+    cursor = pagina.cursor;
+  }
+  return fallo("unavailable", "El resumen supera el límite de consulta. Elige un período más corto.");
 }
 
 export function crearServicioComercial(motor?: MotorComercial, repo: RepositorioComercial = crearRepositorioComercial()): ServicioComercial {

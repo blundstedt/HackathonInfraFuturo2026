@@ -137,6 +137,12 @@ function evaluar(caso: Caso, analisis: Analisis): ResultadoMotor {
   }
   if (umbrales.length) advertencias.push("Los umbrales suponen el mismo porcentaje de rechazo para todas las ofertas.");
   const datos: Dict = { ofertas: filas, mejoresIds, umbrales };
+  const basesConocidas = new Set(ofertas.map(o => o.iva).filter(b => b === "incluido" || b === "excluido"));
+  if (!faltantes.length && motivos.length === 1 && motivos[0].includes("IVA") && basesConocidas.size <= 1 && netos.length === filas.length) {
+    datos.condicionComparacion = "Si todos los precios tienen la misma base de IVA";
+    datos.mejoresCondicionalesIds = filas.filter(f => f.neto === Math.max(...netos)).map(f => f.ofertaId);
+    advertencias.unshift("Confirma con los compradores si todos los precios incluyen IVA o todos lo excluyen.");
+  }
   if (simulacion) datos.escenario = structuredClone({ ...escenario, ofertaId: String(objetivoId) });
   if (minimo) {
     const elegida = ofertas.find(o => o.id === objetivoId)!;
@@ -174,12 +180,43 @@ function evaluar(caso: Caso, analisis: Analisis): ResultadoMotor {
   return { datos, faltantes, advertencias, estado: faltantes.length ? "faltan_datos" : simulacion || filas.some(f => Array.isArray(f.supuestos) && f.supuestos.length) ? "provisional" : "completo" };
 }
 
+// La oferta aceptada es la copia del acuerdo; las otras ofertas carecen de historial de revisiones.
+// Estas cifras comparan escenarios con la cantidad pactada, nunca dinero recuperado.
+export function diferenciaConAlternativa(caso: Caso) {
+  if (!caso.acuerdos.length || caso.estado === "borrador") return;
+  const acuerdo = caso.acuerdos.reduce((a, b) => a.version > b.version ? a : b);
+  const cantidadKg = datoValido(acuerdo.cantidadKg);
+  const alternativas = caso.ofertas.filter(o => o.id !== acuerdo.oferta.id);
+  if (!cantidadKg || !alternativas.length) return;
+  const resultado = evaluar({ ...caso, cantidadKg: acuerdo.cantidadKg, ofertas: [acuerdo.oferta, ...alternativas] }, { tipo: "comparar" });
+  if (resultado.estado === "faltan_datos" || !Array.isArray(resultado.datos.ofertas)) return;
+  const filas = resultado.datos.ofertas.filter((f): f is Dict => !!f && typeof f === "object" && !Array.isArray(f));
+  const netoAceptado = filas.find(f => f.ofertaId === acuerdo.oferta.id)?.neto;
+  const otra = filas.filter(f => f.ofertaId !== acuerdo.oferta.id && numero(f.neto))
+    .sort((a, b) => Number(b.neto) - Number(a.neto) || String(a.ofertaId).localeCompare(String(b.ofertaId)))[0];
+  const alternativa = otra && alternativas.find(o => o.id === otra.ofertaId);
+  if (!numero(netoAceptado) || !alternativa || !numero(otra.neto)) return;
+  const diferenciaEstimada = netoAceptado - otra.neto;
+  if (!Number.isSafeInteger(diferenciaEstimada)) return;
+  return { casoId: caso.id, version: acuerdo.version, cantidadKg, compradorAceptado: acuerdo.oferta.comprador,
+    compradorAlternativo: alternativa.comprador, netoAceptado, netoAlternativo: otra.neto, diferenciaEstimada,
+    base: "acuerdo_y_ofertas_registradas" };
+}
+
 export const motorComercial: MotorComercial = {
   ejecutar(caso, analisis) {
     try {
       if (!caso?.id?.trim() || !analisis) return incompleto("Falta el caso o el análisis.");
       switch (analisis.tipo) {
-        case "conciliar": case "saldo": return auditar(caso, analisis);
+        case "conciliar": return auditar(caso, analisis);
+        case "saldo": {
+          const saldo = auditar(caso, analisis);
+          if (!analisis.liquidacionId) {
+            const comparacion = diferenciaConAlternativa(caso);
+            if (comparacion) saldo.datos.comparacionAcuerdo = comparacion;
+          }
+          return saldo;
+        }
         case "comparar": case "evaluar": case "simular": case "precio_minimo": return evaluar(caso, analisis);
         default: return incompleto("Este análisis no está disponible.");
       }

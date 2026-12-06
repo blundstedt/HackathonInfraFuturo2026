@@ -39,7 +39,7 @@ export async function servirPrivacidad(req: Request, {
     }
     const acceso = await sesion(req);
     if (!acceso || acceso.actor.canal !== "panel") return denegar(401, "no_auth", "Se necesita una sesión vigente.");
-    if (!await cuota(acceso.actor)) return denegar(429, "unavailable", "Espera antes de volver a intentar.");
+    if (!await cuota(acceso.actor, "confirmacion")) return denegar(429, "rate_limited", "Espera antes de volver a intentar.");
 
     let accion: unknown;
     try {

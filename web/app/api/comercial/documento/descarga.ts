@@ -29,7 +29,7 @@ export async function servirDocumento(
     const acceso = await sesion(req);
     if (!acceso) return denegar(401, "no_auth", "Se necesita una sesión vigente.");
     if (acceso.actor.canal !== "panel") return denegar(403, "no_auth", "El documento requiere una sesión privada del panel.");
-    if (!await cuota(acceso.actor)) return denegar(429, "unavailable", "Espera antes de volver a intentar.");
+    if (!await cuota(acceso.actor, "lectura")) return denegar(429, "rate_limited", "Espera antes de volver a intentar.");
 
     const query = new URL(req.url).searchParams;
     const claves = [...query.keys()];

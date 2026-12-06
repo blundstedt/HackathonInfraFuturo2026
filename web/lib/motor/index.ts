@@ -2,6 +2,7 @@
 import type {
   Acuerdo, CargoDeclarado, ComparacionOfertas, Conciliacion, Liquidacion, Observacion, Oferta,
 } from "@/lib/tipos";
+import { importesEnPesos } from "./calculo-oferta.ts";
 import { crucesEnvolvente } from "./envolvente.ts";
 
 export const precioPorKgDesdeUnidad = (precio: number, kilos: number) => Math.round((precio / kilos) * 100) / 100;
@@ -72,9 +73,9 @@ export function compararOfertas(
   const resultados = ofertas.map((oferta, indice) => {
     if (!oferta) throw new Error("Faltan los datos de una oferta.");
     const { bruto, costos } = calcular(oferta, volumenKg, volumenKg * (1 - rechazos[indice]));
-    const ingresoBruto = pesosEnteros(bruto);
-    const costosEnteros = pesosEnteros(costos);
-    return { ofertaId: ids[indice], ingresoBruto, costos: costosEnteros, neto: ingresoBruto - costosEnteros };
+    const facturado = importesEnPesos(bruto, costos);
+    if (!facturado) throw new Error("Monto fuera de rango.");
+    return { ofertaId: ids[indice], ...facturado };
   });
   const netoMaximo = resultados.reduce((maximo, resultado) => Math.max(maximo, resultado.neto), -Infinity);
   const mejoresIds = resultados.filter(r => r.neto === netoMaximo).map(r => r.ofertaId).sort();

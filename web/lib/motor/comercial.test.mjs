@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { motorComercial } from "./comercial.ts";
+import { compararOfertas } from "./index.ts";
+import { historialCompradores } from "./historial.ts";
+import { diferenciaConAlternativa, motorComercial } from "./comercial.ts";
 
 const dorado = JSON.parse(readFileSync(new URL("../../../data/casos/caso_cebolla.json", import.meta.url)));
 const dato = valor => ({ valor, certeza: "confirmado" });
@@ -131,4 +133,100 @@ test("IVA, capacidad, costos dudosos y entradas inválidas impiden recomendar", 
   assert.equal(ejecutar(caso(), "simular", { escenario: { ofertaId: "X" } }).estado, "faltan_datos");
   assert.equal(ejecutar(caso(), "simular", { escenario: { ofertaId: "B", precio: Infinity } }).estado, "faltan_datos");
   assert.equal(ejecutar(caso(), "distribuir").estado, "faltan_datos");
+});
+
+test("la comparación con base tributaria pendiente conserva un resultado estrictamente condicional", () => {
+  const c = caso();
+  delete c.ofertas[0].iva;
+  const r = ejecutar(c, "comparar");
+  assert.deepEqual(r.datos.mejoresIds, []);
+  assert.deepEqual(r.datos.mejoresCondicionalesIds, ["B"]);
+  assert.match(r.datos.condicionComparacion, /misma base/);
+  c.ofertas[0].iva = "incluido";
+  assert.equal(ejecutar(c, "comparar").datos.mejoresCondicionalesIds, undefined);
+  delete c.ofertas[0].iva;
+  c.ofertas[0].producto = "trigo";
+  assert.equal(ejecutar(c, "comparar").datos.mejoresCondicionalesIds, undefined);
+});
+
+test("V1 y V2 concuerdan por fila, ganador y redondeo en cebolla y papas", () => {
+  for (const [producto, kg, rechazo, flete, costo, empate] of [
+    ["cebolla", 9000, .04, 180000, 0, false], ["cebolla", 9000, .04, 250000, 0, false],
+    ["papas", 137.5, .073, 75, .61, false], ["papas", 50, 0, 0, 0, true],
+  ]) {
+    const c = caso();
+    c.cantidadKg = dato(kg); c.producto = producto;
+    const ofertas = structuredClone(dorado.ofertas);
+    if (empate) ofertas[1] = { ...ofertas[0], id: "B" };
+    for (let i = 0; i < ofertas.length; i++) {
+      const o = ofertas[i], v2 = c.ofertas[i];
+      if (producto === "papas") {
+        o.precioUnitario = (o.modalidad === "por_caja" ? 70.33 * o.kgPorCaja : 78.51);
+        v2.precio = dato(o.precioUnitario);
+      }
+      if (i === 1) { o.fleteCargoAgricultor = flete; v2.flete = dato(flete); }
+      o.cargosDeclarados = costo ? [{ concepto:"Embalaje", montoPorKg: costo }] : [];
+      Object.assign(v2, { unidad: o.modalidad === "por_caja" ? "caja" : "kg", kgPorUnidad: o.kgPorCaja,
+        pagaSoloAceptado: o.pagaSoloAceptado, rechazo: dato(rechazo),
+        cargos: costo ? [{ id:"c", concepto:"Embalaje", tipo:"por_kg", base:"aceptado", valor:costo }] : [] });
+    }
+    const v1 = compararOfertas(ofertas, kg, rechazo);
+    const v2 = ejecutar(c, "comparar");
+    assert.deepEqual(v2.datos.ofertas.map(({ ofertaId, bruto, costos, neto }) => ({ ofertaId, ingresoBruto: bruto, costos, neto })), v1.resultados);
+    assert.deepEqual(v2.datos.mejoresIds, v1.mejoresIds);
+  }
+});
+
+test("pago de 200.000 ante acuerdo por 900.000 mantiene previsión separada y acredita el mismo abono", () => {
+  const c = caso();
+  const oferta = { ...c.ofertas[0], precio: dato(900), unidad: "kg", flete: dato(0), pagaSoloAceptado: false };
+  c.estado = "acordado";
+  c.acuerdos = [{ id: "a", version: 1, fecha: "2026-12-01", oferta, cantidadKg: dato(1000), evidenciaIds: [] }];
+  const pago = { id:"p", monto:200000, fecha:"2026-12-02", estado:"informado", evidenciaIds:[] };
+  c.pagos = [pago];
+  let r = ejecutar(c, "saldo");
+  assert.equal(r.estado, "provisional");
+  assert.equal(r.datos.saldoPrevistoAcuerdo, 700000);
+  assert.equal(r.datos.deudaDocumentada, undefined);
+  assert.equal(r.datos.pagosDocumentados, 0);
+  c.evidencias = [{ id: "ev", tipo:"foto", creadoEn:"2026-12-02T00:00:00Z" }];
+  c.pagos = [{ ...pago, estado:"documentado", evidenciaIds:["ev"] }];
+  r = ejecutar(c, "saldo");
+  assert.equal(r.datos.saldoPrevistoAcuerdo, 700000);
+  assert.equal(r.datos.pagosDocumentados, 200000);
+  delete oferta.flete;
+  assert.equal(ejecutar(c, "saldo").datos.saldoPrevistoAcuerdo, undefined);
+});
+
+test("historial propio distingue compradores aceptados, versiones y precios comparables", () => {
+  const c = caso();
+  const oferta = {...c.ofertas[0], comprador:"Valle", plazoDias:10};
+  c.acuerdos = [{ id:"a", version:1, oferta, cantidadKg:dato(35) }, { id:"b", version:2, oferta, cantidadKg:dato(30) }];
+  c.estado = "acordado";
+  c.diferencias = [{ estado:"resuelta" }];
+  const otro = structuredClone(c);
+  otro.id = "papas"; otro.producto = "papas"; otro.acuerdos[1].oferta.iva = "desconocido";
+  const [h] = historialCompradores([c, otro, {...c, id:"borrador", estado:"borrador"}, c], " VALLE ");
+  assert.equal(h.operaciones, 2);
+  assert.equal(h.kilosPactados, 60);
+  assert.deepEqual(h.productos, ["cebolla","papas"]);
+  assert.equal(h.precios.length, 1); assert.equal(h.precios[0].minimoKg, 300);
+  assert.deepEqual(h.plazosDias, [10]); assert.equal(h.pagosEvaluables, 0); assert.equal(h.diferenciasResueltas, 2);
+  assert.deepEqual(historialCompradores([c], c.ofertas[1].comprador), []);
+});
+
+test("el margen de la alternativa usa la copia aceptada y la última versión; una base incompatible lo invalida", () => {
+  const c = caso();
+  c.estado = "acordado";
+  c.acuerdos = [1,2].map(version => ({
+    version, oferta: structuredClone(c.ofertas[1]), cantidadKg:structuredClone(c.cantidadKg),
+  }));
+  c.ofertas[1].precio.valor = 10;
+  const margen = diferenciaConAlternativa(c);
+  assert.equal(margen.version, 2);
+  assert.equal(margen.diferenciaEstimada, 57600);
+  assert.equal(margen.netoAceptado, 2757600);
+  assert.deepEqual(ejecutar(c, "saldo").datos.comparacionAcuerdo, margen);
+  c.ofertas[0].iva = "desconocido";
+  assert.equal(diferenciaConAlternativa(c), undefined);
 });

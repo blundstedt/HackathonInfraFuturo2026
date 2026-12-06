@@ -1,5 +1,5 @@
 import type { Acuerdo, Analisis, Caso, Dict, Diferencia, Linea, Liquidacion, Pago, ResultadoMotor } from "../comercial/contrato.ts";
-import { costoCargo, datoValido, kgPorUnidad } from "./calculo-oferta.ts";
+import { calcularOferta, costoCargo, datoValido, kgPorUnidad } from "./calculo-oferta.ts";
 
 const cero = BigInt(0);
 const limpio = (valor: unknown) => typeof valor === "string" ? valor.trim() : "";
@@ -454,10 +454,30 @@ function saldo(caso: Caso, liquidacionId?: string): ResultadoMotor {
     delete datos.excesoInformado;
     delete datos.excesoDocumentado;
   }
+  if (liquidacionId === undefined && !caso.liquidaciones.length && caso.estado !== "borrador" && caso.acuerdos.length) {
+    const acuerdo = caso.acuerdos.reduce((a, b) => a.version > b.version ? a : b);
+    const oferta = acuerdo.oferta;
+    // Antes de liquidar solo podemos estimar con el monto pactado. Un gasto pagado por
+    // separado no reduce la obligación del comprador. El flete positivo carece de esa distinción.
+    const cargos = oferta.cargos ?? [];
+    const pagosClaros = [...porId.values()].every(p => p && fechaCivil(p.fecha) && !p.liquidacionId &&
+      clp(p.monto) && p.monto > 0 && (p.estado === "informado" || (pagoDocumentado(p) && tieneEvidencia(caso, p))));
+    if (pagosClaros && datoValido(oferta.flete) === 0 && cargos.every(c => c.incluidoEnLiquidacion !== undefined)) {
+      const cantidad = datoValido(acuerdo.cantidadKg);
+      const estimacion = calcularOferta({ ...oferta, cargos: cargos.filter(c => c.incluidoEnLiquidacion) }, cantidad, datoValido(oferta.rechazo));
+      const neto = estimacion.fila.neto;
+      if (clp(neto) && neto >= 0) {
+        const restante = BigInt(neto) - informados;
+        publicar("saldoPrevistoAcuerdo", restante > cero ? restante : cero);
+        publicar("excesoPrevistoAcuerdo", restante < cero ? -restante : cero);
+        advertencias.add("Estimación con los kilos y el precio pactados, antes de liquidar; sujeta a los descuentos e impuestos definitivos.");
+      }
+    }
+  }
   if (informados !== documentados) advertencias.add("Hay pagos informados que aún no se han documentado o confirmado.");
   datos.pendienteDeConfirmar = faltantes.size > 0 || informados !== documentados;
   datos.faltantes = [...faltantes];
-  return { estado: faltantes.size ? "faltan_datos" : informados !== documentados ? "provisional" : "completo", datos, faltantes: [...faltantes], advertencias: [...advertencias] };
+  return { estado: faltantes.size && datos.saldoPrevistoAcuerdo === undefined ? "faltan_datos" : faltantes.size || informados !== documentados ? "provisional" : "completo", datos, faltantes: [...faltantes], advertencias: [...advertencias] };
 }
 
 export function auditar(caso: Caso, analisis: Analisis): ResultadoMotor {

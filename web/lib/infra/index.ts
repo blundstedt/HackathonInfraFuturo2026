@@ -25,5 +25,9 @@ export function registrar<M extends Modulo>(modulo: M, mensaje: Mensaje<M>, deta
     ? Object.getOwnPropertyDescriptor(detalle, "aceptados")?.value : undefined;
   const sufijo = Number.isInteger(contador) && contador >= 0 && contador <= 999
     ? ` aceptados=${contador}` : "";
-  console.info(`[acordao:${prefijo}] ${mensajeSeguro}${sufijo}`);
+  const referencia = detalle && typeof detalle === "object"
+    ? Object.getOwnPropertyDescriptor(detalle, "correlacion")?.value : undefined;
+  const correlacion = typeof referencia === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(referencia)
+    ? " correlacion=" + referencia : "";
+  console.info(`[acordao:${prefijo}] ${mensajeSeguro}${sufijo}${correlacion}`);
 }

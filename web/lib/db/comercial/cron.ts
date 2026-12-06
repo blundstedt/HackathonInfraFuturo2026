@@ -9,7 +9,7 @@ type ConfigEnvio = { api: string; authorization: string; desde: string; plantill
 
 export function saldoPendienteVerificable(resultado: Resultado): boolean {
   if (!resultado.ok || resultado.motor?.estado !== "completo") return false;
-  const saldo = resultado.motor.datos.deudaDocumentada ?? resultado.motor.datos.saldoDocumentado;
+  const saldo = resultado.motor.datos.deudaInformada ?? resultado.motor.datos.deudaDocumentada ?? resultado.motor.datos.saldoDocumentado;
   return typeof saldo === "number" && Number.isSafeInteger(saldo) && saldo > 0;
 }
 

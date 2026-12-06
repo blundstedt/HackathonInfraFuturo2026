@@ -135,3 +135,16 @@ test("archivar desactiva el recordatorio y conserva el historial", () => {
   assert.deepEqual(archivado.entregas, casoEntregado.entregas);
   assert.equal(aplicarCambio(archivado, { tipo: "recordatorio", fecha, activo: true }).codigo, "conflict");
 });
+
+test("conserva la nota y la recuperación parcial sin cerrar la diferencia", () => {
+  const liquidado = aplicarCambio(casoEntregado, { tipo: "guardar_liquidacion", liquidacion }, motor).caso;
+  const parcial = { ...pago, monto: 20000, diferenciaId: diferencia.id, estado: "documentado", evidenciaIds: [evidencia.id] };
+  const conPago = aplicarCambio(liquidado, { tipo: "guardar_pago", pago: parcial }, motor).caso;
+  const actualizado = aplicarCambio(conPago, { tipo: "resolver_diferencia", diferenciaId: diferencia.id,
+    estado: "resuelta", pagoId: parcial.id, nota: "El comprador abonó una parte." }).caso;
+  const [d] = actualizado.diferencias;
+  assert.equal(d.recuperado, 20000);
+  assert.equal(d.estado, "pendiente");
+  assert.equal(d.seguimiento[0].nota, "El comprador abonó una parte.");
+  assert.equal(aplicarCambio(actualizado, { tipo: "resolver_diferencia", diferenciaId: d.id, estado: "resuelta" }).ok, false);
+});
