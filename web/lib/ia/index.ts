@@ -1,7 +1,8 @@
 // IA: Gemini (con visión) extrae datos estructurados. La IA nunca calcula montos: eso lo hace lib/motor.
 // Voz: ElevenLabs transcribe el audio y genera las notas de voz.
 import { GoogleGenAI } from "@google/genai";
-import type { LineaLiquidacion, Oferta } from "@/lib/tipos";
+import type { LineaLiquidacion } from "@/lib/tipos";
+import { normalizarExtraccion, type CrudoExtraccion, type ExtraccionOfertas } from "./ofertas.ts";
 
 const MODELO = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
@@ -67,27 +68,32 @@ const esquemaOferta = {
   type: "object",
   properties: {
     comprador: { type: "string", description: "Nombre del comprador" },
-    modalidad: { type: "string", enum: ["por_caja", "por_kilo"], description: "por_caja si paga por caja, malla o saco; por_kilo si paga por kilo" },
-    precioUnitario: { type: "number", description: "Pesos por caja/malla/saco o por kilo, según modalidad" },
-    kgPorCaja: { type: "number", description: "Kilos por caja/malla/saco. Solo si modalidad es por_caja" },
+    unidad: { type: "string", description: "Unidad en que fija el precio, con la palabra que dijo la persona: kilo, saco, caja, malla, bandeja, tonelada, quintal u otra" },
+    modalidad: { type: "string", enum: ["por_caja", "por_kilo"], description: "por_caja si paga por saco, caja, malla, bandeja u otro envase; por_kilo si paga por kilo, tonelada o quintal" },
+    precioUnitario: { type: "number", description: "Pesos por UNIDAD tal como lo dijo (por saco, por caja, por tonelada, por kilo...). No lo conviertas" },
+    kgPorCaja: { type: "number", description: "Kilos que trae cada saco, caja, malla o bandeja. Solo si paga por envase y lo dijo" },
     retiraEnPredio: { type: "boolean" },
     fleteCargoAgricultor: { type: "number", description: "Costo total del flete que paga el agricultor, en pesos. 0 si no paga flete" },
     pagaSoloAceptado: { type: "boolean", description: "true si el comprador paga solo los kilos que acepta (el rechazo lo pierde el agricultor)" },
   },
-  required: ["comprador", "modalidad", "precioUnitario", "retiraEnPredio", "fleteCargoAgricultor", "pagaSoloAceptado"],
+  required: ["comprador", "unidad", "modalidad", "precioUnitario", "retiraEnPredio", "fleteCargoAgricultor", "pagaSoloAceptado"],
 };
 
-export interface ExtraccionOfertas {
-  ofertas: Oferta[];
-  volumenKg?: number;
-  producto?: string;
-  rechazoMencionado?: number; // 0..1
-  faltantes: string[];
-}
+export type { ExtraccionOfertas, OfertaConUnidad } from "./ofertas.ts";
 
+// Cualquier cultivo y unidad. La IA copia lo dicho; el paso a precio por kilo y las preguntas que faltan los resuelve ofertas.ts.
 export async function extraerOfertas(texto: string): Promise<ExtraccionOfertas> {
-  const r = await pedirJson<{ producto?: string; volumenKg?: number; rechazoPorcentaje?: number; ofertas: Array<Omit<Oferta, "comprador" | "cargosDeclarados" | "producto"> & { comprador: string }>; faltantes: string[] }>(
-    [{ text: `Eres el asistente de un pequeño agricultor chileno. Extrae las ofertas de compra de su mensaje. Interpreta "180 mil" como 180000 y "5.400" como 5400. Suele venir de un audio transcrito: "nueve mil kilos"=9000, "cinco cuatro" o "cinco cuatrocientos" la malla=5400, "cinco y medio"=5500, "lucas"=mil ("ciento ochenta lucas"=180000), "un palo"=1000000, "medio palo"=500000; un flete de "ciento ochenta" es 180000. Si un dato imprescindible no está (kilos totales, precio, kilos por caja o malla, monto del flete si lo paga el agricultor), no lo inventes: agrégalo a "faltantes" como pregunta corta y simple. NO preguntes por el porcentaje de rechazo ni por datos opcionales: eso lo maneja el sistema.\n\nMensaje:\n${texto}` }],
+  const r = await pedirJson<CrudoExtraccion>(
+    [{ text: `Eres el asistente de un pequeño agricultor chileno, de cualquier cultivo (nueces, frambuesas, papas, tomates, frutillas, cebollas, etc.). Extrae de su mensaje de una a tres ofertas de compra.
+Producto: el que nombra (por ejemplo "papas", "nueces"). Kilos totales: lo que quiere vender en total.
+Unidad y precio: copia la unidad que dijo, con su propia palabra, y el precio por esa unidad, sin convertir nada. Ejemplos: "1.200 pesos el kilo" -> unidad kilo, 1200. "42 mil el saco de 25 kilos" -> unidad saco, 42000, kgPorCaja 25. "9 mil la caja" de frambuesas -> unidad caja, 9000, sin kgPorCaja si no dijo cuántos kilos trae. "5.400 la malla de 18 kilos" -> malla, 5400, 18. "3 lucas la bandeja de 2 kilos" -> bandeja, 3000, 2. "2 millones la tonelada" -> tonelada, 2000000. "80 mil el quintal" -> quintal, 80000. Otros envases (cajón, jaba) van igual: en "unidad" lo que dijo.
+Números: "180 mil" es 180000 y "5.400" es 5400. Suele venir de un audio transcrito: "nueve mil kilos"=9000, "cinco y medio"=5500, "lucas"=mil ("ciento ochenta lucas"=180000), "un palo"=1000000, "medio palo"=500000; un flete de "ciento ochenta" es 180000.
+Si un dato imprescindible no está (kilos totales, precio, kilos por saco, caja o malla, monto del flete si lo paga el agricultor), no lo inventes: agrégalo a "faltantes" como pregunta corta y simple, por ejemplo «¿Cuántos kilos trae esa caja?». NO preguntes por el porcentaje de rechazo ni por datos opcionales: eso lo maneja el sistema.
+
+Si el mensaje parte con un JSON con "ofertasPrevias", son ofertas que ya contó antes: devuélvelas todas (máximo tres), con lo nuevo o corregido, sin repetir ninguna, con las mismas unidades y precios, y conserva los kilos si no cambian.
+
+Mensaje:
+${texto}` }],
     {
       type: "object",
       properties: {
@@ -100,24 +106,7 @@ export async function extraerOfertas(texto: string): Promise<ExtraccionOfertas> 
       required: ["ofertas", "faltantes"],
     },
   );
-  const ofertas: Oferta[] = (r.ofertas ?? []).map((o, i) => ({
-    ...o,
-    id: String.fromCharCode(65 + i),
-    comprador: { nombre: o.comprador },
-    producto: r.producto ?? "producto",
-    cargosDeclarados: [],
-  }));
-  ofertas.forEach((o) => {
-    if (o.modalidad === "por_caja" && !o.kgPorCaja) r.faltantes.push(`¿Cuántos kilos trae cada caja o malla de ${o.comprador.nombre}?`);
-  });
-  if (!r.volumenKg) r.faltantes.push("¿Cuántos kilos vas a vender en total?");
-  return {
-    ofertas,
-    volumenKg: r.volumenKg,
-    producto: r.producto,
-    rechazoMencionado: r.rechazoPorcentaje != null ? r.rechazoPorcentaje / 100 : undefined,
-    faltantes: [...new Set(r.faltantes ?? [])].filter((f) => !/rechaz/i.test(f)),
-  };
+  return normalizarExtraccion(r);
 }
 
 export interface LecturaLiquidacion {
@@ -186,14 +175,14 @@ ${JSON.stringify(contexto)}
 Reglas:
 - "ya po", "dale nomás", "bueno ya", "sí po", "ya, con ese" son aceptar. "no", "nunca me dijeron", "para nada" son rechazar.
 - "puede ser", "no sé", "a lo mejor" son dudas: usa la intención más probable con confianza menor a 0.6.
-- Si nombra o describe a un comprador ("con Don Pato", "con el de la malla"), es elegir_comprador con su nombre exacto del contexto.
+- Si nombra o describe a un comprador ("con el primero", "con el de los sacos", "con Agro Sur"), es elegir_comprador con su nombre exacto del contexto.
 - Si trae ofertas nuevas (kilos, precios, compradores), es dar_ofertas.
 - Si corrige un dato ("no, eran ocho mil kilos", "el flete subió a doscientos cincuenta"), es corregir_dato solo con lo que cambia (volumenKg o fleteNuevo en pesos).
 - Si dice cuánto le rechazan ("cinco de cada cien"), es dar_rechazo con rechazoPorcentaje (5). Si no sabe, dar_rechazo sin número.
-- Números hablados: "nueve mil"=9000, "cinco cuatro la malla"=5400, "lucas"=mil, "un palo"=1000000. Si la cifra es dudosa, no la adivines: confianza baja.
+- Números hablados: "nueve mil"=9000, "cinco cuatro la caja"=5400, "lucas"=mil, "un palo"=1000000. Si la cifra es dudosa, no la adivines: confianza baja.
 - Si pide ver sus ventas, su historial, su panel o que le manden un enlace para entrar a verlas, es pedir_historial (confianza baja si no es claro).
 - "no te entendí", "otra vez", "cómo" son repetir. "empecemos de nuevo", "me equivoqué en todo" es empezar_de_nuevo. Pedir a una persona o a un familiar es hablar_con_persona. Ruido o frases sin sentido son no_entendi.
-- Una pregunta ("¿por qué no Don Pato?", "¿qué es el rechazo?") es pregunta_libre: escribe "respuesta" en máximo 2 frases simples, tuteando, sin jerga. Usa solo hechos y cifras del contexto. Describe lo que puede hacer el agricultor y evita afirmar que Acordao avisó a terceros o realizó otras acciones fuera de este chat.
+- Una pregunta ("¿por qué no el otro comprador?", "¿qué es el rechazo?") es pregunta_libre: escribe "respuesta" en máximo 2 frases simples, tuteando, sin jerga. Usa solo hechos y cifras del contexto. Describe lo que puede hacer el agricultor y evita afirmar que Acordao avisó a terceros o realizó otras acciones fuera de este chat.
 
 Mensaje:
 ${texto}` }],

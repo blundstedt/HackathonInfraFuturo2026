@@ -325,7 +325,7 @@ test("un rechazo de Vonage conserva el estado sin registrar el enlace", { timeou
   }
   assert.ok(logs.mock.callCount() > 0);
   assert.doesNotMatch(JSON.stringify(logs.mock.calls.map((c) => c.arguments)), /trato\/ver#/);
-  const comprobante = db.tabla("mensajes").find((m) => m.wa_message_id === "vonage:comprobante-rechazado:2");
+  const comprobante = db.tabla("mensajes").find((m) => m.wa_message_id.startsWith("vonage:comprobante-rechazado:") && m.contenido === "Enlace a tu comprobante.");
   assert.equal(comprobante?.contenido, "Enlace a tu comprobante.");
   assert.equal(comprobante.detalle.estado, "rechazada");
 });
