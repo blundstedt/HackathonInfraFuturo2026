@@ -12,6 +12,10 @@ En el SQL Editor del proyecto de Benjamín, abre una consulta y ejecuta por orde
 | 0004 | Estado del bot y deduplicación de mensajes |
 | 0005 | Proyección de las ventas del bot al panel, reclamos, cargos y precios por semana |
 | 0006 | Autorización de recordatorios y reserva de envíos |
+| 0007 | Lectura comercial del expediente y resolución de clave del canal |
+| 0008 | Asignación de carteras y lecturas del asesor |
+| 0009 | Emisión, caducidad y revocación de comprobantes |
+| 0010 | Proyección del retiro de consentimiento, borrado de trato y confirmación de cifras |
 
 La escritura del estado del bot y su proyección comercial comparten la misma transacción. Una liquidación confirmada se conserva aun cuando el bot vacía la lectura pendiente. Cada cambio del acuerdo conserva la versión anterior. El total recuperado suma devoluciones registradas en `reclamos.recuperado`. Para registrar un abono, el responsable de datos verifica el comprobante y actualiza el acumulado de ese reclamo.
 
@@ -27,12 +31,13 @@ Abre el archivo generado, copia el contenido al SQL Editor y ejecútalo. Los sei
 
 ## Consumir el panel
 
-El contrato está en `web/lib/db/tipos.ts`. El servidor del panel llama a los siguientes endpoints con `Authorization: Bearer <PANEL_API_TOKEN>`. Guarda este token solo en el servidor. Todas las listas y la cronología aceptan `limit` de 1 a 250 (100 por defecto) y `offset` desde 0.
+El servidor del panel reenvía `Authorization: Bearer <access_token de la sesión Supabase Auth del asesor>`. Cada lectura de datos comerciales, incluida la cronología y las métricas, requiere una asignación en `panel_carteras`. Los precios son comunes a las sesiones autenticadas. El contrato, las respuestas HTTP y los ejemplos de datos están en [Expediente](../web/supabase/EXPEDIENTE.md). Todas las listas y la cronología aceptan `limit` de 1 a 250 (100 por defecto) y `offset` desde 0.
 
 | GET | Respuesta |
 | --- | --- |
 | /api/panel/agricultores | Lista de agricultores |
 | /api/panel/agricultores/{uuid} | Agricultor y eventos cronológicos con mensajes, tratos, liquidaciones y reclamos |
+| /api/panel/expedientes/{caso_id} | Acuerdo vigente y su última liquidación confirmada, conciliación y reclamo |
 | /api/panel/tratos | Versiones de los acuerdos y sus condiciones |
 | /api/panel/liquidaciones | Lecturas guardadas y confirmación |
 | /api/panel/cargos | Líneas observadas en la última conciliación de cada liquidación |
@@ -48,6 +53,6 @@ Al completar cada turno, llamar desde el canal a `registrarTurno(telefono, entra
 
 ## Vercel y pagos
 
-Configura el proyecto existente con directorio raíz `web`. Carga allí las variables de servicio documentadas en COMO_CORRER, además de `PANEL_API_TOKEN`, `CRON_SECRET` (secretos distintos) y `VONAGE_WHATSAPP_FROM` (remitente habilitado). Usa el dominio estable del proyecto, con `/api/vonage` para Inbound y Status del sandbox. Verifica un mensaje entrante y su respuesta con Aref.
+Configura el proyecto existente con directorio raíz `web`. Carga allí las variables de servicio documentadas en COMO_CORRER, además de `SUPABASE_PUBLISHABLE_KEY` del mismo proyecto, `CRON_SECRET` y `VONAGE_WHATSAPP_FROM` (remitente habilitado). Usa el dominio estable del proyecto, con `/api/vonage` para Inbound y Status del sandbox. Verifica un mensaje entrante y su respuesta con Aref.
 
 El cron corre diariamente a las 15:00 UTC sobre el despliegue de producción. Aref o el responsable de datos registra `agricultores.recordatorios_autorizados_at` después de verificar número y autorización. Solo se envía para tratos vencidos con plazo conocido, sin liquidación. Para destinos fuera de la ventana de conversación, Vonage puede exigir una plantilla aprobada. El estado aceptado indica aceptación por el proveedor. Si aparece revisar o una reserva queda interrumpida, comprueba el envío en Vonage antes de habilitar un reintento. Los contactos de la seed quedan excluidos.

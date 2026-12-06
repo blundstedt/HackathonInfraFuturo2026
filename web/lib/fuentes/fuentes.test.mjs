@@ -3,12 +3,22 @@ import assert from "node:assert/strict";
 import { precioMayoristaHoy, verificarComprador } from "./index.ts";
 
 test("referencia ODEPA preserva fecha, mercado, IVA y unidad del boletín", async () => {
-  const dato = await precioMayoristaHoy(" CEBOLLA ");
+  const fecha = new Date("2026-12-06T15:00:00Z");
+  const dato = await precioMayoristaHoy(" CEBOLLA ", fecha);
   assert.equal(dato.fecha, "2026-12-04");
   assert.equal(dato.precioPromedio, 18000);
   assert.match(dato.unidad, /IVA.*18 kg/);
   assert.match(dato.fuenteUrl, /odepa\.gob\.cl.*20261204/);
-  assert.equal(await precioMayoristaHoy("trigo"), null);
+  assert.equal(await precioMayoristaHoy("trigo", fecha), null);
+});
+
+test("referencia ODEPA está vigente desde la fecha observada hasta el domingo en Chile", async () => {
+  const referencia = fecha => precioMayoristaHoy("cebolla", new Date(fecha));
+
+  assert.equal(await referencia("2026-12-04T02:59:59Z"), null);
+  assert.equal((await referencia("2026-12-04T03:00:00Z")).fecha, "2026-12-04");
+  assert.equal((await referencia("2026-12-07T02:59:59Z")).fecha, "2026-12-04");
+  assert.equal(await referencia("2026-12-07T03:00:00Z"), null);
 });
 
 test("coincidencias por nombre nunca se convierten en juicios atribuidos al comprador", async t => {
