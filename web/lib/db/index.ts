@@ -1,27 +1,98 @@
-// Dueño: Maxi. Único lugar que habla con Supabase. Solo se usa en el servidor (service role).
-import type { Acuerdo, Conciliacion, EstadoCaso, Liquidacion, Oferta } from "@/lib/tipos";
+// Persistencia del bot. Con SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY usa Supabase (tabla bot_conversaciones,
+// migración 0004). Sin ellas usa un JSON local (web/.data/db.json, ignorado por git); en Vercel ese JSON va a /tmp
+// y se pierde entre despliegues, así que en producción hay que configurar Supabase.
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { Acuerdo, ComparacionOfertas, Conciliacion, Oferta } from "@/lib/tipos";
+import type { LecturaLiquidacion } from "@/lib/ia";
+import { supabase, tieneSupabase } from "./supabase.ts";
 
-export async function obtenerOCrearAgricultor(telefono: string): Promise<{ id: string }> {
-  throw new Error("TODO Maxi");
+export type Estado =
+  | "consentir"
+  | "inicio"
+  | "esperando_datos"
+  | "esperando_rechazo"
+  | "esperando_trato"
+  | "acordado"
+  | "confirmando_liquidacion"
+  | "confirmando_cargo"
+  | "ofreciendo_reclamo";
+
+export interface CasoCerrado {
+  fecha: string;
+  producto: string;
+  comprador: string;
+  volumenKg: number;
+  netoPagado: number;
+  cobrosNoAcordados: number;
 }
-export async function casoActivo(agricultorId: string): Promise<{ id: string; estado: EstadoCaso }> {
-  throw new Error("TODO Maxi");
+
+export interface Conversacion {
+  telefono: string;
+  estado: Estado;
+  consentimiento?: boolean;
+  producto?: string;
+  volumenKg?: number;
+  rechazoSupuesto: number;
+  rechazoConfirmado?: boolean;
+  ofertas: Oferta[];
+  comparacion?: ComparacionOfertas;
+  acuerdo?: Acuerdo;
+  lecturaPendiente?: LecturaLiquidacion;
+  cargosEnDuda?: { concepto: string; monto: number }[];
+  ultimaConciliacion?: Conciliacion;
+  reclamoPendiente?: { comprador: string; concepto: string; monto: number };
+  ultimaRespuesta?: unknown[]; // para "repetir"
+  historial: CasoCerrado[];
 }
-export async function registrarMensaje(m: { agricultorId: string; casoId?: string; direccion: "entrante" | "saliente"; tipo: string; contenido?: string; mediaPath?: string; waMessageId?: string }): Promise<{ duplicado: boolean }> {
-  throw new Error("TODO Maxi");
+
+export const conversacionNueva = (telefono: string): Conversacion => ({ telefono, estado: "consentir", rechazoSupuesto: 0.04, ofertas: [], historial: [] });
+
+const ARCHIVO = process.env.VERCEL ? "/tmp/acordao-db.json" : path.join(process.cwd(), ".data", "db.json");
+
+async function leerTodo(): Promise<Record<string, Conversacion>> {
+  try {
+    return JSON.parse(await readFile(ARCHIVO, "utf8"));
+  } catch {
+    return {};
+  }
 }
-export async function guardarOferta(casoId: string, oferta: Oferta): Promise<string> {
-  throw new Error("TODO Maxi");
+
+export async function obtenerConversacion(telefono: string): Promise<Conversacion> {
+  if (tieneSupabase()) {
+    const filas = await supabase<{ estado: Conversacion }[]>(`/rest/v1/bot_conversaciones?select=estado&telefono=eq.${encodeURIComponent(telefono)}`);
+    return filas[0]?.estado ?? conversacionNueva(telefono);
+  }
+  return (await leerTodo())[telefono] ?? conversacionNueva(telefono);
 }
-export async function guardarAcuerdo(acuerdo: Acuerdo): Promise<string> {
-  throw new Error("TODO Maxi");
+
+export async function guardarConversacion(c: Conversacion): Promise<void> {
+  if (tieneSupabase()) {
+    await supabase("/rest/v1/bot_conversaciones?on_conflict=telefono", {
+      method: "POST",
+      headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ telefono: c.telefono, estado: c, actualizado_en: new Date().toISOString() }),
+    });
+    return;
+  }
+  const todo = await leerTodo();
+  todo[c.telefono] = c;
+  await mkdir(path.dirname(ARCHIVO), { recursive: true });
+  await writeFile(ARCHIVO, JSON.stringify(todo, null, 2), "utf8");
 }
-export async function guardarLiquidacion(liq: Liquidacion): Promise<string> {
-  throw new Error("TODO Maxi");
-}
-export async function guardarConciliacion(casoId: string, liquidacionId: string, c: Conciliacion): Promise<void> {
-  throw new Error("TODO Maxi");
-}
-export async function subirMedio(path: string, datos: ArrayBuffer, mimeType: string): Promise<string> {
-  throw new Error("TODO Maxi");
+
+// Los webhooks se reintentan: cada mensaje se procesa una sola vez.
+const vistos = new Set<string>();
+export async function esMensajeNuevo(id: string): Promise<boolean> {
+  if (tieneSupabase()) {
+    const filas = await supabase<{ id: string }[]>("/rest/v1/bot_mensajes?on_conflict=id&select=id", {
+      method: "POST",
+      headers: { "content-type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
+      body: JSON.stringify({ id }),
+    });
+    return filas.length > 0;
+  }
+  if (vistos.has(id)) return false;
+  vistos.add(id);
+  return true;
 }
