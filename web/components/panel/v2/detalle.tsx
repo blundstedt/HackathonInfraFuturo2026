@@ -348,6 +348,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
   const requiereRevision = Boolean(edicion && (desfasado || edicion.revision !== caso.revision));
   const ofertaAcuerdo = caso.ofertas.find((oferta) => oferta.id === edicion?.ofertaAcuerdoId);
   const ultimoAcuerdo = caso.acuerdos.reduce((mayor, actual) => Math.max(mayor, actual.version), 0);
+  const acuerdoVigente = caso.acuerdos.at(-1);
 
   const vinculosEvidencia = (ids: string[]) => ids.length > 0 && <ul className="comercial-lista">{ids.map((evidenciaId) => {
     const evidencia = caso.evidencias.find((elemento) => elemento.id === evidenciaId);
@@ -690,7 +691,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       </div>}
     </section>
 
-    {caso.acuerdos.length > 0 && <AcuerdoCompartido key={caso.revision} caso={caso} />}
+    {acuerdoVigente && <AcuerdoCompartido key={acuerdoVigente.id + ":" + acuerdoVigente.version} caso={caso} />}
     <AnalisisCaso key={caso.revision} caso={caso} salir={salir} />
   </div>;
 }
