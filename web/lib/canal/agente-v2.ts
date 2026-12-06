@@ -10,6 +10,7 @@
 //
 // Memoria: el puerto guarda solo foco, candidatos, último resultado, preferencias y confirmaciones pendientes.
 // Los datos del negocio se consultan al servicio en cada turno. V2 está apagada por defecto: ver agenteV2Activo().
+import { atenderTemporadaChat, type PuertoTemporadaChat } from "./agente-v2-temporada.ts";
 import { createHash } from "node:crypto";
 import type { Actor, Caso, Cambio, Comando, Dict, Evidencia, Json, MemoriaAgente, Oferta, PuertoCanal, Resultado, ServicioComercial } from "../comercial/contrato.ts";
 import { MAX_PASOS, MAX_PASOS_PLAN, muta, validarPlan, type Plan, type PasoPlan, type ProveedorIAAgente } from "../ia/agente.ts";
@@ -50,6 +51,8 @@ export interface LecturaImagen {
 }
 
 export interface DepsV2 {
+  temporada?: PuertoTemporadaChat;
+  origenCompartir?: string;
   canal: PuertoCanal;
   ia: ProveedorIAAgente;
   transcribir?: (audio: { base64: string; mimeType: string }, signal?: AbortSignal) => Promise<string>; // solo se llama con consentimiento
@@ -783,6 +786,12 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   if (mem.focoCasoId && lista.ok && !candidatos.some((c) => c.id === mem.focoCasoId)) {
     const f = await asegurarCaso(ctx, mem.focoCasoId);
     if ("error" in f) mem.focoCasoId = undefined; else candidatos.push(f.caso);
+  }
+
+  if (deps.temporada && !mem.pendientes.length && !entrada.imagen && texto) {
+    const respuesta = await atenderTemporadaChat(texto, mem, candidatos, actor, deps.temporada, entrada.eventoId,
+      deps.origenCompartir, (deps.ahora?.() ?? new Date()).getTime(), ctx.signal);
+    if (respuesta) return fin(aviso + respuesta); // El enlace compartido nunca entra al contexto del modelo.
   }
 
   // 6) Foto, o respuesta a «¿de qué trato es esa foto?».

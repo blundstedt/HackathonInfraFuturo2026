@@ -6,6 +6,7 @@ import { Icono, type NombreIcono } from "@/components/panel/icono";
 import type { Caso, Comando, Consulta, Dict, Resultado } from "@/lib/comercial/contrato";
 import type { HistorialComprador } from "@/lib/motor/historial";
 import { ejecutar } from "./cliente";
+import { PlanesTemporada } from "./temporada";
 import { Descarga } from "./descarga";
 import { esHistorialComprador } from "./validar";
 
@@ -527,6 +528,7 @@ export default function Inicio({ whatsapp }: { whatsapp: string | null }) {
       <p className={cargando ? "comercial-sutil" : "comercial-oculto"} role="status">{cargando ? "Cargando registros…" : ""}</p>
       {error && <p className="comercial-aviso comercial-error" role="alert">{error}</p>}
       {seccion === "Resumen" && actual?.resumen && <Metricas resumen={actual.resumen} simple={!avanzado} />}
+      {seccion === "Resumen" && puedeCrear && <PlanesTemporada />}
       {seccion === "Resumen" && actual?.comparativo && <Metricas resumen={actual.comparativo} periodo={filtros.mesComparacion} />}
       {seccion === "Resumen" && actual?.pendientes && <section className="comercial-ficha" aria-labelledby="comercial-pendientes">
         <h3 id="comercial-pendientes">Lo que falta revisar</h3>

@@ -7,6 +7,7 @@ import { ejecutar, prepararOriginal } from "./cliente";
 import { cronologia } from "./cronologia";
 import { CamposLiquidacion, leerLiquidacion } from "./liquidacion";
 import AnalisisCaso from "./analisis";
+import { AcuerdoCompartido } from "./temporada";
 import { Descarga } from "./descarga";
 import { Campo, OfertaCampos, informado, leerOferta, numero, pesos, texto } from "./formularios";
 
@@ -670,6 +671,7 @@ function DetalleCaso({ id, whatsapp }: { id: string; whatsapp: string | null }) 
       </div>}
     </section>
 
+    {caso.acuerdos.length > 0 && <AcuerdoCompartido key={caso.revision} caso={caso} />}
     <AnalisisCaso key={caso.revision} caso={caso} salir={salir} />
   </div>;
 }

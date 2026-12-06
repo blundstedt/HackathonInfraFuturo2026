@@ -1,4 +1,7 @@
 import type { Actor, Json } from "../comercial/contrato.ts";
+import { servicioBilateral } from "../db/comercial/bilateral.ts";
+import { crearServicioTemporada } from "../db/comercial/temporada.ts";
+import { origenPublicoAcordao } from "./expediente.ts";
 import { crearPuertoCanal } from "../db/comercial/canal.ts";
 import { guardarFotoTemporal, recuperarFotoTemporal } from "../db/comercial/fotos-temporales.ts";
 import { servicioComercial } from "../db/comercial/composicion.ts";
@@ -22,6 +25,7 @@ export function atenderTurnoVonageV2(
   return procesarTurnoV2(entrada, actor, deps.servicio, {
     canal: deps.canal, ia: deps.ia, descargar, revocar, leerImagen: deps.leerFoto, consentimientoVerificado: true,
     finalizarConSalida: deps.canal.confirmarTurno,
+    ...(actor.canal === "whatsapp" ? { temporada: { ...crearServicioTemporada(), ...servicioBilateral }, origenCompartir: origenPublicoAcordao()?.origin } : {}),
     ...(actor.canal === "whatsapp" ? { guardarFotoTemporal, recuperarFotoTemporal } : {}),
     async transcribir(archivo, signal) {
       const r = await transcribirConConsentimiento(archivo, true, signal);
