@@ -14,20 +14,37 @@ export async function POST(request: NextRequest) {
     return respuesta;
   }
 
-  const telefono = normalizarTelefonoAcceso(accion === "reenviar"
+  const reenvio = accion === "reenviar";
+  const telefono = normalizarTelefonoAcceso(reenvio
     ? request.cookies.get(cookieTelefonoAcceso)?.value
     : campos?.get("telefono"));
   if (!telefono) return redirigirAcceso("/panel/acceso?modo=clave&aviso=telefono");
 
-  const respuesta = redirigirAcceso("/panel/acceso?modo=clave");
+  const inicial = "/panel/acceso?modo=clave";
+  const fallo = (aviso: "sms" | "esperar") => {
+    const respuesta = redirigirAcceso(inicial + "&aviso=" + aviso);
+    if (!reenvio) fijarTelefonoAcceso(request, respuesta, null);
+    return respuesta;
+  };
+
+  const respuesta = redirigirAcceso(inicial);
   const auth = clienteAcceso(request, respuesta);
-  if (!auth) return redirigirAcceso("/panel/acceso?aviso=servicio");
+  if (!auth) return fallo("sms");
 
   try {
-    await auth.cliente.auth.signInWithOtp({ phone: telefono, options: { channel: "sms", shouldCreateUser: true } });
+    const { error } = await auth.cliente.auth.signInWithOtp({
+      phone: telefono, options: { channel: "sms", shouldCreateUser: true },
+    });
+    if (error) {
+      if (error.status === 429 || error.code === "over_sms_send_rate_limit") return fallo("esperar");
+      if (!error.status || error.status >= 500 || error.status === 401 ||
+          error.code === "phone_provider_disabled") return fallo("sms");
+      // Los errores específicos de una cuenta conservan la respuesta genérica.
+    }
   } catch {
-    // Mantenemos la misma respuesta para cuentas nuevas y existentes.
+    return fallo("sms");
   }
+
   fijarTelefonoAcceso(request, respuesta, telefono);
   return respuesta;
 }

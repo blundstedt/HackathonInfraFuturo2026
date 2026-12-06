@@ -102,6 +102,7 @@ test("SSR crea una contraseña y exige una sesión de contraseña para leer el h
   let usuarioSesion;
   let metodoSesion;
   let solicitudNueva = false;
+  let limitarReenvio = false;
   const danSesion = (identidad = usuario, metodo = "password") => {
     const expires_at = Math.floor(Date.now() / 1000) + 3600;
     const codifica = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
@@ -125,7 +126,15 @@ test("SSR crea una contraseña y exige una sesión de contraseña para leer el h
       const datos = await cuerpo(req);
       assert.equal(datos.create_user, true);
       assert.equal(datos.channel, "sms");
-      if (datos.phone === telefono) return json(200, {});
+      if (datos.phone === telefono) {
+        if (!limitarReenvio) return json(200, {});
+        limitarReenvio = false;
+        return json(429, { error_code: "over_sms_send_rate_limit", message: "Detalle del proveedor" });
+      }
+      if (datos.phone === "+12025550155") return json(503, { message: "Detalle del proveedor" });
+      if (datos.phone === "+12025550156") return req.socket.destroy();
+      if (datos.phone === "+12025550157") return json(400, { error_code: "phone_provider_disabled", message: "Detalle del proveedor" });
+      if (datos.phone === "+12025550158") return json(404, { error_code: "user_not_found", message: "Cuenta no encontrada" });
       if (datos.phone === telefonoNuevo) {
         solicitudNueva = true;
         return json(200, {});
@@ -257,15 +266,34 @@ test("SSR crea una contraseña y exige una sesión de contraseña para leer el h
     assert.equal((await verificar(codigo)).headers.get("location"), modoClave + "&aviso=solicitar");
 
     const nuevo = await codigoPorSMS("912345678");
-    const espera = await codigoPorSMS("+12025550154");
+    const desconocido = await codigoPorSMS("+12025550158");
     const solicitud = await codigoPorSMS("+1 (202) 555-0151");
     assert.equal(solicitud.status, 303);
-    for (const respuesta of [nuevo, espera]) {
+    for (const respuesta of [nuevo, desconocido]) {
       assert.equal(solicitud.status, respuesta.status);
       assert.equal(solicitud.headers.get("location"), respuesta.headers.get("location"));
+      assert.ok(respuesta.headers.getSetCookie().some(cookie => cookie.startsWith(cookieTelefono + "=") && !cookie.includes("Max-Age=0")));
     }
     assert.ok(!solicitud.headers.get("location").includes(telefono));
     assert.equal(llamadas.envio, 3);
+
+    for (const [numero, aviso, mensaje] of [
+      ["+12025550154", "esperar", /Espera unos minutos antes de pedir otro código/],
+      ["+12025550155", "sms", /No pudimos solicitar el código/],
+      ["+12025550156", "sms", /No pudimos solicitar el código/],
+      ["+12025550157", "sms", /No pudimos solicitar el código/],
+    ]) {
+      const fallo = await codigoPorSMS(numero);
+      assert.equal(fallo.status, 303);
+      const destino = fallo.headers.get("location");
+      assert.equal(destino, modoClave + "&aviso=" + aviso);
+      jar.guardar(fallo);
+      assert.equal(jar.header(), "");
+      const pagina = await (await pedir(destino)).text();
+      assert.match(pagina, mensaje);
+      assert.doesNotMatch(pagina, /name="codigo"|Detalle del proveedor|Cuenta no encontrada/);
+    }
+
     jar.guardar(solicitud);
     const codigoHTML = await (await pedir(solicitud.headers.get("location"))).text();
     assert.match(codigoHTML, /Revisa tus mensajes SMS/);
@@ -282,6 +310,17 @@ test("SSR crea una contraseña y exige una sesión de contraseña para leer el h
     }
 
     assert.equal(llamadas.cambio, 0);
+    limitarReenvio = true;
+    const desafioPrevio = jar.header();
+    const reenvioLimitado = await formulario("codigo", { accion: "reenviar" });
+    assert.equal(reenvioLimitado.headers.get("location"), modoClave + "&aviso=esperar");
+    jar.guardar(reenvioLimitado);
+    assert.equal(jar.header(), desafioPrevio);
+    const reenvioHTML = await (await pedir(reenvioLimitado.headers.get("location"))).text();
+    assert.match(reenvioHTML, /Si ya recibiste un código/);
+    assert.match(reenvioHTML, /name="codigo"/);
+    assert.match(reenvioHTML, /Espera unos minutos/);
+
     const reenviar = await formulario("codigo", { accion: "reenviar" });
     assert.equal(reenviar.headers.get("location"), solicitud.headers.get("location"));
     jar.guardar(reenviar);

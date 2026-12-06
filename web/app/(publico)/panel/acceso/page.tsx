@@ -19,6 +19,8 @@ const avisos: Record<string, string> = {
   creada: "Tu contraseña se guardó. Ingresa con tu número y contraseña.",
   sesion: "Tu sesión terminó. Vuelve a ingresar para consultar tu historial.",
   servicio: "El servicio de acceso no está disponible. Intenta de nuevo.",
+  sms: "No pudimos solicitar el código por SMS. Intenta de nuevo en unos minutos.",
+  esperar: "Espera unos minutos antes de pedir otro código por SMS.",
   cierre: "La sesión se cerró en este navegador. El servicio no pudo confirmar el cierre remoto.",
 };
 
@@ -35,12 +37,14 @@ async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
   const { aviso, modo } = await searchParams;
   const mensaje = typeof aviso === "string" && Object.hasOwn(avisos, aviso) ? avisos[aviso] : null;
   if (modoDemo()) return <Link className={s.entradaPanel} href="/panel">Volver al panel de demostración</Link>;
-  if (!configAuthAsesor()) return <p role="alert">{avisos.servicio}</p>;
+  if (!configAuthAsesor()) return <p role="alert">{modo === "clave" ? avisos.sms : avisos.servicio}</p>;
 
   const preparandoClave = modo === "clave";
   const telefono = preparandoClave && normalizarTelefonoAcceso((await cookies()).get(cookieTelefonoAcceso)?.value);
   if (telefono) return <>
-    <p className={a.ayuda} role="status">Revisa tus mensajes SMS e ingresa el código de 6 dígitos.</p>
+    <p className={a.ayuda} role="status">{aviso === "sms" || aviso === "esperar"
+      ? "Si ya recibiste un código, puedes usarlo mientras siga vigente."
+      : "Revisa tus mensajes SMS. Si recibiste un código, ingresa los 6 dígitos."}</p>
     <form className={s.formulario} method="post" action="/panel/acceso/verificar">
       {mensaje && <p className={s.aviso} role="alert">{mensaje}</p>}
       <label>Código de 6 dígitos
