@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { procesarTurnoV2 } from "../../lib/canal/agente-v2.ts";
-import { validarPlan, validarSintesis } from "../../lib/ia/agente.ts";
+import { validarPlan } from "../../lib/ia/agente.ts";
 import { clasificarConfirmacion, esHipotesis } from "../../lib/canal/agente-v2-texto.ts";
 import { crearServicioFalso } from "./dobles/servicio-comercial.mjs";
 import { crearPuertoFalso } from "./dobles/puerto-canal.mjs";
@@ -54,12 +54,12 @@ test("avisa de un archivo no admitido sin descargar ni pedir lectura a la IA", a
   assert.equal(t.ia.llamadas.planificar.length, 0);
 });
 
-test("un fallo de IA permite aviso solo si la base confirmó el cierre sin salida", async () => {
+test("un fallo de IA cierra el intento sin enviar una respuesta fija", async () => {
   const t = armar({ planes: () => { throw new Error("sin servicio"); } });
   const confirmado = await t.hablar("compara");
   assert.equal(confirmado.estado, "error");
   assert.equal(confirmado.errorConfirmado, true);
-  assert.match(confirmado.texto, /no sé si alcancé a guardar/);
+  assert.equal(confirmado.texto, "");
   t.canal.finalizarTurno = async () => { throw new Error("sin confirmación del cierre"); };
   const ambiguo = await t.hablar("compara");
   assert.equal(ambiguo.estado, "error");
@@ -367,18 +367,6 @@ test("lo que devuelve el servicio son datos: un texto con órdenes no cambia el 
   assert.match(r.texto, /Tienes 1 trato/);
 });
 
-test("síntesis con una cifra inventada se descarta; la cifra del motor sale de la plantilla", async () => {
-  const t = armar({
-    planes: (x) => (x.includes("compara") ? { intencion: "analizar", pasos: [{ herramienta: "comparar", args: {} }] } : plan([{ herramienta: "crear_caso", args: { producto: "nueces", cantidadKg: { valor: 1000 } } }, oferta("Valle Sur", 1200), oferta("Agro Sur", 1100)])),
-    sintesis: () => ({ texto: "Con esto ganarías $9.999.999 más." }),
-  });
-  await t.hablar("registro");
-  const r = await t.hablar("compara");
-  assert.match(r.texto, /Valle Sur: \$1\.200\.000 \(la que más conviene\)/);
-  assert.doesNotMatch(r.texto, /9\.999\.999/);
-  assert.equal(validarSintesis({ texto: "Es una buena base para negociar." }, "x"), "Es una buena base para negociar.");
-});
-
 test("resultado provisional: el audio incluye la advertencia y la pregunta", async () => {
   const t = armar({ planes: (x) => (x.includes("compara") ? { intencion: "analizar", pregunta: "¿Cuánto te rechazan más o menos?", pasos: [{ herramienta: "comparar", args: {} }] } : plan([{ herramienta: "crear_caso", args: { producto: "nueces", cantidadKg: { valor: 1000 } } }, oferta("Valle Sur", 1200)])) });
   await t.hablar("registro");
@@ -437,7 +425,7 @@ test("presupuesto de tiempo: un turno lento termina en error recuperable", async
   t.deps.presupuestoMs = 50;
   const r = await procesarTurnoV2({ eventoId: "lento", texto: "hola" }, ACTOR, t.svc, t.deps);
   assert.equal(r.estado, "error");
-  assert.match(r.respuestas[0].texto, /Se me complicó/);
+  assert.deepEqual(r.respuestas, []);
 });
 
 test("clasificación de confirmaciones", () => {
@@ -637,8 +625,8 @@ test("fallo transitorio al transcribir permite reentregar el evento sin pedir ot
   assert.equal(mutaciones(t.svc).length, 1);
 });
 
-test("audio «Hola, ¿qué tengo pendiente?» consulta ventas aun con IA caída y la reentrega no contesta otra vez", async () => {
-  const t = armar({ transcribir: async () => "Hola, ¿qué tengo pendiente?", planes: () => { throw new Error("IA sin disponibilidad"); } });
+test("audio «Hola, ¿qué tengo pendiente?» consulta ventas con la IA y la reentrega no contesta otra vez", async () => {
+  const t = armar({ transcribir: async () => "Hola, ¿qué tengo pendiente?", planes: () => plan([{herramienta:"pendientes", args:{}}]) });
   const original = t.svc.ejecutar.bind(t.svc);
   const consultados = [];
   t.svc.ejecutar = async (actor, cmd) => {
@@ -655,24 +643,24 @@ test("audio «Hola, ¿qué tengo pendiente?» consulta ventas aun con IA caída 
   assert.match(r.respuestas[0].voz, /700\.000 por cobrar/);
   assert.match(r.respuestas[0].texto, /respaldar un pago/);
   assert.deepEqual(consultados, [undefined, "pagina2"]);
-  assert.equal(t.ia.llamadas.planificar.length, 0);
+  assert.equal(t.ia.llamadas.planificar.length, 1);
   const repetido = await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps);
   assert.equal(repetido.estado, "duplicado");
   assert.deepEqual(repetido.respuestas, []);
 });
 
 test("consulta explícita sin ventas responde que no hay pendientes incluso después de otro saludo", async () => {
-  const t = armar({ planes: () => { throw new Error("IA sin disponibilidad"); } });
+  const t = armar({ planes: () => plan([{herramienta:"pendientes", args:{}}]) });
   for (const texto of ["Buenos días, ¿tengo algo pendiente?", "¿Qué tengo por cobrar?"]) {
     const respuesta = await t.hablar(texto);
     assert.equal(respuesta.estado, "procesado");
     assert.match(respuesta.voz, /No tienes cobros ni diferencias pendientes/);
   }
-  assert.equal(t.ia.llamadas.planificar.length, 0);
+  assert.equal(t.ia.llamadas.planificar.length, 2);
 });
 
-test("«mi carpeta de temporada» resume por voz y entrega el acceso a Mi historial sin usar la IA", async () => {
-  const t = armar({ planes: () => { throw new Error("IA sin disponibilidad"); } });
+test("«mi carpeta de temporada» resume por voz y entrega el acceso a Mi historial con la IA", async () => {
+  const t = armar({ planes: () => plan([{herramienta:"carpeta_temporada", args:{}}]) });
   const original = t.svc.ejecutar.bind(t.svc);
   t.svc.ejecutar = async (actor, cmd) => cmd.tipo === "consultar" && cmd.consulta.tipo === "resumen"
     ? { ok: true, casos: [], datos: { totalVentas: 3, vendidoConocido: 1200000, pagosInformados: 500000, pagosDocumentados: 200000 } }
@@ -683,49 +671,23 @@ test("«mi carpeta de temporada» resume por voz y entrega el acceso a Mi histor
   assert.match(r.texto, /Mi historial/);
   assert.match(r.texto, /PDF o Excel/);
   assert.deepEqual(r.acciones.map(a => a.tipo), ["enviar_enlace_panel"]);
-  assert.equal(t.ia.llamadas.planificar.length, 0);
+  assert.equal(t.ia.llamadas.planificar.length, 1);
 });
 
-test("la IA agrega una frase de contexto, pero una cifra ajena, una síntesis lenta o un fallo vuelven a la plantilla", async () => {
-  const pasos = () => plan([{ herramienta: "listar_casos", args: {} }]);
-  const base = armar({ planes: pasos });
-  await base.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
-  const sinIA = (await base.hablar("qué tratos tengo")).texto;
-  assert.match(sinIA, /Tienes 1 trato/);
-
-  const buena = armar({ planes: pasos, sintesis: () => ({ texto: "Tranquilo, aquí va tu lista." }) });
-  await buena.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
-  const conFrase = (await buena.hablar("qué tratos tengo")).texto;
-  assert.match(conFrase, /^Tranquilo, aquí va tu lista\.\n/);
-  assert.ok(conFrase.endsWith(sinIA));
-
-  const inventa = armar({ planes: pasos, sintesis: () => ({ texto: "Te deben 9.999.999 pesos." }) });
-  await inventa.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
-  assert.equal((await inventa.hablar("qué tratos tengo")).texto, sinIA);
-
-  const lenta = armar({ planes: pasos, sintesis: () => new Promise(() => {}) });
-  await lenta.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
-  const inicio = Date.now();
-  assert.equal((await lenta.hablar("qué tratos tengo")).texto, sinIA);
-  assert.ok(Date.now() - inicio < 6000);
+test("un fallo de redacción se reintenta sin devolver plantilla ni volver a registrar la oferta", async () => {
+  let intento = 0;
+  const t = armar({ planes: () => plan([{herramienta:"crear_caso", args:{producto:"papas"}}, oferta("Frutas Maule",320)]),
+    sintesis: () => ({texto: ++intento === 1 ? "Son $3,20" : "Frutas Maule te ofrece $320 por kilo de papas."}) });
+  const entrada = {eventoId:"reintento-redaccion", texto:"Frutas Maule ofrece 320 por kilo de papas"};
+  const fallo = await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps);
+  assert.equal(fallo.estado, "error");
+  assert.deepEqual(fallo.respuestas, []);
+  const antes = mutaciones(t.svc).length;
+  const ok = await procesarTurnoV2(entrada, ACTOR, t.svc, t.deps);
+  assert.equal(ok.respuestas[0].texto, "Frutas Maule te ofrece $320 por kilo de papas.");
+  assert.equal(mutaciones(t.svc).length, antes);
+  assert.equal(t.ia.llamadas.planificar.length, 1);
 });
-
-test("la IA redacta la respuesta completa si conserva todas las cifras del motor; si omite o cambia una, queda la plantilla", async () => {
-  const pasos = () => plan([{ herramienta: "listar_casos", args: {} }]);
-  const crear = async (t) => t.svc.ejecutar(ACTOR, { tipo: "crear", idempotencia: "x", producto: "manzana" });
-  const base = armar({ planes: pasos }); await crear(base);
-  const plantilla = (await base.hablar("qué tratos tengo")).texto;
-  const cifras = [...plantilla.matchAll(/\d[\d.,]*/g)].map(m => m[0]);
-  const redacta = armar({ planes: pasos, sintesis: () => ({ texto: "Mira, esto es lo que tienes: " + cifras.join(" y ") + " en tu lista.\nCualquier cosa me dices." }) });
-  await crear(redacta);
-  const r = (await redacta.hablar("qué tratos tengo")).texto;
-  assert.match(r, /^Mira, esto es lo que tienes/);
-  assert.ok(!r.includes(plantilla), "reemplaza la plantilla, no se suma a ella");
-  const omite = armar({ planes: pasos, sintesis: () => ({ texto: "Aquí tienes tu lista de tratos.\nMira el detalle cuando quieras." }) });
-  await crear(omite);
-  assert.equal((await omite.hablar("qué tratos tengo")).texto, plantilla, "si falta una cifra del motor no se usa");
-});
-
 test("una frase libre sobre la temporada llega a la carpeta por la IA y el plan acepta cifras en palabras", async () => {
   const t = armar({ planes: () => plan([{ herramienta: "carpeta_temporada", args: {} }]) });
   const r = await t.hablar("cómo voy con las ventas de esta temporada");
@@ -748,10 +710,10 @@ test("un cargo por kilo dicho sin base se guarda sobre los kilos entregados y no
   assert.match(r.texto, /Anoté la oferta de Maipo/);
 });
 
-test("la frase de la IA no se agrega cuando el resultado es un fallo o una petición de datos", async () => {
-  const t = armar({ planes: () => plan([{ herramienta: "ver_caso", args: { casoId: "no-existe" } }]), sintesis: () => ({ texto: "Tranquilo, tú no guardaste el dato." }) });
+test("la IA redacta también una petición de datos", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "ver_caso", args: { casoId: "no-existe" } }]), sintesis: e => ({ texto: "¿Qué trato quieres revisar? " + e.hechos }) });
   const r = await t.hablar("muéstrame ese trato");
-  assert.doesNotMatch(r.texto, /Tranquilo/);
+  assert.match(r.texto, /^¿Qué trato quieres revisar/);
 });
 
 test("la respuesta conversacional de la IA llega a la persona; con cifras o enlaces vuelve la plantilla", async () => {
@@ -767,10 +729,10 @@ test("la respuesta conversacional de la IA llega a la persona; con cifras o enla
 
 test("pedir la carpeta de temporada envía el resumen en texto además del enlace privado", async () => {
   const salidas = [];
-  const t = armar({ sintesis: () => ({ texto: "Así va tu temporada." }) });
+  const t = armar({ planes: () => plan([{ herramienta: "carpeta_temporada", args: {} }]), sintesis: e => ({ texto: "Así va tu temporada.\n" + e.hechos }) });
   t.deps.finalizarConSalida = async (_a, _e, _l, _r, _m, s) => { salidas.push(...s); return "ok"; };
   const r = await t.hablar("mi carpeta de temporada");
-  assert.equal(t.ia.llamadas.planificar.length, 0, "la regex sigue como atajo");
+  assert.equal(t.ia.llamadas.planificar.length, 1);
   assert.match(r.texto, /^Así va tu temporada\.\nTu carpeta de temporada/);
   assert.deepEqual(salidas.map(s => s.tipo), ["texto", "enviar_enlace_panel"]);
 });

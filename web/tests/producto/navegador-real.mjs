@@ -123,7 +123,7 @@ test("Edge 360 y 1280 muestran la misma venta, el saldo y el pago del canal", { 
   const paso = (herramienta, args = {}) => ({ herramienta, args });
   const hablar = async (texto, pasos = []) => procesarTurnoV2({ eventoId: randomUUID(), texto },
     await canal.resolverWhatsApp(telefono), servicioComercial,
-    { canal, ia: { planificar: async () => ({ intencion: "registrar", pasos }) } });
+    { canal, ia: { sintetizar: async e => ({texto:e.hechos}), planificar: async () => ({ intencion: "registrar", pasos }) } });
   await hablar("hola");
   await hablar("sí");
   const producto = "Peras de ensayo";

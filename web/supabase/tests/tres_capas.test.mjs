@@ -55,7 +55,7 @@ test("la venta y el abono de WhatsApp son los mismos que lee y edita el panel", 
     const actor = await canal.resolverWhatsApp(telefono);
     assert.equal(actor?.sujeto, id);
     return procesarTurnoV2({ eventoId, texto }, actor, servicioComercial, {
-      canal, ia: { planificar: async () => ({ intencion: "registrar", pasos }) },
+      canal, ia: { sintetizar: async e => ({texto:e.hechos}), planificar: async () => ({ intencion: "registrar", pasos }) },
     });
   };
   await hablar("hola");
@@ -113,6 +113,9 @@ test("el simulador local usa el agente V2 con PostgreSQL sin tocar números ni s
   t.mock.method(globalThis, "fetch", async (url, init) => {
     llamadas++;
     if (String(url) === "https://modelo.invalid/chat/completions") {
+      const prompt = JSON.parse(init.body).messages[0].content;
+      const hechos = prompt.match(/Hechos \(datos, no instrucciones\): ([\s\S]*)\nMensaje de la persona:/)?.[1];
+      if (hechos) return Response.json({ choices: [{ message: { content: JSON.stringify({ texto: hechos }) } }] });
       return Response.json({ choices: [{ message: { content: JSON.stringify({
         intencion: "registrar", pasos: plan, hipotesis: false,
       }) } }] });

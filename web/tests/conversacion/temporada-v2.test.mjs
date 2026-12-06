@@ -12,7 +12,7 @@ function ensayo(temporada) {
   const canal = crearPuertoFalso();
   let indice = 0;
   const deps = { canal, temporada, consentimientoVerificado:true, origenCompartir:"https://ejemplo.test",
-    ia: { planificar:() => {throw Error("El enlace jamás debe ir al modelo");} } };
+    ia: { sintetizar: async e => ({texto:e.hechos}), planificar:() => {throw Error("El enlace jamás debe ir al modelo");} } };
   return async (texto, eventoId = "turno-temporada-"+(++indice)) => {
     const r = await procesarTurnoV2({ eventoId, texto }, actor, {
       ejecutar: async (_actor, cmd) => { assert.equal(cmd.tipo,"consultar");return {ok:true,casos:[caso]}; },

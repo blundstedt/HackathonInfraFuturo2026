@@ -53,3 +53,15 @@ test("outbox: la voz de mejor esfuerzo ocurre después de guardar la aceptación
   });
   assert.deepEqual(estados, ["texto", "aceptado", "voz"]);
 });
+
+test("el aviso automático de la cola agotada queda en revisión sin texto ni audio por WhatsApp", async () => {
+  for (const tipo of ["texto", "voz"]) {
+    const texto = "No pude terminar este mensaje. Pregúntame qué quedó anotado antes de repetirlo.";
+    const estados = [];
+    await despacharSalidasVonage(actor, assert.fail, assert.fail, {
+      reservarSalida: async () => ({ id, lease, contenido: { tipo, texto } }),
+      resultadoSalida: async (_actor, _salida, estado) => { estados.push(estado); return true; },
+    });
+    assert.deepEqual(estados, ["revisar"]);
+  }
+});
