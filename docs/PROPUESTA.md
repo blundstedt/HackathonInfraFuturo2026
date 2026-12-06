@@ -1,6 +1,6 @@
 # Propuesta: el auditor de ventas del agricultor por WhatsApp
 
-> Nombre de trabajo: **Trato Justo** (cambiable; lo decide Benja).
+> Nombre de trabajo: **Acordao** (cambiable; lo decide Benja).
 > Idea original: `propuesta1_benja_main.md`. Este documento la formaliza para construir y presentar.
 
 ## 1. En una frase

@@ -1,4 +1,4 @@
-# HackathonInfraFuturo2026: Trato Justo
+# HackathonInfraFuturo2026: Acordao AI
 
 Agente de WhatsApp que compara las ofertas de venta del pequeño agricultor, recuerda lo acordado y revisa la liquidación para encontrar cobros no acordados. Track 04, Industrias Olvidadas.
 
