@@ -1,4 +1,5 @@
 import "server-only";
+import { modoDemo } from "@/lib/modo";
 import { datosComprobante } from "@/components/panel/lecturas";
 import { leerComprobante } from "@/lib/db/comprobantes";
 import { accesoTrato } from "./enlace";
@@ -7,7 +8,7 @@ import { ejemploDeComprobante, type Comprobante } from "./datos";
 export async function leerParaDescarga(id: string, request: Request): Promise<{
   trato: Comprobante; etiqueta: string;
 } | 404 | 503> {
-  const ejemplo = ejemploDeComprobante(id);
+  const ejemplo = modoDemo() ? ejemploDeComprobante(id) : null;
   if (ejemplo) return { trato: ejemplo, etiqueta: "Ejemplo de demostración" };
   if (id !== "ver") return 404;
 
