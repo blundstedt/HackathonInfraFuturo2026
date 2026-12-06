@@ -1,8 +1,8 @@
-// Doble de la RPC para ensayar el consumidor con el build local de Next.
+// Servidor de ensayo local. Solo intercepta las lecturas del expediente sintético.
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { spawn } from "node:child_process";
+import next from "next";
 import { createInterface } from "node:readline";
 import { conciliarLiquidacion } from "../../../lib/motor/index.ts";
 
@@ -18,35 +18,33 @@ export async function abrirEnsayo() {
     lineas: [{ concepto: "Trigo aceptado", monto: 480000 }, { concepto: "Pesaje", monto: -1000 },
       { concepto: "Secado", monto: -6000 }, { concepto: "Descarga", monto: -2500 }],
     totalPagado: 470500, confirmadaPorAgricultor: true };
-  const revision = { liquidacion, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
+  const conciliacion = conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true });
+  const { casoId: _casoAcuerdo, ...acuerdoPublico } = acuerdo;
+  const { casoId: _casoLiquidacion, ...liquidacionPublica } = liquidacion;
   let estado = "pendiente";
-  const rpc = createServer(async (req, res) => {
-    if (req.method !== "POST" || req.url !== "/rest/v1/rpc/resolver_comprobante") {
-      res.writeHead(404).end();
-      return;
-    }
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    const activo = JSON.parse(body).p_token === token && ["pendiente", "confirmado"].includes(estado);
+  const caso = "22222222-2222-4222-8222-222222222222";
+  const app = next({ dev: false, hostname: "127.0.0.1" });
+  await app.prepare();
+  const atender = app.getRequestHandler();
+  const servidor = createServer((req, res) => {
+    const esPanel = req.url === "/panel/expedientes/" + caso + "/datos";
+    if (req.url !== "/api/comprobante" && !esPanel) return atender(req, res);
+    res.setHeader("Cache-Control", "private, no-store");
+    const autorizado = esPanel ? req.headers.cookie === "ensayo=asesor"
+      : req.headers.authorization === "Bearer " + token && estado !== "vencido" && estado !== "revocado";
+    if (!autorizado) return res.writeHead(404).end();
+    const revisado = estado !== "pendiente";
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(activo ? { acuerdo, revision: estado === "confirmado" ? revision : null } : null));
+    res.end(JSON.stringify({ acuerdo: acuerdoPublico, liquidacion: revisado ? liquidacionPublica : null,
+      conciliacion: revisado ? conciliacion : null, reclamo: null }));
   });
-  rpc.listen(0, "127.0.0.1");
-  await once(rpc, "listening");
-  const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "0"], {
-    env: { ...process.env, SUPABASE_URL: "http://127.0.0.1:" + rpc.address().port, SUPABASE_SERVICE_ROLE_KEY: "solo-prueba" },
-    stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
-  });
-  try {
-    for await (const linea of createInterface({ input: app.stdout })) {
-      const url = linea.match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-      if (url) return { url: url + "/trato/" + token, cambiar: valor => { estado = valor; },
-        cerrar() { app.kill(); rpc.closeAllConnections(); rpc.close(); } };
-    }
-    throw new Error("Ejecuta npm run build desde web antes del ensayo.");
-  } catch (error) {
-    app.kill(); rpc.close(); throw error;
-  }
+  servidor.listen(0, "127.0.0.1");
+  await once(servidor, "listening");
+  process.env.PORT = String(servidor.address().port);
+  const origen = "http://127.0.0.1:" + process.env.PORT;
+  return { url: origen + "/trato/ver#" + token, panel: origen + "/trato/ver?caso=" + caso,
+    cambiar(valor) { estado = valor; },
+    async cerrar() { servidor.closeAllConnections(); servidor.close(); await app.close(); } };
 }
 
 if (import.meta.main) {
@@ -61,5 +59,5 @@ if (import.meta.main) {
         console.log("Estado:", orden);
       }
     }
-  } finally { ensayo.cerrar(); }
+  } finally { await ensayo.cerrar(); }
 }

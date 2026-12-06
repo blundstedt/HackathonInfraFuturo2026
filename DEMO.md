@@ -29,6 +29,6 @@ Abre [las seis láminas](docs/pitch-acordao.pdf) y deja [el video de respaldo](d
 
 ## Enlace del comprobante
 
-En la prueba integrada, crea un trato sintético nuevo. Abre la URL opaca de WhatsApp y la del mismo trato en el panel. Compara el destino con el del QR. Con la liquidación pendiente debe verse el acuerdo. Tras confirmar un cobro fuera del trato, abre el PDF desde la misma página. Pide a Daniel revocar el enlace y vuelve a abrir la URL del PDF en una pestaña nueva.
+En la prueba integrada, crea un trato sintético nuevo. Abre el enlace de WhatsApp (`/trato/ver#…`) y el del mismo trato en el panel con la sesión del asesor. El QR conserva el acceso de quien lo abre. Compara comprador, kilos y líneas entre las dos vistas. Con la liquidación pendiente debe verse el acuerdo. Tras confirmar un cobro fuera del trato, abre el PDF desde la misma página. Pide a Daniel revocar el enlace y intenta descargar el PDF de nuevo desde la pestaña que quedó abierta. Comprueba que la solicitud devuelve 404 incluso con la credencial anterior.
 
 Para ensayar la web existen `/trato/demo-cebolla-pendiente` y `/trato/demo-cebolla`. Identifica ambas vistas como ejemplos de cebolla. Usa el caso de trigo del ensayo local para comprobar que cambian el comprador, los kilos y los importes. Hasta repetir la prueba con el expediente desplegado, presenta la apertura desde WhatsApp y el panel como integración pendiente.
