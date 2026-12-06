@@ -22,8 +22,8 @@ export interface Entrada {
 const PERSONA_CONFIANZA = "Carla (hija)"; // MOCK: en el producto la agrega el agricultor reenviando un contacto
 
 const kg = (n: number) => `${Math.round(n).toLocaleString("es-CL")} kilos`;
-// Redondea los kilos del umbral hacia abajo, a la decena, para no prometer de más.
-const kgUmbral = (r: number, vol: number) => Math.floor((r * vol) / 10) * 10;
+// Kilos del umbral redondeados a la decena (se dice "unos"): con 9.000 kg y 5,88% son 529 kg, "unos 530 kilos".
+const kgUmbral = (r: number, vol: number) => Math.round((r * vol) / 10) * 10;
 
 // Croma: busca al comprador en fallos civiles. Sin CROMA_API_KEY (o si falla) no se dice nada.
 async function revisarComprador(nombre: string): Promise<string | null> {
@@ -55,15 +55,15 @@ async function respuestaComparacion(c: Conversacion): Promise<Respuesta[]> {
     const limite = kgUmbral(comp.umbralRechazo, c.volumenKg!);
     partes.push(
       sensible.id === mejor.id
-        ? `Calculé con ${kg(c.rechazoSupuesto * c.volumenKg!)} rechazados. Ojo: si te rechazan más de ${kg(limite)}, te conviene más ${otro.comprador.nombre}.`
-        : `${sensible.comprador.nombre} te convendría solo si te rechazan menos de ${kg(limite)}.`,
+        ? `Calculé con ${kg(c.rechazoSupuesto * c.volumenKg!)} rechazados. Ojo: si te rechazan más de unos ${kg(limite)}, te conviene más ${otro.comprador.nombre}.`
+        : `${sensible.comprador.nombre} te convendría solo si te rechazan menos de unos ${kg(limite)}.`,
     );
   }
   else if (s && (m.neto - s.neto) / m.neto < 0.03) partes.push("La diferencia es chica: si tienes dudas del comprador, cualquiera de las dos sirve.");
   const revision = await revisarComprador(mejor.comprador.nombre);
   if (revision) partes.push(revision);
   partes.push(`¿Cierras el trato con ${mejor.comprador.nombre}?`);
-  return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz: `${partes[0]} ¿Cierras el trato con ${mejor.comprador.nombre}?` }];
+  return [{ tipo: "botones", texto: partes.join("\n\n"), botones: ["Sí", "No"], voz: `Te conviene ${mejor.comprador.nombre}: te deja ${clp(m.neto)}. ¿Cierras el trato?` }];
 }
 
 // Pregunta el rechazo solo si alguna oferta paga solo lo aceptado (ahí el rechazo cambia la cuenta).
