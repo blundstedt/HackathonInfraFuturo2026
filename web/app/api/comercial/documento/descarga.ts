@@ -1,4 +1,5 @@
-import type { ServicioComercial } from "../../../../lib/comercial/contrato.ts";
+import { crearServicioTemporada } from "../../../../lib/db/comercial/temporada.ts";
+import type { ServicioComercial, ServicioTemporada } from "../../../../lib/comercial/contrato.ts";
 import { cuotaComercial, denegar, privado, responder, sesionComercial } from "../../../../lib/db/comercial/http.ts";
 import { leerOriginalComercial } from "../../../../lib/db/comercial/originales.ts";
 import { csvComercial, evidenciasAcuerdo, pdfComercial } from "./formatos.ts";
@@ -20,11 +21,12 @@ type Dependencias = {
   sesion?: typeof sesionComercial;
   cuota?: typeof cuotaComercial;
   original?: typeof leerOriginalComercial;
+  temporada?: Pick<ServicioTemporada, "consultarTemporada">;
 };
 
 export async function servirDocumento(
   req: Request, servicio: ServicioComercial,
-  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginalComercial }: Dependencias = {},
+  { sesion = sesionComercial, cuota = cuotaComercial, original = leerOriginalComercial, temporada: servicioTemporada = crearServicioTemporada() }: Dependencias = {},
 ) {
   try {
     const acceso = await sesion(req);
@@ -40,8 +42,8 @@ export async function servirDocumento(
       if (!filtros || !claves.every(c => ["tipo", "desde", "hasta", "producto", "comprador"].includes(c)) || new Set(claves).size !== claves.length) {
         return denegar(400, "invalid", "Revisa las fechas y filtros de la temporada.");
       }
-      const temporada = await leerTemporada(servicio, acceso.actor, filtros);
-      if ("error" in temporada) return denegar(503, "unavailable", temporada.error);
+      const temporada = await leerTemporada(servicioTemporada, acceso.actor, filtros);
+      if ("ok" in temporada) return responder(temporada);
       return tipoTemporada === "temporada-csv"
         ? archivo(csvTemporada(temporada), "text/csv; charset=utf-8", "carpeta-temporada.csv")
         : archivo(await pdfTemporada(temporada), "application/pdf", "carpeta-temporada.pdf");

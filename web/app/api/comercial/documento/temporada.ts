@@ -1,4 +1,5 @@
-import type { Actor, Caso, Consulta, ServicioComercial } from "../../../../lib/comercial/contrato.ts";
+import type { Actor, Caso, Consulta, ServicioTemporada, FilaTemporada } from "../../../../lib/comercial/contrato.ts";
+import { filtrosTemporadaValidos } from "../../../../lib/db/comercial/temporada.ts";
 import { alcance, celda, enPeso, formato, nuevoPdf } from "./formatos.ts";
 
 export type FiltrosTemporada = Pick<Consulta, "desde" | "hasta" | "producto" | "comprador">;
@@ -10,59 +11,58 @@ export type VentaTemporada = {
 export type Temporada = { filtros: FiltrosTemporada; ventas: VentaTemporada[]; sinAcuerdo: number; truncada: boolean };
 
 const maxPaginas = 100;
-const fechaIso = /^\d{4}-\d{2}-\d{2}$/;
-const sinTexto = (v: string | undefined) => (v ?? "").trim().slice(0, 120);
-
 export function filtrosDesdeQuery(query: URLSearchParams): FiltrosTemporada | null {
-  const desde = query.get("desde") ?? undefined, hasta = query.get("hasta") ?? undefined;
-  if ((desde && !fechaIso.test(desde)) || (hasta && !fechaIso.test(hasta)) || (desde && hasta && desde > hasta)) return null;
-  const producto = sinTexto(query.get("producto") ?? undefined), comprador = sinTexto(query.get("comprador") ?? undefined);
-  return { ...(desde ? { desde } : {}), ...(hasta ? { hasta } : {}), ...(producto ? { producto } : {}), ...(comprador ? { comprador } : {}) };
+  const filtros = Object.fromEntries([...query].filter(([k]) => k !== "tipo"));
+  return filtrosTemporadaValidos(filtros) ? filtros : null;
 }
 
 const suma = (valores: number[]) => valores.reduce((total, v) => total + v, 0);
 
-export function ventaDeCaso(caso: Caso): VentaTemporada | null {
+export function ventaDeCaso({ caso, pagosInformados, pagosDocumentados }: FilaTemporada, filtros: FiltrosTemporada): VentaTemporada | null {
   const acuerdo = caso.acuerdos.reduce<Caso["acuerdos"][number] | undefined>((r, a) => !r || a.version > r.version ? a : r, undefined);
   if (!acuerdo) return null;
   const { oferta } = acuerdo;
-  const pendientes = caso.diferencias.filter(d => d.estado !== "resuelta");
+  const pendientes = caso.diferencias.filter(d => d.estado !== "resuelta" && d.estado !== "aclarada");
   const costos = [
     ...(oferta.flete ? ["flete " + enPeso(oferta.flete.valor)] : []),
-    ...(oferta.cargos ?? []).map(c => c.concepto + " " + (c.tipo === "porcentaje" ? formato.format(c.valor * 100) + "%" : enPeso(c.valor))),
+    ...(oferta.cargos ?? []).map(c => c.concepto + " " + (c.tipo === "porcentaje" ? formato.format(c.valor * 100) + "% del bruto" : enPeso(c.valor) + (c.tipo === "por_kg" ? "/kg " + (c.base ?? "base pendiente") : " fijo"))),
   ].join("; ");
   const faltantes = [
     ...(acuerdo.cantidadKg ? [] : ["cantidad"]), ...(oferta.precio ? [] : ["precio"]),
     ...(acuerdo.evidenciaIds.length ? [] : ["respaldo"]),
+    ...(oferta.flete ? [] : ["flete"]), ...(oferta.cargosAclarados ? [] : ["aclarar cargos"]),
+    ...(pendientes.some(d => d.monto == null) ? ["monto de una diferencia"] : []),
+    ...(filtros.desde || filtros.hasta ? ["las diferencias reflejan su estado actual"] : []),
   ];
   return {
     casoId: caso.id, fecha: acuerdo.fecha, comprador: oferta.comprador, producto: oferta.producto ?? caso.producto ?? "",
     kg: acuerdo.cantidadKg?.valor, precio: oferta.precio?.valor, unidad: oferta.unidad ?? "",
     costos, respaldo: acuerdo.respaldo, evidencias: acuerdo.evidenciaIds.length,
-    pagosInformados: suma(caso.pagos.filter(p => p.estado !== "documentado").map(p => p.monto)),
-    pagosDocumentados: suma(caso.pagos.filter(p => p.estado === "documentado").map(p => p.monto)),
+    pagosInformados, pagosDocumentados,
     diferenciasPendientes: pendientes.length, montoDiferencias: suma(pendientes.map(d => d.monto ?? 0)), faltantes,
   };
 }
 
 // Recorre todas las páginas del titular autenticado; el actor siempre viene de la sesión.
-export async function leerTemporada(servicio: ServicioComercial, actor: Actor, filtros: FiltrosTemporada):
-  Promise<Temporada | { error: string }> {
+export async function leerTemporada(servicio: Pick<ServicioTemporada, "consultarTemporada">, actor: Actor, filtros: FiltrosTemporada):
+  Promise<Temporada | Extract<Awaited<ReturnType<ServicioTemporada["consultarTemporada"]>>, { ok: false }>> {
   const ventas: VentaTemporada[] = [];
   const vistos = new Set<string>();
+  const cursores = new Set<string>();
   let sinAcuerdo = 0, cursor: string | undefined;
   for (let i = 0; i < maxPaginas; i++) {
-    const r = await servicio.ejecutar(actor, { tipo: "consultar", consulta: { tipo: "listar", ...filtros, limite: 100, ...(cursor ? { cursor } : {}) } });
-    if (!r.ok) return { error: r.mensaje };
-    for (const caso of r.casos ?? []) {
-      if (vistos.has(caso.id)) continue;
-      vistos.add(caso.id);
-      const venta = ventaDeCaso(caso);
+    const r = await servicio.consultarTemporada(actor, { ...filtros, limite: 100, ...(cursor ? { cursor } : {}) });
+    if (!r.ok) return r;
+    for (const fila of r.valor.filas) {
+      if (vistos.has(fila.caso.id)) return { ok:false, codigo:"conflict", mensaje:"La carpeta cambió. Solicita una nueva descarga." };
+      vistos.add(fila.caso.id);
+      const venta = ventaDeCaso(fila, filtros);
       if (venta) ventas.push(venta); else sinAcuerdo++;
     }
-    if (!r.cursor) return { filtros, ventas, sinAcuerdo, truncada: false };
-    if (r.cursor === cursor) return { error: "No se pudo recorrer la carpeta completa." };
-    cursor = r.cursor;
+    if (!r.valor.cursor) return { filtros, ventas, sinAcuerdo, truncada: false };
+    if (cursores.has(r.valor.cursor)) return { ok:false, codigo:"unavailable", mensaje:"No se pudo recorrer la carpeta completa." };
+    cursor = r.valor.cursor;
+    cursores.add(cursor);
   }
   return { filtros, ventas, sinAcuerdo, truncada: true };
 }

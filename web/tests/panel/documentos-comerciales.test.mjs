@@ -225,20 +225,21 @@ function casoTemporada(n, comprador, extra = {}) {
 const otro = "44444444-4444-4444-8444-444444444444";
 const datosTemporada = { [sujeto]: [1, 2, 3].map(n => casoTemporada(n, n === 2 ? "=HYPERLINK(\"x\")" : "Comprador " + n)), [otro]: [casoTemporada(9, "Ajeno")] };
 const llamadas = [];
-const servicioTemporada = {
-  async ejecutar(actor, comando) {
-    assert.equal(comando.consulta.tipo, "listar");
-    llamadas.push({ sujeto: actor.sujeto, ...comando.consulta });
+function paginaTemporada(casos, cursor) {
+  return { ok: true, valor: { filas: casos.map(caso => ({ caso, pagosInformados:1500, pagosDocumentados:500 })), cursor } };
+}
+const temporada = {
+  async consultarTemporada(actor, filtros) {
+    llamadas.push({ sujeto: actor.sujeto, ...filtros });
     const todos = datosTemporada[actor.sujeto] ?? [];
-    const desde = Number(comando.consulta.cursor ?? 0);
-    const casos = todos.slice(desde, desde + 1);
-    return { ok: true, casos, ...(desde + 1 < todos.length ? { cursor: String(desde + 1) } : {}) };
+    const desde = Number(filtros.cursor ?? 0);
+    return paginaTemporada(todos.slice(desde, desde+1), desde+1 < todos.length ? String(desde+1) : undefined);
   },
 };
-
+const depsTemporada = { ...dependencias, temporada };
 test("la temporada recorre todas las páginas del titular, con CSV seguro y sin datos ajenos", async () => {
   llamadas.length = 0;
-  const csv = await servirDocumento(req("tipo=temporada-csv&desde=2026-01-01&hasta=2026-12-31&producto=Cebolla"), servicioTemporada, dependencias);
+  const csv = await servirDocumento(req("tipo=temporada-csv&desde=2026-01-01&hasta=2026-12-31&producto=Cebolla"), servicio, depsTemporada);
   assert.equal(csv.status, 200);
   assert.equal(csv.headers.get("content-disposition"), 'attachment; filename="carpeta-temporada.csv"');
   const texto = await csv.text();
@@ -249,24 +250,24 @@ test("la temporada recorre todas las páginas del titular, con CSV seguro y sin 
   assert.match(texto, /"'=HYPERLINK/);
   assert.match(texto, /pagos_informados_clp/);
   assert.doesNotMatch(texto, /https?:\/\//);
-  const otroTitular = await servirDocumento(req("tipo=temporada-csv"), servicioTemporada,
-    { ...dependencias, sesion: async () => ({ ...acceso, actor: { ...acceso.actor, sujeto: otro } }) });
+  const otroTitular = await servirDocumento(req("tipo=temporada-csv"), servicio,
+    { ...depsTemporada, sesion: async () => ({ ...acceso, actor: { ...acceso.actor, sujeto: otro } }) });
   const ajeno = await otroTitular.text();
   assert.match(ajeno, /Ajeno/); assert.doesNotMatch(ajeno, /Comprador 1/);
 });
 
 test("la temporada en PDF es multipágina y rechaza sesión vencida y filtros inválidos", async () => {
   const muchos = Array.from({ length: 60 }, (_, n) => casoTemporada(n, "Comprador " + n));
-  const grande = { async ejecutar() { return { ok: true, casos: muchos }; } };
-  const pdf = await servirDocumento(req("tipo=temporada-pdf"), grande, dependencias);
+  const grande = { async consultarTemporada() { return paginaTemporada(muchos); } };
+  const pdf = await servirDocumento(req("tipo=temporada-pdf"), servicio, { ...dependencias, temporada: grande });
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers.get("content-type"), "application/pdf");
   const archivo = await PDFDocument.load(await pdf.arrayBuffer());
   assert.equal(archivo.getTitle(), "Carpeta de temporada");
   assert.ok(archivo.getPageCount() > 2);
-  const vencida = await servirDocumento(req("tipo=temporada-pdf"), servicioTemporada, { ...dependencias, sesion: async () => null });
+  const vencida = await servirDocumento(req("tipo=temporada-pdf"), servicio, { ...depsTemporada, sesion: async () => null });
   assert.equal(vencida.status, 401);
   for (const q of ["desde=2026-13-xx", "desde=2026-05-01&hasta=2026-01-01", "casoId=caso", "extra=1"]) {
-    assert.equal((await servirDocumento(req("tipo=temporada-pdf&" + q), servicioTemporada, dependencias)).status, 400, q);
+    assert.equal((await servirDocumento(req("tipo=temporada-pdf&" + q), servicio, depsTemporada)).status, 400, q);
   }
 });
