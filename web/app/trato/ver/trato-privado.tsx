@@ -11,7 +11,7 @@ type Vista = { estado: "cargando" | "denegado" | "error" }
 
 function opciones(acceso: AccesoTrato): RequestInit {
   return { cache: "no-store", redirect: "error", credentials: "same-origin",
-    headers: acceso.tipo === "agricultor" ? { Authorization: "Bearer " + acceso.token } : {} };
+    headers: acceso.tipo === "enlace" ? { Authorization: "Bearer " + acceso.token } : {} };
 }
 
 export function TratoPrivado() {
@@ -34,7 +34,7 @@ export function TratoPrivado() {
           return;
         }
         const trato: Comprobante = await respuesta.json();
-        const ruta = acceso.tipo === "agricultor" ? "/trato/ver#" + acceso.token : "/trato/ver?caso=" + acceso.caso;
+        const ruta = acceso.tipo === "enlace" ? "/trato/ver#" + acceso.token : "/trato/ver?caso=" + acceso.caso;
         if (!signal.aborted) mostrar({ estado: "visible", trato, acceso, ruta });
       } catch { if (!signal.aborted) mostrar({ estado: "error" }); }
     }
@@ -52,7 +52,7 @@ export function TratoPrivado() {
   async function guardarPDF(acceso: AccesoTrato) {
     descargar(true);
     try {
-      const query = acceso.tipo === "asesor" ? "?caso=" + acceso.caso : "";
+      const query = acceso.tipo === "sesion" ? "?caso=" + acceso.caso : "";
       const respuesta = await fetch("/trato/ver/reclamo" + query, opciones(acceso));
       if (!respuesta.ok) {
         mostrar({ estado: [401, 403, 404].includes(respuesta.status) ? "denegado" : "error" });

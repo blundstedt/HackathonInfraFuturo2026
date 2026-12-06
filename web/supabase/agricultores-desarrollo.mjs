@@ -1,14 +1,8 @@
 // Genera SQL para una base de desarrollo con las migraciones aplicadas.
-// node --experimental-strip-types supabase/asesores-desarrollo.mjs UUID_A UUID_B
-// Los dos UUID corresponden a cuentas de correo ya creadas en Supabase Auth.
+// node --experimental-strip-types supabase/agricultores-desarrollo.mjs
+// Teléfonos ficticios reservados para ensayos. No se crean cuentas ni credenciales.
 import { readFileSync } from "node:fs";
 import { conciliarLiquidacion } from "../lib/motor/index.ts";
-
-const asesores = process.argv.slice(2).map(id => id.toLowerCase());
-const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
-if (asesores.length !== 2 || new Set(asesores).size !== 2 || asesores.some(id => !uuid.test(id))) {
-  throw new Error("Se requieren dos UUID distintos de Supabase Auth.");
-}
 
 const caso = JSON.parse(readFileSync(new URL("../../data/casos/caso_cebolla.json", import.meta.url), "utf8"));
 const literal = texto => "'" + texto.replaceAll("'", "''") + "'";
@@ -91,25 +85,18 @@ function proyectar({ clave, oferta, estado }, telefono) {
 }
 
 console.log("\\set ON_ERROR_STOP on\nbegin;");
-for (const [i, { id, telefono, nombre, comuna, tratos }] of personas.entries()) {
-  const asesor = literal(asesores[i]);
+for (const { id, telefono, nombre, comuna, tratos } of personas) {
   const agricultor = literal(id);
   console.log(`do $seed$
 declare
   agregado uuid;
 begin
-  if not exists (select from auth.users where id = ${asesor} and role = 'authenticated'
-      and email_confirmed_at is not null and is_anonymous is false) then
-    raise exception 'El asesor % debe tener una cuenta de correo confirmada', ${asesor};
-  end if;
   insert into public.agricultores (id, telefono, nombre, comuna, consentimiento_at)
     values (${agricultor}, ${literal(telefono)}, ${literal(nombre)}, ${literal(comuna)}, clock_timestamp())
     on conflict (telefono) do nothing returning id into agregado;
   if agregado is null then
-    if not exists (select from public.agricultores where id = ${agricultor} and telefono = ${literal(telefono)})
-        or not exists (select from public.panel_carteras where agricultor_id = ${agricultor} and asesor_id = ${asesor})
-        or exists (select from public.panel_carteras where agricultor_id = ${agricultor} and asesor_id <> ${asesor}) then
-      raise exception 'El agricultor de prueba ya existe con otro identificador o cartera';
+    if not exists (select from public.agricultores where id = ${agricultor} and telefono = ${literal(telefono)}) then
+      raise exception 'El agricultor de prueba ya existe con otro identificador';
     end if;
     return;
   end if;
@@ -117,7 +104,11 @@ begin
     raise exception 'El teléfono de prueba ya tiene una conversación';
   end if;
   ${tratos.map(trato => proyectar(trato, telefono)).join("\n  ")}
-  insert into public.panel_carteras (asesor_id, agricultor_id) values (${asesor}, ${agricultor});
-end $seed$;`);
+
+end $seed$;
+insert into public.mensajes(agricultor_id, direccion, tipo, contenido, wa_message_id)
+values (${agricultor}, 'entrante', 'texto', 'Quiero revisar mi trato de cebollas.', ${literal("fixture:pregunta:" + id)}),
+       (${agricultor}, 'saliente', 'texto', 'Guardé las condiciones que confirmaste.', ${literal("fixture:respuesta:" + id)})
+on conflict (wa_message_id) do nothing;`);
 }
 console.log("commit;");

@@ -15,10 +15,10 @@ export async function leerParaDescarga(id: string, request: Request): Promise<{
   const bearer = request.headers.get("authorization");
   const token = bearer?.match(/^Bearer ([\w-]+)$/)?.[1] ?? "";
   const acceso = accesoTrato(token, caso);
-  if (!acceso || (bearer && acceso.tipo === "asesor")) return 404;
+  if (!acceso || (bearer && acceso.tipo === "sesion")) return 404;
 
   try {
-    if (acceso.tipo === "agricultor") {
+    if (acceso.tipo === "enlace") {
       const trato = await leerComprobante(acceso.token);
       return trato ? { trato, etiqueta: "Trato guardado" } : 404;
     }

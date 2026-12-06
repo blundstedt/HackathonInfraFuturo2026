@@ -9,6 +9,13 @@ const rutaDetallePanel = /^\/panel\/(agricultores|expedientes)\/([^/]+)$/;
 
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
+  const rutaDeEnsayo = pathname === "/simulador" || pathname === "/api/chat" ||
+    pathname.startsWith("/api/demo/") || pathname.startsWith("/trato/demo-");
+  if (rutaDeEnsayo) {
+    return process.env.PANEL_MODO === "demo" && process.env.VERCEL_ENV !== "production"
+      ? NextResponse.next()
+      : new NextResponse(null, { status: 404, headers: privado });
+  }
   const panel = pathname === "/panel" || pathname.startsWith("/panel/");
   if (pathname === "/panel/agricultores" || pathname === "/panel/compradores") {
     return NextResponse.redirect(new URL("/panel", request.url), { headers: privado });
@@ -145,5 +152,5 @@ function noDisponible() {
 }
 
 export const config = {
-  matcher: ["/panel/:path*", "/api/panel/:path*", "/trato/ver/:path*"],
+  matcher: ["/panel/:path*", "/api/panel/:path*", "/trato/:path*", "/simulador", "/api/chat", "/api/demo/:path*"],
 };
