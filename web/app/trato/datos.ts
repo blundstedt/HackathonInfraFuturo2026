@@ -1,5 +1,6 @@
 import { clp, conciliarLiquidacion } from "@/lib/motor";
-import type { Acuerdo, Conciliacion, Liquidacion, Oferta } from "@/lib/tipos";
+import type { Reclamo } from "@/lib/db/tipos";
+import type { Acuerdo, Conciliacion, Liquidacion, Observacion, Oferta } from "@/lib/tipos";
 
 // Instantánea de los datos de entrada de data/casos/caso_cebolla.json.
 // Los resultados se obtienen del motor en cada lectura.
@@ -23,11 +24,12 @@ export interface Comprobante {
   acuerdo: Omit<Acuerdo, "id" | "casoId" | "transcripcion">;
   liquidacion: Omit<Liquidacion, "id" | "casoId" | "compradorRut"> | null;
   conciliacion: Conciliacion | null;
+  reclamo: Pick<Reclamo, "concepto" | "monto" | "texto" | "recuperado"> | null;
 }
 export function ejemploDeComprobante(id: string): Comprobante | undefined {
-  if (id === "demo-cebolla-pendiente") return { acuerdo, liquidacion: null, conciliacion: null };
+  if (id === "demo-cebolla-pendiente") return { acuerdo, liquidacion: null, conciliacion: null, reclamo: null };
   if (id !== "demo-cebolla") return;
-  return { acuerdo, liquidacion, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
+  return { acuerdo, liquidacion, reclamo: null, conciliacion: conciliarLiquidacion(acuerdo, liquidacion, [], { cargosConfirmados: true }) };
 }
 
 export function datosDelTrato({ oferta: o, fecha, volumenKg }: Comprobante["acuerdo"]): [string, string][] {
@@ -48,7 +50,7 @@ export function datosDelTrato({ oferta: o, fecha, volumenKg }: Comprobante["acue
     ["Fecha del trato", fechaLocal.format(new Date(fecha.length === 10 ? fecha + "T12:00:00Z" : fecha))],
   ];
 }
-export function datosDeLiquidacion({ liquidacion, conciliacion }: Comprobante): [string, string][] {
+export function datosDeLiquidacion({ liquidacion, conciliacion, reclamo }: Comprobante): [string, string][] {
   if (!liquidacion?.confirmadaPorAgricultor) return [];
   return [
     ["Kilos recibidos", liquidacion.kgRecibidos.toLocaleString("es-CL") + " kg"],
@@ -56,7 +58,14 @@ export function datosDeLiquidacion({ liquidacion, conciliacion }: Comprobante): 
     ...liquidacion.lineas.map(({ concepto, monto }): [string, string] => [concepto, clp(monto)]),
     ...(conciliacion ? [["Neto esperado", clp(conciliacion.netoEsperado)], ["Neto pagado", clp(conciliacion.netoPagado)]] satisfies [string, string][] : []),
     ["Pago en la liquidación", clp(liquidacion.totalPagado)],
+    ...(reclamo && reclamo.recuperado > 0
+      ? [["Devolución acreditada · " + reclamo.concepto, clp(reclamo.recuperado)]] satisfies [string, string][] : []),
   ];
+}
+
+export function tituloCobro(observacion: Observacion) {
+  const monto = observacion.diferencia ?? observacion.encontrado;
+  return monto == null ? observacion.concepto : observacion.concepto + " · " + clp(monto);
 }
 
 export function cobrosParaReclamar(conciliacion?: Conciliacion | null) {

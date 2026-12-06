@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { datosDelTrato, datosDeLiquidacion, cobrosParaReclamar, type Comprobante } from "./datos";
+import { datosDelTrato, datosDeLiquidacion, tituloCobro, cobrosParaReclamar, type Comprobante } from "./datos";
 import { CodigoQR } from "./[id]/qr";
 import s from "./trato.module.css";
 
@@ -17,7 +17,7 @@ export function HojaTrato({ trato, etiqueta, ruta, descarga }: {
       <dl className={s.detalle}>{datosDeLiquidacion(trato).map(([nombre, valor], i) =>
         <div key={i}><dt>{nombre}</dt><dd>{valor}</dd></div>)}</dl>
       {conciliacion?.observaciones.map((o, i) => <div key={i} className={o.tipo === "cargo_no_acordado" ? s.alerta : s.nota}>
-        {o.tipo === "cargo_no_acordado" && <h3>Cobro no acordado · {o.concepto}</h3>}<p>{o.mensaje}</p>
+        {o.tipo === "cargo_no_acordado" && <h3>Cobro no acordado · {tituloCobro(o)}</h3>}<p>{o.mensaje}</p>
       </div>)}
       {cobros.length > 0 && descarga}
       {cobros.length > 0 && <p className={s.nota}>Incluye una copia del trato para enviarla al comprador.</p>}

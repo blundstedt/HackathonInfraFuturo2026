@@ -1,5 +1,5 @@
 import { leerParaDescarga } from "../../expediente";
-import { cobrosParaReclamar, datosDelTrato, datosDeLiquidacion } from "../../datos";
+import { cobrosParaReclamar, tituloCobro, datosDelTrato, datosDeLiquidacion } from "../../datos";
 import { PDFDocument } from "../../_vendor/pdf-lib/index.mjs";
 
 export async function GET(request: Request, { params }: RouteContext<"/trato/[id]/reclamo">) {
@@ -40,8 +40,10 @@ export async function GET(request: Request, { params }: RouteContext<"/trato/[id
   parrafo("Les solicito revisar la liquidación de mi venta de " + acuerdo.oferta.producto + ". Adjunto el comprobante con las condiciones acordadas.");
   for (const [nombre, valor] of datosDeLiquidacion(trato)) parrafo(nombre + ": " + valor, 14);
   parrafo("Cobros confirmados fuera del trato", 17, negrita);
-  for (const o of cobros) parrafo(o.mensaje);
-  parrafo("Les pido explicar el descuento y reintegrar el monto cobrado fuera del trato. Agradezco su respuesta por escrito.");
+  for (const o of cobros) parrafo(tituloCobro(o));
+  parrafo(trato.reclamo && trato.reclamo.recuperado > 0
+    ? "Les solicito revisar los cobros señalados considerando la devolución acreditada y confirmar por escrito si queda saldo pendiente."
+    : "Les pido explicar el descuento y reintegrar el monto cobrado fuera del trato. Agradezco su respuesta por escrito.");
   parrafo("Antecedente general: Ley 20.656 sobre transacciones comerciales de productos agropecuarios. La solicitud se basa en las condiciones del trato adjunto.", 12);
   pagina = nuevaPagina(); y = 785;
   parrafo("Acordao AI  /  " + etiqueta, 12);
