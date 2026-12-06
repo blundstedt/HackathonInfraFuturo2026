@@ -6,7 +6,7 @@ export async function POST(request: NextRequest) {
   const bloqueada = bloquearAcceso(request);
   if (bloqueada) return bloqueada;
 
-  const respuesta = redirigirAcceso("/panel/acceso");
+  const respuesta = redirigirAcceso("/");
   const auth = clienteAcceso(request, respuesta);
   if (!auth) return redirigirAcceso("/panel/acceso?aviso=servicio");
 

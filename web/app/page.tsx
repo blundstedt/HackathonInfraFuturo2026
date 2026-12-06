@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { modoDemo } from "@/components/panel/lecturas";
+import { CabeceraPublica } from "./cabecera-publica";
 import { ejemploDeComprobante, cobrosParaReclamar } from "./trato/datos";
 import { clp } from "@/lib/motor";
 import s from "./portada.module.css";
@@ -14,18 +18,28 @@ const pasos = [
   ["Revisa el pago", "Manda una foto de la liquidación. Confirma la lectura y aclara si aceptaste cada descuento antes de preparar el reclamo."],
 ];
 
+async function EntradaPanel() {
+  await connection();
+  return <Link className={s.entradaPanel} href="/panel">
+    {modoDemo() ? "Explorar panel demo" : "Panel de asesores"} <span aria-hidden="true">→</span>
+  </Link>;
+}
+
 export default function Home() {
   const demo = ejemploDeComprobante("demo-cebolla");
   const embalaje = cobrosParaReclamar(demo?.conciliacion)[0];
   return <main className={s.sitio}>
-    <header className={s.cabecera}><span className={s.firma}><span className="brote" aria-hidden="true" />Acordao AI</span>
-      <a href="#como-funciona">Cómo funciona</a></header>
+    <CabeceraPublica>
+      <a className={s.como} href="#como-funciona">Cómo funciona</a>
+      <Suspense fallback={<Link className={s.entradaPanel} href="/panel">Panel de asesores →</Link>}>
+        <EntradaPanel />
+      </Suspense>
+    </CabeceraPublica>
     <section className={s.portada}>
-      <div><h1>Acordao AI</h1>
-        <h2>¿Te pagaron lo que acordaste?</h2>
+      <div><h1>¿Te pagaron lo que acordaste?</h1>
         <p>Compara ofertas por tu cosecha y revisa el pago con audios y fotos por WhatsApp.</p>
-        <p className={s.canal}><strong>WhatsApp de prueba</strong><br />Acceso pendiente de confirmación.</p>
-        <Link className={s.accion} href="/simulador">Abrir el simulador web <span aria-hidden="true">↗</span></Link>
+
+        <Link className={s.accion} href="/simulador">Probar el simulador <span aria-hidden="true">↗</span></Link>
       </div>
       {demo?.conciliacion && embalaje && <aside className={s.recibo}>
         <p className={s.etiqueta}>Caso de ejemplo · Cebolla</p>

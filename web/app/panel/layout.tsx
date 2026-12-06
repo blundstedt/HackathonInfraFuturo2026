@@ -45,7 +45,7 @@ export default function LayoutPanel({ children }: { children: ReactNode }) {
     <div className="panel-app">
       <a className="panel-saltar" href="#contenido-panel">Saltar al contenido</a>
       <aside className="panel-sidebar">
-        <Link className="panel-marca" href="/panel">
+        <Link className="panel-marca" href="/" aria-label="Acordao AI, inicio">
           <span className="panel-marca-icono" aria-hidden="true"><span className="brote" /></span>
           <span>Acordao <span className="panel-marca-ai">AI</span></span>
         </Link>

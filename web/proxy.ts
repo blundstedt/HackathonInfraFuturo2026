@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { SetAllCookies } from "@supabase/ssr";
-import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, opcionesCookieAsesor, tokenCookieAsesor } from "@/lib/auth/asesor";
+import { clienteAuthAsesor, configAuthAsesor, esCookieAsesor, esUsuarioAsesor, opcionesCookieAsesor, tokenCookieAsesor } from "@/lib/auth/asesor";
 import { consultarPanelConToken } from "@/lib/db/consultar-panel";
 
 const privado = { "Cache-Control": "private, no-store" };
@@ -12,7 +12,7 @@ export async function proxy(request: NextRequest) {
   const panel = pathname === "/panel" || pathname.startsWith("/panel/");
   const apiPanel = pathname.startsWith("/api/panel/");
   const pagina = (panel && !pathname.endsWith("/datos")) || pathname === "/trato/ver";
-  if (pathname === "/panel/acceso" || pathname.startsWith("/panel/acceso/") ||
+  if (pathname.startsWith("/panel/acceso/") ||
       (pathname.startsWith("/trato/ver") && !searchParams.has("caso")) ||
       (panel && (process.env.PANEL_MODO ?? "demo") === "demo")) {
     return NextResponse.next({ headers: privado });
@@ -25,6 +25,7 @@ export async function proxy(request: NextRequest) {
   let token = bearer(autorizacionEntrante);
   const auth = configAuthAsesor();
   const teniaCookie = auth !== null && request.cookies.getAll().some(({ name }) => esCookieAsesor(name, auth));
+  let respuesta: NextResponse | undefined;
   if (autorizacionEntrante === null && auth && teniaCookie) {
     const supabase = clienteAuthAsesor(auth, {
       getAll: () => request.cookies.getAll(),
@@ -42,12 +43,15 @@ export async function proxy(request: NextRequest) {
       const { data, error } = await supabase.auth.getSession();
       if (error && (!error.status || error.status === 429 || error.status >= 500)) return pagina ? htmlError(503) : noDisponible();
       token = bearer(data.session?.access_token ? `Bearer ${data.session.access_token}` : null);
+      if (pathname === "/panel/acceso" && token && !searchParams.has("aviso")) {
+        const { data } = await supabase.auth.getUser(token);
+        if (esUsuarioAsesor(data.user)) respuesta = NextResponse.redirect(new URL("/panel", request.url));
+      }
     } catch {
       return pagina ? htmlError(503) : noDisponible();
     }
   }
 
-  let respuesta: NextResponse | undefined;
   const rutaPanel = rutaDetallePanel.exec(pathname);
   const caso = pathname === "/trato/ver" ? searchParams.get("caso") : null;
   if (rutaPanel || caso !== null) {
@@ -62,8 +66,9 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (!respuesta && panel && pagina && teniaCookie && !token && autorizacionEntrante === null) {
-    respuesta = pedirSesion(request, true);
+  if (!respuesta && panel && pagina && pathname !== "/panel/acceso" && !token &&
+      autorizacionEntrante === null && (teniaCookie || !process.env.PANEL_API_ORIGIN)) {
+    respuesta = pedirSesion(request, teniaCookie);
   }
 
   let autorizacionPreparada = false;

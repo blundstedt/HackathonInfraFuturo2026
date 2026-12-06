@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { CabeceraPublica } from "../../../cabecera-publica";
+import s from "../../../portada.module.css";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { modoDemo } from "@/components/panel/lecturas";
@@ -17,27 +19,29 @@ async function FormularioAcceso({ searchParams }: { searchParams: Busqueda }) {
   await connection();
   const { aviso } = await searchParams;
   const mensaje = typeof aviso === "string" && Object.hasOwn(avisos, aviso) ? avisos[aviso] : null;
-  if (modoDemo()) return <Link className="panel-enlace" href="/panel">Volver al panel de demostración</Link>;
+  if (modoDemo()) return <Link className={s.entradaPanel} href="/panel">Volver al panel de demostración</Link>;
   if (!configAuthAsesor()) return <p role="alert">{avisos.servicio}</p>;
 
-  return <form className="panel-tarjeta panel-acceso-formulario" method="post" action="/panel/acceso/entrar">
-    {mensaje && <p className="panel-acceso-aviso" role="alert">{mensaje}</p>}
+  return <form className={s.formulario} method="post" action="/panel/acceso/entrar">
+    {mensaje && <p className={s.aviso} role="alert">{mensaje}</p>}
     <label>Correo electrónico
       <input type="email" name="email" autoComplete="username" maxLength={254} required />
     </label>
     <label>Contraseña
       <input type="password" name="password" autoComplete="current-password" maxLength={1024} required />
     </label>
-    <button className="panel-boton panel-boton-claro" type="submit">Ingresar</button>
+    <button className={s.entradaPanel} type="submit">Ingresar</button>
   </form>;
 }
 
 export default function AccesoPanel({ searchParams }: { searchParams: Busqueda }) {
-  return <>
-    <section className="panel-titulo">
-      <h1>Acceso al panel restringido</h1>
-      <p>Ingresa con la cuenta de asesor asignada a tu cartera.</p>
-    </section>
-    <Suspense><FormularioAcceso searchParams={searchParams} /></Suspense>
-  </>;
+  return <div className={s.sitio}>
+    <CabeceraPublica><Link href="/">Volver al inicio</Link></CabeceraPublica>
+    <main className={s.acceso}>
+      <p className={s.etiqueta}>Panel de asesores</p>
+      <h1>Ingresa a tu cartera</h1>
+      <p>Consulta los agricultores que acompañas, sus tratos y sus liquidaciones.</p>
+      <Suspense><FormularioAcceso searchParams={searchParams} /></Suspense>
+    </main>
+  </div>;
 }

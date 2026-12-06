@@ -186,6 +186,9 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     jar.guardar(ingreso);
     assert.ok(jar.header());
 
+    const regreso = await pedir("/panel/acceso");
+    assert.equal(regreso.status, 307);
+    assert.equal(new URL(regreso.headers.get("location"), origen).pathname, "/panel");
     const panel = await pedir("/panel");
     const html = await panel.text();
     assert.match(html, /Cerrar sesión/);
@@ -219,7 +222,7 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     const vencidas = jar.header();
     const salida = await salir(origen);
     assert.equal(salida.status, 303);
-    assert.equal(salida.headers.get("location"), "/panel/acceso");
+    assert.equal(salida.headers.get("location"), "/");
     assert.equal(llamadas.salida, 1);
     jar.guardar(salida);
     assert.equal(jar.header(), "");

@@ -177,7 +177,7 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
       cwd: web,
       env: {
         ...process.env, PANEL_MODO: "real", PANEL_API_ORIGIN: "http://" + host + ":" + puertoApi,
-        SUPABASE_URL: "https://" + proyecto + ".example.invalid",
+        SUPABASE_URL: "https://" + proyecto + ".example.invalid", SUPABASE_PUBLISHABLE_KEY: "",
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -239,7 +239,8 @@ test("El panel consulta la cartera y el expediente en el servidor", { timeout: 4
     assert.ok(!htmlAjeno.includes(datos.ajeno.nombre));
     assert.ok(!htmlAjeno.includes(datos.ajeno.telefono));
     const sinSesion = await solicitar(ruta);
-    assert.match(await sinSesion.text(), /\/panel\/acceso|Acceso al panel restringido/);
+    assert.equal(new URL(sinSesion.url).pathname, "/panel/acceso");
+    assert.match(await sinSesion.text(), /Ingresa a tu cartera/);
 
     const accessToken = tokens.get("cartera-prueba").slice("Bearer ".length);
     const refreshToken = "refresh-centinela-" + randomUUID();
