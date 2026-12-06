@@ -6,7 +6,8 @@ const cabeceras = { "Cache-Control": "private, no-store" };
 export function bloquearAcceso(request: NextRequest) {
   try {
     const origin = new URL(request.headers.get("origin") ?? "");
-    if (origin.host === request.headers.get("host") && origin.protocol === request.nextUrl.protocol &&
+    const protocolo = opcionesCookieAsesor(request).secure ? "https:" : "http:";
+    if (origin.host === request.headers.get("host") && origin.protocol === protocolo &&
         ["same-origin", null].includes(request.headers.get("sec-fetch-site"))) {
       return (process.env.PANEL_MODO ?? "demo") === "demo"
         ? new NextResponse("El panel está en modo demo.", { status: 404, headers: cabeceras })
@@ -29,7 +30,11 @@ export function clienteAcceso(request: NextRequest, respuesta: NextResponse) {
   const cliente = clienteAuthAsesor(config, {
     getAll: () => request.cookies.getAll(),
     setAll: (cambios, headers) => {
-      for (const { name, value, options } of cambios) respuesta.cookies.set(name, value, { ...options, ...opciones });
+      for (const { name, value, options } of cambios) {
+        if (options.maxAge === 0) request.cookies.delete(name);
+        else request.cookies.set(name, value);
+        respuesta.cookies.set(name, value, { ...options, ...opciones });
+      }
       for (const [name, value] of Object.entries(headers)) respuesta.headers.set(name, value);
     },
   }, opciones.secure);
