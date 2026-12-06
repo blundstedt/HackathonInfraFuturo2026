@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { esCookieAsesor } from "@/lib/auth/asesor";
-import { bloquearAcceso, clienteAcceso, redirigirAcceso } from "../sesion";
+import { bloquearAcceso, clienteAcceso, fijarTelefonoAcceso, redirigirAcceso } from "../sesion";
 
 export async function POST(request: NextRequest) {
   const bloqueada = bloquearAcceso(request);
@@ -9,6 +9,7 @@ export async function POST(request: NextRequest) {
   const respuesta = redirigirAcceso("/");
   const auth = clienteAcceso(request, respuesta);
   if (!auth) return redirigirAcceso("/panel/acceso?aviso=servicio");
+  fijarTelefonoAcceso(request, respuesta, null);
 
   // La revocación corresponde a este navegador. También borramos cookies antiguas o incompletas.
   const resultado = await auth.cliente.auth.signOut({ scope: "local" }).catch(() => null);

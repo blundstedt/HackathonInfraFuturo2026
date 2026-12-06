@@ -1,0 +1,22 @@
+.ayuda {
+  margin: 1.5rem 0 0;
+}
+
+.opciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  margin-top: 1rem;
+}
+
+.opciones button {
+  min-height: 44px;
+  color: #173e30;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.opciones button:focus-visible {
+  outline: 3px solid #b47917;
+  outline-offset: 3px;
+}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clienteAuthAsesor, configAuthAsesor, opcionesCookieAsesor } from "@/lib/auth/asesor";
+import { cookieTelefonoAcceso } from "@/lib/auth/telefono";
 
 const cabeceras = { "Cache-Control": "private, no-store" };
 
@@ -9,7 +10,7 @@ export function bloquearAcceso(request: NextRequest) {
     const protocolo = opcionesCookieAsesor(request).secure ? "https:" : "http:";
     if (origin.host === request.headers.get("host") && origin.protocol === protocolo &&
         ["same-origin", null].includes(request.headers.get("sec-fetch-site"))) {
-      return (process.env.PANEL_MODO ?? "demo") === "demo"
+      return process.env.PANEL_MODO === "demo"
         ? new NextResponse("El panel está en modo demo.", { status: 404, headers: cabeceras })
         : null;
     }
@@ -21,6 +22,12 @@ export function bloquearAcceso(request: NextRequest) {
 
 export function redirigirAcceso(destino: string) {
   return new NextResponse(null, { status: 303, headers: { ...cabeceras, Location: destino } });
+}
+
+export function fijarTelefonoAcceso(request: NextRequest, respuesta: NextResponse, telefono: string | null) {
+  respuesta.cookies.set(cookieTelefonoAcceso, telefono ?? "", {
+    ...opcionesCookieAsesor(request), path: "/panel/acceso", maxAge: telefono ? 600 : 0,
+  });
 }
 
 export function clienteAcceso(request: NextRequest, respuesta: NextResponse) {

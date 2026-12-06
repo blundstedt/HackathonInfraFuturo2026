@@ -51,7 +51,8 @@ export function clienteAuthAsesor(config: ConfigAuth, cookies: CookieMethodsServ
 }
 
 export function esUsuarioAsesor(usuario: User | null) {
-  return usuario?.role === "authenticated" && usuario.is_anonymous === false;
+  return usuario?.role === "authenticated" && usuario.is_anonymous === false &&
+    Boolean(usuario.phone && usuario.phone_confirmed_at);
 }
 
 // El token recuperado desde cookies requiere validación de Auth en el lector.

@@ -10,10 +10,15 @@ import { fileURLToPath } from "node:url";
 
 const host = "127.0.0.1";
 const cookieAuth = "sb-127-auth-token";
+const cookieTelefono = "panel-telefono-pendiente";
 const web = fileURLToPath(new URL("../../", import.meta.url));
-const usuario = { id: randomUUID(), role: "authenticated", is_anonymous: false, user_metadata: { relleno: "x".repeat(3000) } };
-const email = "asesor@example.invalid";
-const password = " clave de ensayo " + randomUUID() + " ";
+const telefono = "+12025550151";
+const codigo = "019287";
+const usuario = {
+  id: randomUUID(), role: "authenticated", is_anonymous: false,
+  phone: telefono.slice(1), phone_confirmed_at: "2026-12-06T00:00:00Z",
+  user_metadata: { relleno: "x".repeat(3000) },
+};
 const caso = randomUUID();
 const expediente = {
   caso_id: caso,
@@ -58,7 +63,8 @@ function memoriaCookies() {
         assert.match(instruccion, /; HttpOnly/i);
         assert.match(instruccion, /; SameSite=lax/i);
         const par = /^([^=]+)=([^;]*)/.exec(instruccion);
-        assert.ok(par?.[1].startsWith(cookieAuth));
+        assert.ok(par?.[1].startsWith(cookieAuth) || par?.[1] === cookieTelefono);
+        if (par[1] === cookieTelefono) assert.match(instruccion, /; Path=\/panel\/acceso/i);
         if (/; Max-Age=0/i.test(instruccion)) cookies.delete(par[1]);
         else cookies.set(par[1], par[2]);
       }
@@ -82,18 +88,17 @@ function memoriaCookies() {
   };
 }
 
-test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 45000 }, async () => {
-  const llamadas = { ingreso: 0, renovacion: 0, salida: 0, consultas: 0 };
+test("SSR verifica el SMS, renueva y revoca el acceso al historial y el PDF", { timeout: 45000 }, async () => {
+  const llamadas = { envio: 0, verificacion: 0, renovacion: 0, salida: 0, consultas: 0 };
   let autorizacion;
   let renovacion;
-  let fallaIngreso = false;
-  const danSesion = () => {
+  const danSesion = (identidad = usuario) => {
     const expires_at = Math.floor(Date.now() / 1000) + 3600;
     const codifica = (dato) => Buffer.from(JSON.stringify(dato)).toString("base64url");
     const access_token = codifica({ alg: "HS256" }) + "." + codifica({ sub: usuario.id, exp: expires_at, jti: randomUUID() }) + ".firma";
     autorizacion = "Bearer " + access_token;
     renovacion = randomUUID();
-    return { access_token, refresh_token: renovacion, expires_at, expires_in: 3600, token_type: "bearer", user: usuario };
+    return { access_token, refresh_token: renovacion, expires_at, expires_in: 3600, token_type: "bearer", user: identidad };
   };
 
   const supabase = createServer(async (req, res) => {
@@ -101,14 +106,30 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     const json = (status, datos) => {
       res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(datos));
     };
-    if (url.pathname === "/auth/v1/token") {
+    if (url.pathname === "/auth/v1/otp") {
+      llamadas.envio++;
       const datos = await cuerpo(req);
-      if (url.searchParams.get("grant_type") === "password") {
-        llamadas.ingreso++;
-        if (fallaIngreso) return json(503, { message: "Error temporal de ensayo." });
-        if (datos.email === email && datos.password === password) return json(200, danSesion());
-        return json(400, { error_code: "invalid_credentials", message: "Credenciales incorrectas." });
+      assert.equal(datos.create_user, false);
+      assert.equal(datos.channel, "sms");
+      if (datos.phone === telefono) return json(200, {});
+      return json(422, { error_code: "otp_disabled", message: "Número sin acceso." });
+    }
+
+    if (url.pathname === "/auth/v1/verify") {
+      llamadas.verificacion++;
+      const datos = await cuerpo(req);
+      assert.equal(datos.type, "sms");
+      assert.equal(url.search, "");
+      if (datos.phone === telefono) {
+        if (datos.token === codigo) return json(200, danSesion());
+        if (datos.token === "987654") return json(200, danSesion({ ...usuario, phone_confirmed_at: null }));
       }
+      return json(403, { error_code: "otp_expired", message: "Código incorrecto o vencido." });
+    }
+
+    if (url.pathname === "/auth/v1/token") {
+      assert.equal(url.searchParams.get("grant_type"), "refresh_token");
+      const datos = await cuerpo(req);
       llamadas.renovacion++;
       if (datos.refresh_token === renovacion) return json(200, danSesion());
       return json(400, { error_code: "refresh_token_not_found", message: "Renovación revocada." });
@@ -160,9 +181,11 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
       redirect: "manual", signal: AbortSignal.timeout(10000), ...init,
       headers: { Cookie: jar.header(), ...init.headers },
     });
-    const entrar = (clave, sitio = origen) => pedir("/panel/acceso/entrar", {
-      method: "POST", headers: { Origin: sitio }, body: new URLSearchParams({ email, password: clave }),
+    const formulario = (ruta, datos, sitio = origen) => pedir(`/panel/acceso/${ruta}`, {
+      method: "POST", headers: { Origin: sitio }, body: new URLSearchParams(datos),
     });
+    const entrar = (numero, sitio) => formulario("entrar", { telefono: numero }, sitio);
+    const verificar = (valor, sitio) => formulario("verificar", { codigo: valor }, sitio);
 
     let acceso;
     for (let intento = 0; intento < 80 && next.exitCode === null; intento++) {
@@ -171,20 +194,50 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
       await esperar(100);
     }
     assert.ok(acceso?.ok, "Next no inició correctamente.\n" + registro);
-    assert.match(await acceso.text(), /Correo electrónico/);
-    assert.equal((await entrar(password, "https://tercero.example")).status, 403);
-    assert.equal(llamadas.ingreso, 0);
-    assert.equal((await entrar("incorrecta")).headers.get("location"), "/panel/acceso?aviso=credenciales");
-    fallaIngreso = true;
-    assert.equal((await entrar(password)).headers.get("location"), "/panel/acceso?aviso=servicio");
-    fallaIngreso = false;
+    const ingresoHTML = await acceso.text();
+    assert.match(ingresoHTML, /Número de tu WhatsApp/);
+    assert.doesNotMatch(ingresoHTML, /name="(?:email|password)"/);
+    assert.equal((await entrar(telefono, "https://tercero.example")).status, 403);
+    assert.equal((await entrar("incorrecto")).headers.get("location"), "/panel/acceso?aviso=telefono");
+    assert.equal(llamadas.envio, 0);
+    assert.equal((await verificar(codigo)).headers.get("location"), "/panel/acceso?aviso=solicitar");
 
-    const ingreso = await entrar(password);
+    const desconocido = await entrar("912345678");
+    const solicitud = await entrar("+1 (202) 555-0151");
+    assert.equal(solicitud.status, 303);
+    assert.equal(solicitud.status, desconocido.status);
+    assert.equal(solicitud.headers.get("location"), desconocido.headers.get("location"));
+    assert.ok(!solicitud.headers.get("location").includes(telefono));
+    assert.equal(llamadas.envio, 2);
+    jar.guardar(solicitud);
+    const codigoHTML = await (await pedir(solicitud.headers.get("location"))).text();
+    assert.match(codigoHTML, /Si tu número tiene acceso/);
+    assert.match(codigoHTML, /Código de 6 dígitos/);
+    assert.equal((await verificar(codigo, "https://tercero.example")).status, 403);
+    assert.equal((await verificar("invalido")).headers.get("location"), "/panel/acceso?aviso=codigo");
+    assert.equal(llamadas.verificacion, 0);
+    for (const intento of ["111111", "987654"]) {
+      const falla = await verificar(intento);
+      assert.equal(falla.headers.get("location"), "/panel/acceso?aviso=codigo");
+      assert.deepEqual(falla.headers.getSetCookie(), []);
+    }
+
+    const reenviar = await formulario("entrar", { accion: "reenviar" });
+    assert.equal(reenviar.headers.get("location"), solicitud.headers.get("location"));
+    jar.guardar(reenviar);
+    const cambiar = await formulario("entrar", { accion: "cambiar" });
+    assert.equal(cambiar.headers.get("location"), "/panel/acceso");
+    jar.guardar(cambiar);
+    assert.equal(jar.header(), "");
+    jar.guardar(await entrar(telefono));
+
+    const ingreso = await verificar(codigo);
     assert.equal(ingreso.status, 303);
     assert.equal(ingreso.headers.get("location"), "/panel");
     assert.match(ingreso.headers.get("cache-control"), /no-store/);
     jar.guardar(ingreso);
     assert.ok(jar.header());
+    assert.ok(!jar.header().includes(cookieTelefono));
 
     const regreso = await pedir("/panel/acceso");
     assert.equal(regreso.status, 307);
@@ -193,7 +246,7 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     const html = await panel.text();
     assert.match(html, /Cerrar sesión/);
     assert.match(html, /\$40\.000/);
-    for (const secreto of [autorizacion, renovacion, password]) assert.ok(!html.includes(secreto));
+    for (const secreto of [autorizacion, renovacion, codigo]) assert.ok(!html.includes(secreto));
     assert.equal((await pedir("/panel/expedientes/" + randomUUID())).status, 404);
     assert.equal((await pedir("/trato/ver?caso=" + randomUUID())).status, 404);
     assert.equal((await pedir("/trato/ver")).status, 200);
@@ -235,6 +288,7 @@ test("SSR inicia, renueva y revoca el acceso a la cartera y el PDF", { timeout: 
     assert.equal(sesionVencida.status, 307);
     assert.match(sesionVencida.headers.get("location"), /\/panel\/acceso\?aviso=sesion$/);
     assert.ok(sesionVencida.headers.getSetCookie().some((cookie) => /; Max-Age=0/i.test(cookie)));
+    assert.ok(!registro.includes(codigo));
   } finally {
     if (next && next.exitCode === null) {
       const salida = once(next, "exit");
