@@ -791,3 +791,15 @@ test("el planificador recibe los últimos mensajes y la respuesta repite los det
   assert.match(conversacion[0].persona, /1450 el kilo/);
   assert.match(conversacion[0].agente, /Anoté la oferta de Maipo/);
 });
+
+test("un precio sin unidad toma la del trato o kilo, y una pregunta doble de la IA no se pierde", async () => {
+  const t = armar({ planes: (x) => x.includes("Sur")
+    ? plan([{ herramienta: "guardar_oferta", args: { oferta: { comprador: "Sur", precio: { valor: 300, certeza: "informado" } } } }])
+    : x.includes("kilo") ? plan([], { intencion: "no_entiendo", pregunta: "¿A qué te refieres? ¿Es el precio de Sur?" })
+    : plan([{ herramienta: "guardar_oferta", args: { oferta: { comprador: "Maule", precio: { valor: 320, certeza: "informado" } } } }]) });
+  assert.match((await t.hablar("Maule me da 320")).texto, /\$320 por kilo/);
+  assert.match((await t.hablar("los de Sur me dan 300")).texto, /\$300 por kilo/);
+  const r = await t.hablar("el kilo");
+  assert.match(r.texto, /¿A qué te refieres\? ¿Es el precio de Sur\?/);
+  assert.doesNotMatch(r.texto, /comparar ofertas/);
+});

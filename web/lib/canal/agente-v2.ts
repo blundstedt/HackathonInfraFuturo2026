@@ -447,6 +447,8 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       const previa = c.ofertas.find((x) => normalizar(x.comprador) === normalizar(String(o.comprador)));
       o.id = typeof o.id === "string" ? o.id : previa?.id ?? nuevoId(ctx);
       if (previa) o.comprador = previa.comprador; // se conserva el nombre ya anotado
+      // Precio sin unidad: se usa la de esta oferta o de otra del mismo trato; si no hay, kilo (así no se pregunta lo obvio).
+      if (o.precio && typeof o.unidad !== "string") o.unidad = previa?.unidad ?? c.ofertas.find(x => x.unidad)?.unidad ?? "kilo";
       const oferta = o as unknown as Oferta;
       oferta.cargos = (oferta.cargos ?? undefined)?.map((x, i) => ({ ...x, id: `c${i + 1}-${nuevoId(ctx).slice(0, 8)}` }));
       if (!oferta.cargos) delete oferta.cargos;
@@ -1027,7 +1029,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     const quedan = lotes.reduce((n, l) => n + l.pasos.length - l.indice, 0);
     piezas.push({ texto: `Conservé ${quedan} solicitud${quedan === 1 ? "" : "es"} para continuar${mem.pendientes.length ? " después de confirmar" : ". Dime «seguir»" }.` });
   }
-  const pregunta = plan.pregunta && /^¿[^¿?!\n]*\?$/.test(plan.pregunta) &&
+  const pregunta = plan.pregunta && /^¿[^¿?!\n]*\?(?: ¿[^¿?!\n]*\?)?$/.test(plan.pregunta) &&
     !/\b(guarde|anote|registre|envie|pague|confirme|cobra(?:ste|ron)|recibiste)\b/.test(normalizar(plan.pregunta))
     ? plan.pregunta : undefined;
   // La respuesta conversacional de la IA se usa si no trae cifras ni enlaces; si no, queda la plantilla.
@@ -1036,7 +1038,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   if (!piezas.length && !pregunta) {
     if (respuestaIA) piezas.push({ texto: respuestaIA });
     else if (plan.descartes.length && !plan.respuesta) piezas.push({ texto: "No te entendí del todo alguna cifra. ¿Me la repites con calma?" });
-    else piezas.push({ texto: "¿Quieres revisar tus pendientes, comparar ofertas o anotar un pago?" });
+    else piezas.push({ texto: "¿Quieres revisar tus pendientes, comparar ofertas o anotar un pago?", pregunta: true }); // sin frase encima
   }
   let cuerpoTxt = piezas.map((p) => p.texto).join("\n");
   if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
