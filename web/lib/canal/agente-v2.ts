@@ -614,6 +614,7 @@ function contextoPlan(mem: MemoriaAgente, casos: Caso[]): Dict {
     foco: mem.focoCasoId ?? null,
     pendienteConfirmacion: mem.pendientes.length > 0,
     ultimoResultado: (mem.contexto.ultimoResultado as Json) ?? null,
+    conversacion: (mem.contexto.historial as Json) ?? [], // últimos mensajes: dan el hilo a lo que la persona agrega
     tratos: casos.slice(0, 10).map((c, i) => ({
       n: i + 1, casoId: c.id, producto: c.producto ?? null, estado: c.estado,
       cantidadKg: c.cantidadKg?.valor ?? null,
@@ -664,8 +665,14 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const mem = (await deps.canal.leerMemoria(actor)) ?? memoriaVacia();
   mem.contexto = { ...mem.contexto };
   ctx.memoriaActiva = mem;
+  let dicho = "";
   const fin = async (texto: string, botones?: string[]) => {
     delete mem.contexto.audioTranscrito;
+    // Últimos intercambios para que el planificador hile lo que la persona agrega en mensajes sueltos.
+    if (dicho && mem.contexto.consentimiento !== false) {
+      const previos = Array.isArray(mem.contexto.historial) ? mem.contexto.historial : [];
+      mem.contexto.historial = [...previos, { persona: dicho.slice(0, 200), agente: texto.replace(/https?:\/\/\S+/g, "[enlace]").slice(0, 240) }].slice(-3);
+    }
     ctx.signal.throwIfAborted();
     if (deps.finalizarConSalida) ctx.memoria = mem;
     else await guardarMemoria(ctx, mem);
@@ -709,6 +716,7 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
       delete mem.contexto.audioTranscrito; // se purga en la siguiente escritura; ante timeout puede continuar el mismo evento
     }
   }
+  dicho = texto;
 
 
   // «reiniciar»: limpia solo la memoria de la conversación (foco, lotes, confirmaciones y esperas). Los tratos y el permiso quedan.

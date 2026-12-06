@@ -778,3 +778,16 @@ test("«reiniciar» limpia la conversación sin borrar tratos ni el permiso", as
   assert.equal(m.pendientes.length, 0);
   assert.equal(t.svc.almacen.get(ACTOR.sujeto).casos.size, tratos);
 });
+
+test("el planificador recibe los últimos mensajes y la respuesta repite los detalles anotados de la oferta", async () => {
+  const t = armar({ planes: (x) => x.includes("30 días")
+    ? plan([oferta("Maipo", 1450, { retiro: "predio", plazoDias: 30 })])
+    : plan([oferta("Maipo", 1450, { cantidadMaxKg: 5000 })]) });
+  await t.hablar("la Maipo me ofrece 1450 el kilo por 5000 kilos");
+  const r = await t.hablar("ah, y retiran en el predio y pagan a 30 días");
+  assert.match(r.texto, /retiro en predio, pago a 30 días/);
+  const conversacion = t.ia.llamadas.planificar[1].contexto.conversacion;
+  assert.equal(conversacion.length, 1);
+  assert.match(conversacion[0].persona, /1450 el kilo/);
+  assert.match(conversacion[0].agente, /Anoté la oferta de Maipo/);
+});
