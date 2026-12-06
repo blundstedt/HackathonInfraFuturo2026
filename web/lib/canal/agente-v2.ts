@@ -405,8 +405,10 @@ async function paso(ctx: Ctx, mem: MemoriaAgente, p: PasoPlan, candidatos: Caso[
       const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "resumen" } });
       if (!r.ok) return texto(falla(r));
       ctx.acciones.push({ tipo: "enviar_enlace_panel" });
+      ctx.respuestaMixta = true; // el resumen viaja como texto; el enlace privado sale aparte
       return texto(`Tu carpeta de temporada. ${plantillaAgregados(dict(r.datos), r.casos?.length ?? 0)} Te preparé el enlace a Mi historial: ahí filtras por fechas, producto y comprador y la descargas en PDF o Excel; te llega por este chat en un momento.`);
     }
+    case "revocar": return { texto: pedirRevocacion(mem, ctx.deps), confirma: true };
     case "acceso_panel": ctx.acciones.push({ tipo: "enviar_enlace_panel" }); return texto("Te preparé el enlace a tu historial; te llega por este chat en un momento.");
     case "comprobante": {
       const id = objetivo(ctx, mem, a);
@@ -574,6 +576,11 @@ async function completarFoto(ctx: Ctx, mem: MemoriaAgente, caso: Caso, lectura: 
 }
 
 // ---------- recordatorios / revocación ----------
+function pedirRevocacion(mem: MemoriaAgente, deps: DepsV2): string {
+  mem.contexto.revocarPendiente = (deps.ahora?.() ?? new Date()).getTime() + 10 * 60_000;
+  return "¿Quieres que deje de usar y guardar tus datos? Tus tratos anteriores siguen guardados. Responde sí o no.";
+}
+
 async function apagarRecordatorio(ctx: Ctx, mem: MemoriaAgente): Promise<Pieza> {
   if (!mem.focoCasoId) return { texto: "Primero dime de qué trato quieres desactivar el recordatorio." };
   const r = await asegurarCaso(ctx, mem.focoCasoId);
@@ -704,8 +711,13 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   }
 
 
-  // 3) Revocación, recordatorios y preferencias: reglas, sin IA.
-  if (pideRevocar(texto)) {
+  // 3) Revocación, recordatorios y preferencias: reglas, sin IA. Retirar el permiso siempre espera un sí explícito.
+  const revocacionPedida = typeof mem.contexto.revocarPendiente === "number" && mem.contexto.revocarPendiente > (deps.ahora?.() ?? new Date()).getTime();
+  delete mem.contexto.revocarPendiente;
+  const claseRevocar = revocacionPedida ? clasificarConfirmacion(texto) : null;
+  if (claseRevocar === "no") return fin("Perfecto, sigo con tu permiso como hasta ahora.");
+  if (claseRevocar !== "si" && pideRevocar(texto)) return fin(pedirRevocacion(mem, deps), ["Sí", "No"]);
+  if (claseRevocar === "si") {
     if (deps.consentimientoVerificado) {
       ctx.signal.throwIfAborted();
       if (!deps.revocar || !await deps.revocar()) return fin("No pude retirar el permiso. Inténtalo de nuevo.");
@@ -872,14 +884,6 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     return fin(aviso + p.texto, p.confirma ? ["Sí", "No"] : undefined);
   }
 
-  // Carpeta de temporada: resumen hablado más el acceso habitual a Mi historial (enlace de un uso, sesión de 24 h).
-  if (esCarpetaTemporada(texto)) {
-    const r = await llamar(ctx, { tipo: "consultar", consulta: { tipo: "resumen" } });
-    if (!r.ok) return fin(falla(r));
-    ctx.acciones.push({ tipo: "enviar_enlace_panel" });
-    return fin(`Tu carpeta de temporada. ${plantillaAgregados(dict(r.datos), r.casos?.length ?? 0)} Te preparé el enlace a Mi historial: ahí filtras por fechas, producto y comprador y la descargas en PDF o Excel; te llega por este chat en un momento.`);
-  }
-
   // 7) Comandos de acceso del V1 (solo frases cortas y exactas; «¿cuánto vendí este mes?» va al planificador).
   const acceso = esAcceso(texto);
   if (acceso === "panel") { ctx.acciones.push({ tipo: "enviar_enlace_panel" }); return fin("Te preparé el enlace a tu historial; te llega por este chat en un momento."); }
@@ -927,7 +931,9 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
     if (continuar) return fin(aviso || "Estás al día con las solicitudes de este chat.");
     if (!texto) return fin("No te alcancé a entender. ¿Me lo cuentas de nuevo?");
     const saludo = /^(hola|buenos dias|buenas tardes|buenas noches|como voy|como van mis ventas)$/.test(normalizar(texto));
-    if (esConsultaPendientes(texto) || (saludo && candidatos.length && !mem.contexto.saludoReciente)) {
+    // Atajos deterministas (respaldo de la IA): pasan por el mismo paso que elegiría el planificador.
+    if (esCarpetaTemporada(texto)) plan.pasos = [{ herramienta: "carpeta_temporada", args: {} }];
+    else if (esConsultaPendientes(texto) || (saludo && candidatos.length && !mem.contexto.saludoReciente)) {
       plan.pasos = [{ herramienta: "pendientes", args: {} }];
       mem.contexto.saludoReciente = true;
     } else {
@@ -1008,16 +1014,20 @@ async function cuerpo(ctx: Ctx): Promise<Respuesta[]> {
   const pregunta = plan.pregunta && /^¿[^¿?!\n]*\?$/.test(plan.pregunta) &&
     !/\b(guarde|anote|registre|envie|pague|confirme|cobra(?:ste|ron)|recibiste)\b/.test(normalizar(plan.pregunta))
     ? plan.pregunta : undefined;
+  // La respuesta conversacional de la IA se usa si no trae cifras ni enlaces; si no, queda la plantilla.
+  const conversada = !piezas.length && !pregunta && plan.respuesta ? validarSintesis({ texto: plan.respuesta }, "") : null;
+  const respuestaIA = conversada && !/https?:|[\r\n]/.test(conversada) ? conversada : null;
   if (!piezas.length && !pregunta) {
-    if (plan.descartes.length && !plan.respuesta) piezas.push({ texto: "No te entendí del todo alguna cifra. ¿Me la repites con calma?" });
+    if (respuestaIA) piezas.push({ texto: respuestaIA });
+    else if (plan.descartes.length && !plan.respuesta) piezas.push({ texto: "No te entendí del todo alguna cifra. ¿Me la repites con calma?" });
     else piezas.push({ texto: "¿Quieres revisar tus pendientes, comparar ofertas o anotar un pago?" });
   }
   let cuerpoTxt = piezas.map((p) => p.texto).join("\n");
   if (hipotesis && piezas.length) cuerpoTxt = `Es solo una prueba, no guardé nada.\n${cuerpoTxt}`;
   if (pregunta && !piezas.some((p) => p.confirma || p.pregunta)) cuerpoTxt += `${cuerpoTxt ? "\n" : ""}${pregunta}`;
-  ctx.respuestaMixta = Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
+  ctx.respuestaMixta = ctx.respuestaMixta || Boolean(ctx.acciones.length && (aviso || piezas.length > ctx.acciones.length || pregunta));
   // La IA solo agrega una frase de contexto; todas las cifras salen del texto del motor y validarSintesis descarta cualquier otra.
-  const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
+  const contexto = piezas.some(p => p.confirma || p.pregunta) || pregunta || respuestaIA ? "" : await frasePorIA(ctx, texto, cuerpoTxt);
   if (contexto) cuerpoTxt = contexto + "\n" + cuerpoTxt;
   textoMem(cuerpoTxt);
   return fin(aviso + cuerpoTxt, piezas.some((p) => p.confirma) ? ["Sí", "No"] : undefined);

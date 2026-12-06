@@ -280,7 +280,10 @@ test("desactivar un recordatorio pide confirmación y revocar en el simulador qu
   assert.equal(caso().recordatorio.activo, false);
   const confirmacion = t.svc.llamadas.find(l => l.tipo === "confirmar");
   assert.doesNotMatch(confirmacion?.idempotencia ?? "", new RegExp(token));
-  const r2 = await t.hablar("ya no quiero que guarden mis datos");
+  const pregunta = await t.hablar("ya no quiero que guarden mis datos");
+  assert.match(pregunta.texto, /Responde sí o no/);
+  assert.equal(t.memoria().contexto.consentimiento, true, "sin un sí no se retira el permiso");
+  const r2 = await t.hablar("sí");
   assert.match(r2.texto, /Tus tratos anteriores siguen guardados/);
   assert.equal(caso().recordatorio.activo, false);
   assert.equal(t.memoria().contexto.consentimiento, false);
@@ -296,10 +299,12 @@ test("revocación del WhatsApp real consulta el puerto autorizado antes de afirm
   let llamadas = 0;
   t.deps.consentimientoVerificado = true;
   t.deps.revocar = async () => ++llamadas === 2;
-  const fallida = await t.hablar("retiro mi consentimiento");
+  await t.hablar("retiro mi consentimiento");
+  const fallida = await t.hablar("sí");
   assert.match(fallida.texto, /No pude retirar el permiso/);
   assert.equal(fallida.revocacionConfirmada, undefined);
-  const confirmada = await t.hablar("retiro mi consentimiento");
+  await t.hablar("retiro mi consentimiento");
+  const confirmada = await t.hablar("sí");
   assert.match(confirmada.texto, /Retiré tu permiso/);
   assert.equal(confirmada.revocacionConfirmada, true);
   assert.equal(t.svc.llamadas.length, 0);
@@ -722,4 +727,39 @@ test("la frase de la IA no se agrega cuando el resultado es un fallo o una petic
   const t = armar({ planes: () => plan([{ herramienta: "ver_caso", args: { casoId: "no-existe" } }]), sintesis: () => ({ texto: "Tranquilo, tú no guardaste el dato." }) });
   const r = await t.hablar("muéstrame ese trato");
   assert.doesNotMatch(r.texto, /Tranquilo/);
+});
+
+test("la respuesta conversacional de la IA llega a la persona; con cifras o enlaces vuelve la plantilla", async () => {
+  const t = armar({ planes: () => plan([], { intencion: "conversar", respuesta: "Con gusto, aquí estoy cuando quieras revisar tus ventas." }), sintesis: () => ({ texto: "No debería sumarse." }) });
+  const r = await t.hablar("gracias, eres muy amable");
+  assert.equal(r.texto, "Con gusto, aquí estoy cuando quieras revisar tus ventas.");
+  assert.equal(t.ia.llamadas.sintetizar.length, 0, "no se agrega otra frase encima");
+  const cifra = armar({ planes: () => plan([], { intencion: "conversar", respuesta: "Te deben 500 mil pesos." }) });
+  assert.match((await cifra.hablar("cuánto me deben")).texto, /¿Quieres revisar tus pendientes/);
+  const enlace = armar({ planes: () => plan([], { intencion: "conversar", respuesta: "Entra a https://malo.example" }) });
+  assert.match((await enlace.hablar("dame algo")).texto, /¿Quieres revisar tus pendientes/);
+});
+
+test("pedir la carpeta de temporada envía el resumen en texto además del enlace privado", async () => {
+  const salidas = [];
+  const t = armar({ sintesis: () => ({ texto: "Así va tu temporada." }) });
+  t.deps.finalizarConSalida = async (_a, _e, _l, _r, _m, s) => { salidas.push(...s); return "ok"; };
+  const r = await t.hablar("mi carpeta de temporada");
+  assert.equal(t.ia.llamadas.planificar.length, 0, "la regex sigue como atajo");
+  assert.match(r.texto, /^Así va tu temporada\.\nTu carpeta de temporada/);
+  assert.deepEqual(salidas.map(s => s.tipo), ["texto", "enviar_enlace_panel"]);
+});
+
+test("la IA detecta que quiere retirar el permiso, pero solo un sí lo retira", async () => {
+  const t = armar({ planes: () => plan([{ herramienta: "revocar", args: {} }], { intencion: "conversar" }) });
+  const r = await t.hablar("no me sigan anotando nada de lo mío");
+  assert.match(r.texto, /deje de usar y guardar tus datos/);
+  assert.deepEqual(r.respuestas[0].botones, ["Sí", "No"]);
+  assert.equal(t.memoria().contexto.consentimiento, true);
+  const no = await t.hablar("no");
+  assert.match(no.texto, /sigo con tu permiso/);
+  assert.equal(t.memoria().contexto.consentimiento, true);
+  await t.hablar("no me sigan anotando nada de lo mío");
+  await t.hablar("sí");
+  assert.equal(t.memoria().contexto.consentimiento, false);
 });
