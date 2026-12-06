@@ -42,7 +42,7 @@ La idea original de Benja tiene **tres etapas** que acompañan una misma cosecha
 - La pequeña agricultura que abastece el mercado interno vende sobre todo a través de **acopiadores e intermediarios**, centrales de abastecimiento y ferias mayoristas ([ODEPA, comercialización hortofrutícola en la pequeña agricultura](https://www.odepa.gob.cl/publicaciones/articulos/comercializacion-de-productos-hortofruticolas-en-la-pequena-agricultura-2012)).
 - Las ofertas llegan en formatos que no se comparan fácil: por caja o malla, retiro en el predio o entrega en bodega, con flete y rechazo por cuenta del agricultor o del comprador.
 - El agricultor decide al teléfono y semanas después recibe una **liquidación** con descuentos (rechazo, embalaje, flete, comisiones) que rara vez se revisan contra lo acordado.
-- Escala: INDAP atiende a **261.068 usuarios** ([estudio INDAP 2023, p. de resumen](https://indap.gob.cl/sites/default/files/2024-12/EstudioDDA-INDAP2023.pdf)).
+- Escala: El estudio cuenta **261.068 personas naturales y jurídicas acreditadas por INDAP** ([estudio INDAP 2023, p. de resumen](https://www.indap.gob.cl/sites/default/files/2024-12/EstudioDDA-INDAP2023.pdf#page=5)).
 - **POR CONFIRMAR con el testimonio:** con qué frecuencia aparecen cobros no acordados y de qué monto. Es el dato duro que falta (ver `FALENCIAS.md`, punto 2).
 
 ## 4. Usuario y comprador
@@ -86,6 +86,11 @@ Caso sintético de ensayo en `data/casos/caso_cebolla.json`. Los montos del ejem
 | Asesor PRODESAL | Conoce el rubro. | Tiene poco tiempo para revisar a mano cada liquidación. |
 
 ## 8. Impacto que se puede medir
+
+El caso ilustrativo detecta $86.400 de embalaje, el 2,94% de $2.937.600. Con los supuestos documentados, el escenario bajo es de $42,9 millones anuales en cargos a detectar y el escenario de adopción del 5–10% con una venta afectada al año va de $214,3 a $428,6 millones. Estimación con supuestos; en el piloto se medirán casos confirmados y devoluciones efectivas. [Lámina, bases, fechas y cálculo](../presentación-pitch/IMPACTO.md)
+
+En cada ensayo cronometramos desde el envío de la foto hasta el hallazgo. Contamos audios, fotos y botones y anotamos los pasos escritos. El piloto registra ventas revisadas, hallazgos detectados y confirmados, reclamos enviados y reintegros acreditados. [Protocolo de medición](../DEMO.md#registro-de-ensayo--6-de-diciembre-de-2026)
+
 - **Inclusión:** un agricultor que no usa computador ni páginas web recibe un análisis comercial completo solo con audios y fotos.
 - Pesos recuperados por cobros no acordados (solo cuentan si el comprador corrige).
 - Decisiones de venta en las que el agente cambió la elección.
@@ -94,7 +99,7 @@ Caso sintético de ensayo en `data/casos/caso_cebolla.json`. Los montos del ejem
 ## 9. Rúbrica (estimación para priorizar, no oficial)
 | Criterio | Nota | Qué la sube |
 |---|---|---|
-| Impacto 35% | 8 | Uso del flujo completo por WhatsApp con voz, testimonio y devoluciones acreditadas durante un piloto. |
+| Impacto 35% | 8 | Uso del flujo completo por WhatsApp con voz, ensayo con agricultores y devoluciones acreditadas durante un piloto. |
 | Creatividad 25% | 7 | Abrir con el auditor (cobro oculto), no con la calculadora. |
 | Funcionalidad 25% | 8 | Flujo completo por WhatsApp, historial personal y simulador para ensayo. |
 | Complejidad 15% | 6,5 | Extracción multimodal, motor determinista, expediente versionado y verificaciones externas. |

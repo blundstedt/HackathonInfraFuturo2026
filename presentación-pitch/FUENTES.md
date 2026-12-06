@@ -25,3 +25,7 @@ Consulta del 5 de diciembre de 2026.
 - ODEPA publica precios observados por mercado, fecha, producto, variedad, calidad, unidad y origen. Sirven como referencia. Acordao AI trabaja con las ofertas que el productor recibió, guarda las condiciones y coteja el pago con ese acuerdo. [ODEPA, mayoristas de frutas y hortalizas](https://www.odepa.gob.cl/precios/mayoristas-frutas-y-hortalizas).
 - INE y ODEPA publican estimaciones nacionales de superficie sembrada para cultivos anuales seleccionados. La visión de Acordao AI es reunir señales locales agregadas por comuna, sujetas a consentimiento y suficiente participación. [INE y ODEPA, estudio de intenciones de siembra 2025/2026](https://www.odepa.gob.cl/contenidos-rubro/estadisticas/estadisticas-productivas/estudio-intenciones-de-siembra-de-cultivos-anuales-ano-agricola-2025-26).
 - El hallazgo de **$86.400 CLP** corresponde al cargo de embalaje de una liquidación sintética de cebolla, con montos sin IVA. Es una diferencia detectada, disponible para solicitar revisión. Una recuperación se registra cuando el comprador corrige el pago. [Caso de demostración](../data/casos/caso_cebolla.json), [Propuesta del equipo](../docs/PROPUESTA.md).
+
+## Cifras de impacto
+
+Las cifras, fechas, denominadores y fórmulas para el pitch se mantienen en [Impacto estimado](IMPACTO.md).

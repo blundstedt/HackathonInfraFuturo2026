@@ -101,7 +101,7 @@ async function addSlides() {
   label(cover, 'Acordao AI', x, 0.65, 4.7, { color: mint, charSpacing: 1.2 });
   text(cover, '¿Cuándo\nacordamos pagar\nembalaje?', x, 1.76, 5.73, 3.13, 45,
     { color: paper, bold: true, valign: 'top', breakLine: false, lineSpacingMultiple: 0.97 });
-  label(cover, 'Caso simulado de cebolla', x, 6.59, 4.9, { color: mint });
+  label(cover, 'Don Luis · Caso ilustrativo, no es un testimonio real', x, 6.59, 5.8, { color: mint });
   cover.addNotes('0:00–0:20. Presentar el cobro por embalaje como parte de un caso simulado. La fotografía es una ilustración generada.');
 
   const journey = pptx.addSlide({ masterName: 'Papel', sectionTitle: 'El problema y la cosecha' });
@@ -115,12 +115,12 @@ async function addSlides() {
   text(journey, '¿A quién le vendo?', 4.77, 2.28, 3.1, 0.76, 24, { bold: true });
   arrow(journey, 8.13, 2.55, moss);
   text(journey, '¿Me pagaron\nlo acordado?', 8.66, 2.23, 3.55, 0.9, 24, { bold: true });
-  journey.addNotes('0:20–0:45. La idea nació de una conversación con el papá de Benja, agrónomo municipal. Presentar la siembra como visión y vender y cobrar como MVP en construcción.');
+  journey.addNotes('0:20–0:45. Don Luis es un caso ilustrativo, no es un testimonio real. Presentar la siembra como visión y vender y cobrar como MVP en construcción.');
 
   pptx.addSection({ title: 'Demo ilustrada' });
   const compare = pptx.addSlide({ masterName: 'Tinta', sectionTitle: 'Demo ilustrada' });
   title(compare, '¿Qué oferta me conviene?');
-  label(compare, 'Demo ilustrada · 9.000 kg de cebolla', x, 1.36, 11.9, { color: mint });
+  label(compare, 'Don Luis · Caso ilustrativo, no es un testimonio real · 9.000 kg', x, 1.36, 11.9, { color: mint });
 
   const offers = [
     { x: 0.72, name: 'A', rate: '$5.400 por malla de 18 kg.', detail: 'Retiran en el campo.' },
@@ -141,7 +141,7 @@ async function addSlides() {
 
   const reconcile = pptx.addSlide({ masterName: 'Papel', sectionTitle: 'Demo ilustrada' });
   title(reconcile, '¿Me pagaron lo acordado?');
-  label(reconcile, 'Liquidación simulada', x, 1.36, 6);
+  label(reconcile, 'Don Luis · Caso ilustrativo, no es un testimonio real', x, 1.36, 10);
   shape(reconcile, rect, 0.73, 1.91, 6.09, 4.87, sand, 'Fondo del documento de ejemplo');
   shape(reconcile, rect, 1.11, 2.21, 5.35, 4.28, white, 'Papel de liquidación de ejemplo');
   label(reconcile, 'Cebolla aceptada', 1.45, 2.55, 3.15, { color: muted });
@@ -174,10 +174,10 @@ async function addSlides() {
 
   pptx.addSection({ title: 'Adopción y visión' });
   const roles = pptx.addSlide({ masterName: 'Papel', sectionTitle: 'Adopción y visión' });
-  text(roles, 'El agricultor manda un audio.\nEl asesor revisa el caso.', x, 0.51, 11.89, 1.46, 37,
+  text(roles, 'El agricultor manda un audio.\nEl agricultor consulta su historial.', x, 0.51, 11.89, 1.46, 37,
     { bold: true, valign: 'top' });
   label(roles, 'WhatsApp · agricultor', 0.72, 2.09, 4.08, { color: muted });
-  label(roles, 'Panel propuesto · asesor', 4.88, 2.09, 7.73, { color: muted });
+  label(roles, 'Panel personal · agricultor', 4.88, 2.09, 7.73, { color: muted });
   shape(roles, roundRect, 0.72, 2.60, 3.67, 4.23, sand, 'Espacio del agricultor');
   shape(roles, roundRect, 1.33, 2.85, 2.45, 3.73, ink, 'Teléfono ilustrado');
   shape(roles, roundRect, 1.46, 3.00, 2.19, 3.43, paper, 'Pantalla del teléfono');
@@ -189,7 +189,7 @@ async function addSlides() {
   rule(roles, 1.88, 5.31, 0.86, moss);
   arrow(roles, 4.57, 4.51, moss);
 
-  shape(roles, roundRect, 4.88, 2.6, 7.73, 4.23, mint, 'Panel conceptual del asesor');
+  shape(roles, roundRect, 4.88, 2.6, 7.73, 4.23, mint, 'Panel personal del agricultor');
   label(roles, 'Oferta → Acuerdo → Liquidación', 5.23, 3.0, 7.02, { color: ink, fontSize: 18 });
   ['Oferta', 'Acuerdo', 'Liquidación'].forEach((step, index) => {
     const position = 5.23 + index * 2.35;
@@ -201,7 +201,38 @@ async function addSlides() {
     rule(roles, position + 0.21, 5.41, 1.44, kraft);
     rule(roles, position + 0.21, 5.73, 1.10, kraft);
   });
-  roles.addNotes('2:07–2:33. El agricultor opera por WhatsApp. La IA extrae condiciones y cifras y el motor aplica reglas fijas. El asesor podría ver el caso en un panel propuesto. Cooperativas y municipios como posibles pagadores, por validar.');
+  roles.addNotes('2:07–2:33. El agricultor opera por WhatsApp. La IA extrae condiciones y cifras y el motor aplica reglas fijas. El titular consulta el expediente con su enlace privado de WhatsApp. Cooperativas y municipios como posibles pagadores, por validar.');
+
+  const impact = pptx.addSlide({ masterName: 'Papel', sectionTitle: 'Adopción y visión' });
+  title(impact, '¿Cuánto podríamos ayudar a detectar?');
+  text(impact, 'Don Luis · Caso ilustrativo, no es un testimonio real', x, 1.30, 11.9, 0.29, 13, { bold: true });
+  const scenarios = [
+    ['Bajo · 1%', '$42,9 millones', '1 venta afectada/año'],
+    ['Conservador · 5%', '$214,3 millones', '1 venta afectada/año'],
+    ['Sensibilidad · 10%', '$857,1 millones', '2 ventas afectadas/año'],
+  ];
+  scenarios.forEach(([name, total, assumption], index) => {
+    const left = x + 4.0 * index;
+    shape(impact, roundRect, left, 1.83, 3.84, 1.40, index === 1 ? mint : sand, name);
+    label(impact, name, left + 0.21, 2.00, 3.41);
+    text(impact, total, left + 0.21, 2.30, 3.41, 0.45, 23, { bold: true });
+    text(impact, assumption, left + 0.21, 2.86, 3.41, 0.21, 12);
+  });
+  text(impact, '46.106 unidades hortícolas, 44% bajo 5 ha [1]   ·   261.068 acreditados INDAP [2]   ·   19% vende en predio a intermediarios [3]', x, 3.45, 11.9, 0.36, 13);
+  text(impact, 'Base del escenario: 261.068 × 19% × adopción × ventas afectadas × $86.400. Por venta: 2,94% de $2.937.600 [4].', x, 3.99, 11.9, 0.35, 14, { bold: true });
+  text(impact, 'Elegir mejor al 4% de rechazo: +$57.600 para B. Con flete de $250.000: +$12.400 para A [4].', x, 4.48, 11.9, 0.32, 14);
+  text(impact, 'En vivo: medir tiempo desde foto a hallazgo y contar audios, fotos y botones Sí/No.', x, 4.94, 11.9, 0.30, 13);
+  text(impact, 'Estimación con supuestos; en el piloto se medirán casos confirmados y devoluciones efectivas.', x, 5.43, 11.9, 0.33, 15, { bold: true, color: rust });
+  const sources = [
+    ['[1] ODEPA, oct. 2025 · Censo 2021', 'https://bibliotecadigital.odepa.gob.cl/server/api/core/bitstreams/83673a6b-2709-4af8-a5a9-5c96a0118395/content#page=5'],
+    ['[2] INDAP–IICA, estudio 2023 · p. 5', 'https://www.indap.gob.cl/sites/default/files/2024-12/EstudioDDA-INDAP2023.pdf#page=5'],
+    ['[3] INDAP, informe 2017 · encuesta 2015–16 · cuadro 14-8', 'https://www.indap.gob.cl/sites/default/files/2023-12/linea-base-usuarios-indap-informe-final.pdf#page=243'],
+    ['[4] Caso dorado y supuestos Acordao, dic. 2026', 'https://github.com/blundstedt/HackathonInfraFuturo2026/blob/main/data/casos/caso_cebolla.json'],
+  ];
+  sources.forEach(([caption, url], index) => {
+    text(impact, caption, x, 6.02 + 0.25 * index, 11.9, 0.2, 10, { hyperlink: { url } });
+  });
+  impact.addNotes('2:15–2:45. Escenarios de cargos detectables. Los universos y años son distintos. Con una venta al año, el rango al 5–10% es $214,3–428,6 millones. Para los tiempos, leer únicamente cifras observadas. Fuentes y metodología en IMPACTO.md.');
 
   const close = pptx.addSlide({ masterName: 'Portada', sectionTitle: 'Adopción y visión' });
   await photo(close, 'surcos.jpg', 'Ilustración editorial de surcos preparados para la próxima siembra', 6.66, 0, 6.673333, height, 'east');
@@ -211,7 +242,7 @@ async function addSlides() {
   text(close, 'Buscamos una cooperativa para\nprobarlo con liquidaciones reales.', x, 4.56, 5.57, 0.87, 22, { color: paper });
   label(close, 'Acordao AI', x, 6.56, 2.3, { color: mint, charSpacing: 0.5 });
   label(close, 'acordao.vercel.app', 3.16, 6.56, 3.0, { color: paper });
-  close.addNotes('2:33–3:00. Cerrar con la visión de una señal comunal basada en participación y la invitación a una cooperativa para medir correcciones de pagos con liquidaciones reales.');
+  close.addNotes('2:45–3:00. Cerrar con la visión de una señal comunal basada en participación y la invitación a una cooperativa para medir correcciones de pagos con liquidaciones reales.');
 }
 
 async function save() {

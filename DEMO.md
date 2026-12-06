@@ -1,34 +1,32 @@
 # Demo de Acordao AI · 3 minutos
 
-Don Luis es un personaje del caso sintético de la cebolla. Una persona narra y otra maneja el teléfono. Ensaya con datos ficticios en un entorno aislado. Usa WhatsApp en vivo cuando el equipo haya repetido el caso en el teléfono que irá al escenario.
+**Don Luis es un caso ilustrativo, no es un testimonio real.** Una persona narra y otra maneja el teléfono proyectado. Usa la liquidación sintética de cebolla en un entorno de ensayo. Deja abiertos el [pitch](presentación-pitch/Acordao_AI.pdf), el simulador aislado y el [respaldo ilustrado nuevo](presentación-pitch/respaldo-ilustrado-grupoC.mp4) y el [video anterior con audio](docs/respaldo-cebolla.mp4).
 
-## Antes de subir al escenario
+| Reloj | Recorrido previsto |
+|---|---|
+| 0:00–0:20 | «Don Luis vendió cebollas y en la liquidación apareció un descuento que no recuerda haber acordado». El bot se presenta en un audio corto y pide consentimiento. |
+| 0:20–0:50 | Enviar por voz las dos ofertas para 9.000 kg. A paga $5.400 por malla de 18 kg y retira en el predio. B paga $340 por kilo aceptado, con $180.000 de flete a cargo de don Luis. Con 4% de rechazo, confirmar B y mostrar el trato guardado. |
+| 0:50–1:25 | Enviar la foto, confirmar la lectura con **Sí** y responder **No** a «¿Acordaste pagar embalaje?». Mostrar el cargo de $86.400. Si se prueba el reclamo, pulsar **Sí** y mostrar el mensaje preparado. |
+| 1:25–1:55 | Preguntar por audio «¿Dónde puedo ver mis ventas?». Abrir el enlace privado. En **Mis ventas**, mostrar la alerta y las acciones **Escuchar explicación**, **Ver comprobante** y **Corregir por WhatsApp**. Comparar comprador e importe del acuerdo con el PDF. |
+| 1:55–2:15 | Con permiso explícito y los dos teléfonos listos, demostrar la copia autorizada a la persona de confianza y confirmar en el segundo teléfono qué llegó. Usar una copia de comprobante apta para compartir, jamás el enlace para iniciar sesión en todo el historial. |
+| 2:15–2:45 | Mostrar la lámina de impacto. Mostrar la variante que puede pedir el jurado: «El flete subió a 250 mil». Con 4% de rechazo, A pasa a convenir por $12.400 y el umbral baja a 3,59%. Haz la variante antes del cierre en una segunda conversación o con una lámina, para conservar el caso dorado. |
+| 2:45–3:00 | Cerrar en 15 segundos: «Hoy ayudamos a vender y cobrar. Más adelante queremos estudiar señales locales que ayuden a decidir qué sembrar. Buscamos una cooperativa para validar el flujo y medir devoluciones efectivas». |
 
-Abre [las seis láminas](docs/pitch-acordao.pdf) y prepara [el video de respaldo](docs/respaldo-cebolla.mp4). Usa el simulador en un entorno aislado con `PANEL_MODO=demo`. Para ensayar el historial privado, usa un entorno de pruebas con `PANEL_MODO=real` y un número de prueba que pueda recibir su código. Ten a mano la foto sintética de `web/lib/ia/fixtures/liquidacion-cebolla.png`. Si el canal falla, explica que el video reproduce el caso sintético del simulador.
+## Qué mostrar según la versión
 
-## Guion y acciones
+- **Confirmado previamente en producción por el equipo:** pedir **Mi historial** por texto y abrir el enlace privado. En la versión base, una nota de voz con esa frase puede devolver un resumen en chat. El encabezado vigente es **Tu historial de WhatsApp**.
+- **Sujeto al ensayo de la integración de Aref y panel:** bienvenida por audio, solicitud flexible por voz, **Mis ventas** con las tres acciones y envío automático a la persona de confianza. Si falta una capacidad, muestra la versión real disponible y rotula su vista objetivo en el pitch. Si el envío automático aún no está listo, el titular puede reenviar manualmente una copia autorizada del comprobante y decirlo antes de demostrarlo.
+- **Plan B:** si el teléfono no responde, cambia al simulador aislado con `PANEL_MODO=demo` y explica que usa respuestas de ensayo. Si falla el equipo de proyección o el simulador, reproduce el respaldo ilustrado nuevo y narra en vivo. Si se necesita audio grabado, usa el video anterior de 1:13 y preséntalo como una captura anterior. Sustituye estos respaldos por la grabación de las 12:00 cuando se verifique el recorrido proyectado.
 
-| Reloj | Qué mostrar | Qué decir y hacer |
-| --- | --- | --- |
-| 0:00–0:20 | Láminas 1 y 2. Pasar al teléfono. | «Don Luis tiene nueve mil kilos de cebolla. Un comprador le habla por malla y otro por kilo. Semanas después, ¿cómo recuerda qué aceptó pagar?» Enviar “hola”. Leer la pregunta de consentimiento y aceptar. |
-| 0:20–0:55 | Dos ofertas en el chat. | Dictar o pegar: «Don Pato me da $5.400 la malla de 18 kilos y retira en el campo. Valle Sur ofrece $340 por kilo aceptado en bodega. Yo pago $180.000 de flete. Tengo 9.000 kilos». Cuando pregunte por el rechazo habitual, responder “4” de cada 100. |
-| 0:55–1:20 | Comparación y tarjeta del trato. | «Con ese rechazo y después del flete, Valle Sur dejaría $2.757.600 y Don Pato $2.700.000». Confirmar “Sí” a Valle Sur. Mostrar la tarjeta. «Aquí quedaron el precio, los kilos y quién paga el viaje». |
-| 1:20–1:50 | Foto de la liquidación. | Adjuntar la foto. «Llegaron 9.000 kilos y rechazaron 360. Aquí el comprador registra $2.851.200 de pago». Revisar la lectura y confirmarla con “Sí”. Dejar que se vea la segunda pregunta, sobre el embalaje. |
-| 1:50–2:20 | Hallazgo y mensaje para el comprador. | Responder “No” al embalaje. «Por los kilos aceptados correspondían $2.937.600. El motor encontró $86.400 de embalaje fuera del trato. El flete se pagaba aparte». Pedir el reclamo con “Sí” y mostrar el texto que don Luis puede reenviar. |
-| 2:20–2:40 | Láminas 3 y 4. | «Don Luis también puede abrir su historial con el mismo número de WhatsApp. Vemos el trato guardado y el mismo embalaje de $86.400 en el comprobante. La devolución se registra cuando se acredita». Abrir el trato y el PDF si el entorno de ensayo está conectado. |
-| 2:40–3:00 | Láminas 5 y 6. | «Queremos probarlo con una cooperativa o un equipo municipal. Nuestra hipótesis es que la institución financie el servicio para sus agricultores. En el piloto mediremos casos confirmados y devoluciones efectivas. Somos Aref, Daniel, Maxi y Benjamín». |
+## Registro de ensayo · 6 de diciembre de 2026
 
-## Para las preguntas del jurado
+Cronómetro de liquidación: inicio al enviar la foto, fin cuando el cargo confirmado aparece en pantalla. Registra el tiempo y el mensaje observado palabra por palabra. Para los pasos sin escribir, cuenta separadamente audios enviados, fotos enviadas y botones Sí/No tocados desde la bienvenida hasta el panel. Registra también texto escrito y reintentos.
 
-- **¿Qué pasa si la foto se lee mal?** El agricultor revisa los kilos, las líneas y el total antes de confirmar. Puede rechazar la lectura y enviar una foto más clara.
-- **¿Y si sí habían pactado el cargo?** El bot pregunta por el embalaje. El “No” de don Luis es lo que permite marcarlo como cobro no acordado.
-- **¿Qué calcula la IA?** Extrae las condiciones y las líneas. Las cifras de comparación y conciliación salen de `web/lib/motor`.
-- **¿Ya recuperó $86.400?** Es un hallazgo de un caso sintético. En un piloto se registrarían por separado los reclamos enviados y los reintegros confirmados.
-- **¿Qué respalda el reclamo?** El mensaje pide revisar el descuento con el acuerdo adjunto. La aplicación de la Ley 20.656 depende de la regulación por producto. [Texto de la ley, artículo 1](https://www.bcn.cl/leychile/navegar?idNorma=1048555).
-- **¿Quién paga?** El modelo propuesto es institucional. La disposición a pagar y el costo por agricultor se validarían en el piloto.
+| Canal | Tiempo de revisión | Audios / fotos / botones | Resultado observado |
+|---|---|---|---|
+| WhatsApp con teléfono proyectado | Pendiente | Pendiente | Requiere el teléfono autorizado y la integración del canal. |
+| Simulador aislado, llamadas automatizadas | **2,39 s** desde foto hasta hallazgo | 0 audios, 1 foto, 4 botones Sí/No y 1 botón «Cerrar con B». Se usaron 2 mensajes de texto. | La lectura mostró 9.000 kg recibidos, 360 rechazados y $2.851.200 pagados. Tras Sí y No: «El cargo por Descuento Embalaje de $86.400 no figura entre los cargos que confirmaste». Después el bot preparó el reclamo. |
 
-## Comprobante e historial en el ensayo
+El primer intento local devolvió HTTP 500 al extraer ofertas por falta de configuración del proveedor de IA. Tras cargar credenciales en el proceso de ensayo, el recorrido sintético completó la revisión. El tiempo mide peticiones consecutivas sin espera humana ni envío de WhatsApp.
 
-Crea un trato sintético nuevo en el entorno aislado. Abre el enlace de WhatsApp (`/trato/ver#…`). Desde el mismo chat, pide **Mi historial**, abre el enlace privado y selecciona ese trato. Compara comprador, kilos y líneas. En el estado pendiente se ve el acuerdo. Tras confirmar el cobro fuera de lo pactado, abre el PDF disponible. Repite con otra cuenta y verifica que la URL, el JSON y el PDF del primer agricultor devuelvan 404.
-
-En `PANEL_MODO=demo`, los ejemplos de cebolla pendiente y confirmada quedan disponibles para el ensayo. Usa el caso de trigo para verificar que comprador, kilos e importes cambian según los datos. Para probar revocación, retira el token de WhatsApp de la cuenta de pruebas y repite su descarga. El enlace revocado devuelve 404 y el titular conserva su acceso al trato desde el panel mientras el consentimiento siga vigente.
+A las 12:00, activa el modo sin notificaciones y proyecta el teléfono de prueba. Graba con narración usando datos sintéticos. Oculta números, enlaces privados y notificaciones. Abre el archivo exportado y comprueba voz, legibilidad y que la secuencia coincide con este guion. [Cifras y fuentes](presentación-pitch/IMPACTO.md) · [Preguntas del jurado](presentación-pitch/PREGUNTAS_JURADO.md)
